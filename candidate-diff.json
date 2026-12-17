@@ -1,0 +1,54 @@
+{
+  "timestamp_utc": "2026-12-17T16:13:45.662055+00:00",
+  "comparison": [
+    {
+      "path": "Cargo.toml",
+      "old_sha256": "66da999e0d440d90b9ad6bbb1b174b1c87c72e793f7e618995f568980eea83f8",
+      "new_sha256": "66da999e0d440d90b9ad6bbb1b174b1c87c72e793f7e618995f568980eea83f8",
+      "identical": true
+    },
+    {
+      "path": "Cargo.lock",
+      "old_sha256": "6bba65398e218390719c6734affac5b618bf8f6ac976ee2ac24aec077dcfaa52",
+      "new_sha256": "6bba65398e218390719c6734affac5b618bf8f6ac976ee2ac24aec077dcfaa52",
+      "identical": true
+    },
+    {
+      "path": "main.rs",
+      "old_sha256": "51ec62c3bf96831612ae3494928d9c9876c5f6f559c7b26cce9d831f9e372f29",
+      "new_sha256": "51ec62c3bf96831612ae3494928d9c9876c5f6f559c7b26cce9d831f9e372f29",
+      "identical": true
+    },
+    {
+      "path": "cli.rs",
+      "old_sha256": "c6ddba40014e27dc8c4dd18dcce9d9567ee872f106a33979bde090df87cf8b2c",
+      "new_sha256": "c6ddba40014e27dc8c4dd18dcce9d9567ee872f106a33979bde090df87cf8b2c",
+      "identical": true
+    },
+    {
+      "path": "report.rs",
+      "old_sha256": "90738c4426b2216be14ddbefe03b8a0da45cb2cc59497e149f25cc1e4cb7e235",
+      "new_sha256": "90738c4426b2216be14ddbefe03b8a0da45cb2cc59497e149f25cc1e4cb7e235",
+      "identical": true
+    },
+    {
+      "path": "web.rs",
+      "old_sha256": "a79fd469f88a9d6fc229bb35f6eaed6a2e6a19231372823140a407722a0e1e7d",
+      "new_sha256": "a79fd469f88a9d6fc229bb35f6eaed6a2e6a19231372823140a407722a0e1e7d",
+      "identical": true
+    },
+    {
+      "path": "xtask/Cargo.toml",
+      "old_sha256": "1b574c79ba92194da190e40007e39856011541a6fa70fa519b4df965375fc10f",
+      "new_sha256": "1b574c79ba92194da190e40007e39856011541a6fa70fa519b4df965375fc10f",
+      "identical": true
+    },
+    {
+      "path": "xtask/main.rs",
+      "old_sha256": "f345b1baf37a02b4696c1a4a7d312213517a631734caf388febae9702912ee0b",
+      "new_sha256": "f345b1baf37a02b4696c1a4a7d312213517a631734caf388febae9702912ee0b",
+      "identical": true
+    }
+  ],
+  "differences": []
+}
