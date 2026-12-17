@@ -8,7 +8,7 @@ use std::{
 };
 const STATUS: &str =
     r#"{"name":"huntsman-dingo","version":"0.1.0","status":"ready","mode":"local-only"}"#;
-const UI: &str = r#"<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HUNTSMAN-DINGO</title><style>body{background:#101827;color:#e9f1ff;font:16px system-ui;max-width:52rem;margin:3rem auto;padding:1rem}a{color:#9fe3c4}</style><h1>HUNTSMAN-DINGO</h1><p>Rootless Termux Rust OSINT foundation</p><a href="/api/status">API status</a></html>"#;
+const UI: &str = include_str!("../web/index.html");
 fn send(s: &mut TcpStream, code: &str, typ: &str, body: &str) -> std::io::Result<()> {
     write!(
         s,
