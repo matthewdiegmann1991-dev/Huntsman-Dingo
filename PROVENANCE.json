@@ -1,0 +1,88 @@
+{
+  "utc": "20261217T161134Z",
+  "device": "6ebf5e94-ce1c-49bc-a5ed-4600f24874fa",
+  "sources": {
+    "huntsman-dingo": "native-20261217T160925Z-28994/source",
+    "manifest-compare": "huntsman.RA69BcT6",
+    "hse-node": ".local/src/hse-node",
+    "staywatch-rust": ".local/share/staywatch-rust"
+  },
+  "files": [
+    {
+      "path": ".gitignore",
+      "sha256": "0b29a7649d515ddc807873faed486e39aefc17d09237f00e92af663a933685b3"
+    },
+    {
+      "path": "Cargo.toml",
+      "sha256": "60a9f2098139732b2a238a040953c714b51766f058002d5c2fad0ecf1c321b8b"
+    },
+    {
+      "path": "crates/hse-node/Cargo.lock",
+      "sha256": "51bb54f4abff537a11d25325283cd756bd81d9f86b1e0aee65b7f3e47ffbc6a1"
+    },
+    {
+      "path": "crates/hse-node/Cargo.toml",
+      "sha256": "f3662474c9d706be88829f217c9cd33552fee96e9362ec0b5cb156127f0f7aba"
+    },
+    {
+      "path": "crates/hse-node/src/main.rs",
+      "sha256": "d41431daa3eb5127114de7062e46d7ba7514f800ceee5ddf7ce76ab8f187bbde"
+    },
+    {
+      "path": "crates/huntsman-dingo/Cargo.lock",
+      "sha256": "1689100b1d739e3d0ae72d7737595bb75f959a3c5c73890043412b08db46de27"
+    },
+    {
+      "path": "crates/huntsman-dingo/Cargo.toml",
+      "sha256": "f138ad12ab8b24883bc96e33597a9cafa48306c9852dc3605c5bfae7c81d9f6c"
+    },
+    {
+      "path": "crates/huntsman-dingo/src/main.rs",
+      "sha256": "ebfbab88140d98832e1c9ed2edb67cd9370f73beec7ba27a8f88cab5f1497171"
+    },
+    {
+      "path": "crates/manifest-compare/Cargo.lock",
+      "sha256": "6bba65398e218390719c6734affac5b618bf8f6ac976ee2ac24aec077dcfaa52"
+    },
+    {
+      "path": "crates/manifest-compare/Cargo.toml",
+      "sha256": "b8da2daa33c984b2c3c0c548c3a1fd86d739b7b7911290e1532cb88f70851442"
+    },
+    {
+      "path": "crates/manifest-compare/cli.rs",
+      "sha256": "c6ddba40014e27dc8c4dd18dcce9d9567ee872f106a33979bde090df87cf8b2c"
+    },
+    {
+      "path": "crates/manifest-compare/main.rs",
+      "sha256": "51ec62c3bf96831612ae3494928d9c9876c5f6f559c7b26cce9d831f9e372f29"
+    },
+    {
+      "path": "crates/manifest-compare/report.rs",
+      "sha256": "90738c4426b2216be14ddbefe03b8a0da45cb2cc59497e149f25cc1e4cb7e235"
+    },
+    {
+      "path": "crates/manifest-compare/web.rs",
+      "sha256": "a79fd469f88a9d6fc229bb35f6eaed6a2e6a19231372823140a407722a0e1e7d"
+    },
+    {
+      "path": "crates/manifest-compare/xtask/Cargo.toml",
+      "sha256": "1b574c79ba92194da190e40007e39856011541a6fa70fa519b4df965375fc10f"
+    },
+    {
+      "path": "crates/manifest-compare/xtask/main.rs",
+      "sha256": "f345b1baf37a02b4696c1a4a7d312213517a631734caf388febae9702912ee0b"
+    },
+    {
+      "path": "crates/staywatch-rust/Cargo.lock",
+      "sha256": "eb1c9d83e4de97d8c6f3995430d1d42d8c86e41987b1a3a53df5764579ce9375"
+    },
+    {
+      "path": "crates/staywatch-rust/Cargo.toml",
+      "sha256": "8037ca5a4baec5251ecb2753639999fa9f290b69d5a0cae5d85febbe0cb6fb70"
+    },
+    {
+      "path": "crates/staywatch-rust/src/main.rs",
+      "sha256": "67857e582da5323ffb9a3b4635b334003ccae13541b69c4abe077c7395db2436"
+    }
+  ]
+}

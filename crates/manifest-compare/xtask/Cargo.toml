@@ -1,0 +1,12 @@
+[package]
+name = "xtask"
+version = "0.3.3"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "xtask"
+path = "main.rs"
+
+[dependencies]
+serde_json = "1"

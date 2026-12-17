@@ -1,0 +1,3 @@
+[workspace]
+members = ["crates/huntsman-dingo", "crates/manifest-compare", "crates/hse-node", "crates/staywatch-rust"]
+resolver = "3"
