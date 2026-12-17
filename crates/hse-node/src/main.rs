@@ -155,7 +155,11 @@ fn read_rss_mb() -> f64 {
 }
 
 fn header_json() -> Option<Header> {
-    Header::from_bytes(&b"Content-Type"[..], &b"application/json; charset=utf-8"[..]).ok()
+    Header::from_bytes(
+        &b"Content-Type"[..],
+        &b"application/json; charset=utf-8"[..],
+    )
+    .ok()
 }
 
 fn header_html() -> Option<Header> {
@@ -476,14 +480,22 @@ fn handle_request(mut req: tiny_http::Request, state: AppState, _worker_guard: A
                 .read_to_end(&mut buf)
                 .is_err()
             {
-                send_json(req, 400, "{\"ok\":false,\"error\":\"read_error\"}".to_string());
+                send_json(
+                    req,
+                    400,
+                    "{\"ok\":false,\"error\":\"read_error\"}".to_string(),
+                );
                 return;
             }
 
             let parsed: ReconRequest = match serde_json::from_slice::<ReconRequest>(&buf) {
                 Ok(p) if !p.target.trim().is_empty() => p,
                 _ => {
-                    send_json(req, 400, "{\"ok\":false,\"error\":\"invalid_payload\"}".to_string());
+                    send_json(
+                        req,
+                        400,
+                        "{\"ok\":false,\"error\":\"invalid_payload\"}".to_string(),
+                    );
                     return;
                 }
             };
@@ -638,8 +650,8 @@ fn handle_request(mut req: tiny_http::Request, state: AppState, _worker_guard: A
                 error: err_msg,
             };
 
-            let serialized = serde_json::to_string(&res)
-                .unwrap_or_else(|_| "{\"ok\":false}".to_string());
+            let serialized =
+                serde_json::to_string(&res).unwrap_or_else(|_| "{\"ok\":false}".to_string());
 
             append_audit_record(&state.audit_path, &serialized);
 

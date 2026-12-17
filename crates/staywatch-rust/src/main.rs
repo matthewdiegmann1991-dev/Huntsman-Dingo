@@ -125,9 +125,7 @@ fn aest() -> String {
 }
 
 fn clean(s: &str) -> bool {
-    !s.trim().is_empty()
-        && s.len() <= 500
-        && !s.chars().any(char::is_control)
+    !s.trim().is_empty() && s.len() <= 500 && !s.chars().any(char::is_control)
 }
 
 fn secure_url(s: &str) -> Result<Url> {
@@ -313,17 +311,26 @@ fn database() -> Result<Connection> {
 fn validate(v: Value, s: &Scope, age: i64, source: &str) -> Result<Record> {
     let q: Quote = serde_json::from_value(v)?;
 
-    ensure!(&q.scope == s, "destination, date, guest or currency mismatch");
+    ensure!(
+        &q.scope == s,
+        "destination, date, guest or currency mismatch"
+    );
     ensure!(clean(&q.property), "invalid property name");
     ensure!(q.available, "availability not established");
-    ensure!(q.includes_all_mandatory_fees, "mandatory fees not established");
+    ensure!(
+        q.includes_all_mandatory_fees,
+        "mandatory fees not established"
+    );
 
     secure_url(&q.url)?;
 
     let observed = DateTime::parse_from_rfc3339(&q.observed_at)?.timestamp();
     let elapsed = timestamp() - observed;
 
-    ensure!(elapsed >= -60 && elapsed <= age * 60, "stale or future quote");
+    ensure!(
+        elapsed >= -60 && elapsed <= age * 60,
+        "stale or future quote"
+    );
 
     Ok(Record {
         source: source.into(),
@@ -396,15 +403,15 @@ fn ingest(
     }
 
     records.sort_by(|a, b| {
-        a.quote.property.cmp(&b.quote.property)
+        a.quote
+            .property
+            .cmp(&b.quote.property)
             .then(a.quote.url.cmp(&b.quote.url))
             .then(b.observed.cmp(&a.observed))
             .then(b.total_cents.cmp(&a.total_cents))
     });
 
-    records.dedup_by(|a, b| {
-        a.quote.property == b.quote.property && a.quote.url == b.quote.url
-    });
+    records.dedup_by(|a, b| a.quote.property == b.quote.property && a.quote.url == b.quote.url);
 
     let status = match (records.is_empty(), rejected) {
         (true, 0) => "EMPTY",
@@ -442,14 +449,20 @@ fn client() -> Result<Client> {
 fn read_quotes(reader: impl Read) -> Result<Vec<Value>> {
     let mut bytes = Vec::new();
     reader.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
-    ensure!(bytes.len() as u64 <= MAX_BYTES, "response exceeds byte limit");
+    ensure!(
+        bytes.len() as u64 <= MAX_BYTES,
+        "response exceeds byte limit"
+    );
 
     let mut data: Value = serde_json::from_slice(&bytes)?;
     let items = data["quotes"]
         .as_array_mut()
         .context("expected quotes array")?;
 
-    ensure!(items.len() <= MAX_QUOTES, "quote count exceeds safety limit");
+    ensure!(
+        items.len() <= MAX_QUOTES,
+        "quote count exceeds safety limit"
+    );
 
     Ok(std::mem::take(items))
 }
@@ -458,8 +471,7 @@ fn fetch(http: &Client, f: &Feed) -> Result<Vec<Value>> {
     let mut request = http.get(secure_url(&f.url)?);
 
     if let Some(name) = &f.token_env {
-        let token = env::var(name)
-            .map_err(|_| anyhow!("required feed credential missing"))?;
+        let token = env::var(name).map_err(|_| anyhow!("required feed credential missing"))?;
         request = request.bearer_auth(token);
     }
 
@@ -479,11 +491,10 @@ fn fetch(http: &Client, f: &Feed) -> Result<Vec<Value>> {
 fn manual_links(s: &Scope) -> BTreeMap<String, String> {
     let mut links = BTreeMap::new();
 
-    let mut booking = Url::parse(
-        "https://www.booking.com/searchresults.en-gb.html"
-    ).unwrap();
+    let mut booking = Url::parse("https://www.booking.com/searchresults.en-gb.html").unwrap();
 
-    booking.query_pairs_mut()
+    booking
+        .query_pairs_mut()
         .append_pair("ss", &s.destination)
         .append_pair("checkin", &s.checkin)
         .append_pair("checkout", &s.checkout)
@@ -492,11 +503,10 @@ fn manual_links(s: &Scope) -> BTreeMap<String, String> {
         .append_pair("selected_currency", "AUD")
         .append_pair("order", "price");
 
-    let mut airbnb = Url::parse(
-        "https://www.airbnb.com.au/s/homes"
-    ).unwrap();
+    let mut airbnb = Url::parse("https://www.airbnb.com.au/s/homes").unwrap();
 
-    airbnb.query_pairs_mut()
+    airbnb
+        .query_pairs_mut()
         .append_pair("query", &s.destination)
         .append_pair("checkin", &s.checkin)
         .append_pair("checkout", &s.checkout)
@@ -511,10 +521,7 @@ fn manual_links(s: &Scope) -> BTreeMap<String, String> {
         "https://www.hotelscombined.com/Place/Sunshine_Coast.htm?sort=price".into(),
     );
 
-    links.insert(
-        "Gumtree".into(),
-        "https://www.gumtree.com.au/".into(),
-    );
+    links.insert("Gumtree".into(), "https://www.gumtree.com.au/".into());
 
     links
 }
@@ -524,13 +531,11 @@ fn view(c: &Config) -> Result<View> {
     let db = database()?;
     let key = scope_key(&scope)?;
 
-    let active: HashSet<String> = c.feeds.iter()
-        .map(|f| format!("feed:{}", f.name))
-        .collect();
+    let active: HashSet<String> = c.feeds.iter().map(|f| format!("feed:{}", f.name)).collect();
 
     let mut statement = db.prepare(
         "SELECT source,status,detail,checked,payload
-         FROM current_batches WHERE scope=?1 ORDER BY source"
+         FROM current_batches WHERE scope=?1 ORDER BY source",
     )?;
 
     let mut rows = statement.query(params![key])?;
@@ -554,21 +559,19 @@ fn view(c: &Config) -> Result<View> {
 
         let records: Vec<Record> = serde_json::from_str(&payload)?;
 
-        let mut eligible: Vec<Record> = records.into_iter()
+        let mut eligible: Vec<Record> = records
+            .into_iter()
             .filter(|r| {
                 let age = now - r.observed;
                 age >= -60 && age <= c.max_age_minutes * 60
             })
             .collect();
 
-        let display_status =
-            if matches!(status.as_str(), "OK" | "PARTIAL")
-                && eligible.is_empty()
-            {
-                "STALE"
-            } else {
-                &status
-            };
+        let display_status = if matches!(status.as_str(), "OK" | "PARTIAL") && eligible.is_empty() {
+            "STALE"
+        } else {
+            &status
+        };
 
         health.push(json!({
             "source": source,
@@ -591,7 +594,8 @@ fn view(c: &Config) -> Result<View> {
     }
 
     quotes.sort_by(|a, b| {
-        a.total_cents.cmp(&b.total_cents)
+        a.total_cents
+            .cmp(&b.total_cents)
             .then(a.quote.property.cmp(&b.quote.property))
     });
 
@@ -613,7 +617,10 @@ fn show(v: &View) {
     println!(" {}", v.scope.destination);
     println!(" {} -> {}", v.scope.checkin, v.scope.checkout);
     println!(" {} night(s) | {} adult(s)", v.nights, v.scope.adults);
-    println!(" Threshold : AUD {}/night", money(v.threshold_nightly_cents));
+    println!(
+        " Threshold : AUD {}/night",
+        money(v.threshold_nightly_cents)
+    );
     println!(" Feeds     : {}", v.feed_count);
     println!("----------------------------------------");
 
@@ -721,20 +728,14 @@ fn notify(v: &View, http: &Client) -> Result<()> {
         } else {
             let (token, chat) = telegram.as_ref().unwrap();
 
-            http.post(format!(
-                "https://api.telegram.org/bot{}/sendMessage",
-                token
-            ))
-            .form(&[
-                ("chat_id", chat.as_str()),
-                ("text", message.as_str()),
-            ])
-            .send()
-            .ok()
-            .filter(|r| r.status().is_success())
-            .and_then(|r| r.json::<Value>().ok())
-            .and_then(|v| v["ok"].as_bool())
-            .unwrap_or(false)
+            http.post(format!("https://api.telegram.org/bot{}/sendMessage", token))
+                .form(&[("chat_id", chat.as_str()), ("text", message.as_str())])
+                .send()
+                .ok()
+                .filter(|r| r.status().is_success())
+                .and_then(|r| r.json::<Value>().ok())
+                .and_then(|v| v["ok"].as_bool())
+                .unwrap_or(false)
         };
 
         if success {
@@ -768,15 +769,16 @@ fn cycle(c: &Config, http: &Client) -> Result<()> {
     // Bounded concurrency: maximum four simultaneous feeds.
     for group in c.feeds.chunks(4) {
         let results = thread::scope(|s| {
-            let handles: Vec<_> = group.iter()
+            let handles: Vec<_> = group
+                .iter()
                 .map(|f| s.spawn(move || fetch(http, f)))
                 .collect();
 
-            handles.into_iter()
+            handles
+                .into_iter()
                 .map(|h| {
-                    h.join().unwrap_or_else(|_| {
-                        Err(anyhow!("feed worker failed"))
-                    })
+                    h.join()
+                        .unwrap_or_else(|_| Err(anyhow!("feed worker failed")))
                 })
                 .collect::<Vec<_>>()
         });
@@ -789,10 +791,7 @@ fn cycle(c: &Config, http: &Client) -> Result<()> {
                     ingest(&mut db, c, &scope, &source, items)?;
                 }
                 Err(e) => {
-                    store_batch(
-                        &mut db, &scope, &source,
-                        "ERROR", &e.to_string(), &[]
-                    )?;
+                    store_batch(&mut db, &scope, &source, "ERROR", &e.to_string(), &[])?;
                 }
             }
         }
@@ -852,9 +851,7 @@ strong{color:#9ee6b1}
     page.push_str("<h2>Fresh eligible prices</h2>");
 
     if v.quotes.is_empty() {
-        page.push_str(
-            "<article>UNKNOWN — no eligible fresh quotes.</article>"
-        );
+        page.push_str("<article>UNKNOWN — no eligible fresh quotes.</article>");
     }
 
     for r in &v.quotes {
@@ -897,7 +894,7 @@ strong{color:#9ee6b1}
     page.push_str(
         "<small>Manual links are not verified live prices. \
          Refreshes every 60 seconds. \
-         <a href=\"/api/status\">JSON API</a></small></body></html>"
+         <a href=\"/api/status\">JSON API</a></small></body></html>",
     );
 
     page
@@ -906,57 +903,45 @@ strong{color:#9ee6b1}
 fn serve(server: Server) {
     for request in server.incoming_requests() {
         let host_ok = request.headers().iter().any(|h| {
-            h.field.equiv("Host")
-                && matches!(
-                    h.value.as_str(),
-                    "127.0.0.1:8765" | "localhost:8765"
-                )
+            h.field.equiv("Host") && matches!(h.value.as_str(), "127.0.0.1:8765" | "localhost:8765")
         });
 
         let path = request.url().to_string();
 
-        let (code, mime, body) =
-            if !host_ok || request.method() != &Method::Get {
-                (403, "text/plain", "Forbidden".into())
-            } else if path != "/" && path != "/api/status" {
-                (404, "text/plain", "Not found".into())
-            } else {
-                match config().and_then(|c| view(&c)) {
-                    Ok(v) if path == "/api/status" => (
-                        200,
-                        "application/json",
-                        serde_json::to_string(&v)
-                            .unwrap_or_else(|_| "{}".into())
-                    ),
-                    Ok(v) => (200, "text/html", html(&v)),
-                    Err(_) => (
-                        503,
-                        "text/plain",
-                        "Configuration or database error. Check Termux.".into()
-                    ),
-                }
-            };
+        let (code, mime, body) = if !host_ok || request.method() != &Method::Get {
+            (403, "text/plain", "Forbidden".into())
+        } else if path != "/" && path != "/api/status" {
+            (404, "text/plain", "Not found".into())
+        } else {
+            match config().and_then(|c| view(&c)) {
+                Ok(v) if path == "/api/status" => (
+                    200,
+                    "application/json",
+                    serde_json::to_string(&v).unwrap_or_else(|_| "{}".into()),
+                ),
+                Ok(v) => (200, "text/html", html(&v)),
+                Err(_) => (
+                    503,
+                    "text/plain",
+                    "Configuration or database error. Check Termux.".into(),
+                ),
+            }
+        };
 
         let response = Response::from_string(body)
             .with_status_code(StatusCode(code))
             .with_header(
-                Header::from_bytes(
-                    "Content-Type",
-                    format!("{}; charset=utf-8", mime)
-                ).unwrap()
+                Header::from_bytes("Content-Type", format!("{}; charset=utf-8", mime)).unwrap(),
             )
-            .with_header(
-                Header::from_bytes("Cache-Control", "no-store").unwrap()
-            )
-            .with_header(
-                Header::from_bytes("X-Content-Type-Options", "nosniff").unwrap()
-            )
+            .with_header(Header::from_bytes("Cache-Control", "no-store").unwrap())
+            .with_header(Header::from_bytes("X-Content-Type-Options", "nosniff").unwrap())
             .with_header(
                 Header::from_bytes(
                     "Content-Security-Policy",
                     "default-src 'none'; style-src 'unsafe-inline'; \
-                     frame-ancestors 'none'; base-uri 'none'"
-                ).unwrap()
+                     frame-ancestors 'none'; base-uri 'none'",
+                )
+                .unwrap(),
             );
 
         let _ = request.respond(response);
@@ -992,7 +977,7 @@ fn history() -> Result<()> {
     let db = database()?;
     let mut statement = db.prepare(
         "SELECT source,scope,payload,first_seen
-         FROM history ORDER BY first_seen,rowid"
+         FROM history ORDER BY first_seen,rowid",
     )?;
     let mut rows = statement.query([])?;
 
@@ -1000,12 +985,15 @@ fn history() -> Result<()> {
         let payload: String = row.get(2)?;
         let scope: String = row.get(1)?;
 
-        println!("{}", json!({
-            "source": row.get::<_, String>(0)?,
-            "scope": serde_json::from_str::<Value>(&scope)?,
-            "record": serde_json::from_str::<Value>(&payload)?,
-            "first_seen": row.get::<_, i64>(3)?
-        }));
+        println!(
+            "{}",
+            json!({
+                "source": row.get::<_, String>(0)?,
+                "scope": serde_json::from_str::<Value>(&scope)?,
+                "record": serde_json::from_str::<Value>(&payload)?,
+                "first_seen": row.get::<_, i64>(3)?
+            })
+        );
     }
 
     Ok(())
@@ -1019,13 +1007,7 @@ fn import(source: &str, path: &Path) -> Result<()> {
     let items = read_quotes(File::open(path)?)?;
     let mut db = database()?;
 
-    let rejected = ingest(
-        &mut db,
-        &c,
-        &scope,
-        &format!("import:{}", source),
-        items,
-    )?;
+    let rejected = ingest(&mut db, &c, &scope, &format!("import:{}", source), items)?;
 
     let status = view(&c)?;
     show(&status);
@@ -1131,10 +1113,7 @@ mod tests {
 
     #[test]
     fn html_escaping() {
-        assert_eq!(
-            escape("<script>"),
-            "&lt;script&gt;"
-        );
+        assert_eq!(escape("<script>"), "&lt;script&gt;");
     }
 
     fn quote(s: &Scope) -> Value {
@@ -1168,8 +1147,7 @@ mod tests {
         let (s, _) = Config::default().scope().unwrap();
         let mut q = quote(&s);
 
-        q["observed_at"] =
-            json!((Utc::now() - CDuration::hours(3)).to_rfc3339());
+        q["observed_at"] = json!((Utc::now() - CDuration::hours(3)).to_rfc3339());
 
         assert!(validate(q, &s, 60, "test").is_err());
     }
@@ -1193,30 +1171,21 @@ mod tests {
         let (s, _) = c.scope().unwrap();
         let r = validate(quote(&s), &s, 60, "test").unwrap();
 
-        store_batch(
-            &mut db, &s, "test", "OK", "",
-            std::slice::from_ref(&r)
-        ).unwrap();
+        store_batch(&mut db, &s, "test", "OK", "", std::slice::from_ref(&r)).unwrap();
 
-        store_batch(
-            &mut db, &s, "test", "OK", "", &[r]
-        ).unwrap();
+        store_batch(&mut db, &s, "test", "OK", "", &[r]).unwrap();
 
-        let count: i64 = db.query_row(
-            "SELECT COUNT(*) FROM history", [], |r| r.get(0)
-        ).unwrap();
+        let count: i64 = db
+            .query_row("SELECT COUNT(*) FROM history", [], |r| r.get(0))
+            .unwrap();
 
         assert_eq!(count, 1);
 
-        store_batch(
-            &mut db, &s, "test", "EMPTY", "", &[]
-        ).unwrap();
+        store_batch(&mut db, &s, "test", "EMPTY", "", &[]).unwrap();
 
-        let payload: String = db.query_row(
-            "SELECT payload FROM current_batches",
-            [],
-            |r| r.get(0)
-        ).unwrap();
+        let payload: String = db
+            .query_row("SELECT payload FROM current_batches", [], |r| r.get(0))
+            .unwrap();
 
         assert_eq!(payload, "[]");
     }
