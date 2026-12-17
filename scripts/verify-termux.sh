@@ -19,5 +19,8 @@ port="${1:-18865}"
 "$HOME/.local/bin/huntsman-service" start "$port"
 trap '"$HOME/.local/bin/huntsman-service" stop "$port" >/dev/null || :' EXIT
 curl --fail --silent --max-time 3 "http://127.0.0.1:$port/api/status" | grep -q '"status":"ready"'
-curl --fail --silent --max-time 3 "http://127.0.0.1:$port/" | grep -q 'Investigation workspace'
+page="$(mktemp)"
+trap 'rm -f "$page"; "$HOME/.local/bin/huntsman-service" stop "$port" >/dev/null || :' EXIT
+curl --fail --silent --max-time 3 --output "$page" "http://127.0.0.1:$port/"
+grep -q 'Investigation workspace' "$page"
 printf 'PASS Android=%s arch=%s github=%s installed=%s port=%s\n' "$(getprop ro.build.version.release)" "$(uname -m)" "$remote" "$installed" "$port"
