@@ -16,7 +16,9 @@ pidfile="$STATE/instance-$port.pid"; logfile="$STATE/instance-$port.log"
 case "$cmd" in
  start)
   if alive "$pidfile"; then echo "ALREADY_RUNNING port=$port pid=$(cat "$pidfile")"; exit 0; fi
-  binary="$ROOT/target/debug/huntsman-dingo"; [[ -x "$binary" ]] || { echo 'Binary missing: run cargo build --locked -p huntsman-dingo' >&2; exit 3; }
+  binary="$HOME/.local/bin/huntsman-dingo"
+  if [[ ! -x "$binary" ]]; then binary="$ROOT/target/debug/huntsman-dingo"; fi
+  [[ -x "$binary" ]] || { echo 'Binary missing: run the verified GitHub installer' >&2; exit 3; }
   # No terminal attachment; stdout and stderr redirected to per-instance log.
   nohup setsid "$binary" serve "$port" </dev/null >>"$logfile" 2>&1 & pid=$!; echo "$pid" > "$pidfile"
   for _ in 1 2 3 4 5 6 7 8 9 10; do

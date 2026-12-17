@@ -19,6 +19,7 @@ CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}" cargo build --locked --release -p hunt
 mkdir -p "$HOME/.local/bin"
 install -m 700 target/release/huntsman-dingo "$HOME/.local/bin/huntsman-dingo"
 install -m 700 scripts/huntsman-service.sh "$HOME/.local/bin/huntsman-service"
+"$HOME/.local/bin/huntsman-dingo" status >/dev/null
 mkdir -p "$HOME/.local/state/huntsman-dingo"
 printf '%s\n' "$remote" > "$HOME/.local/state/huntsman-dingo/installed-github-sha"
 printf 'INSTALLED_GITHUB_MAIN=%s\n' "$remote"
