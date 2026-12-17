@@ -15,9 +15,12 @@ remote="$(git ls-remote "$repo" refs/heads/main | cut -f1)"
 [[ -n "$remote" && "$remote" == "$(git -C "$root" rev-parse HEAD)" ]] || { echo 'Local HEAD does not match published GitHub main' >&2; exit 4; }
 cd "$root"
 CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}" cargo test --workspace --locked
-CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}" cargo build --locked --release -p huntsman-dingo
+CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}" cargo build --workspace --locked --release
 mkdir -p "$HOME/.local/bin"
-install -m 700 target/release/huntsman-dingo "$HOME/.local/bin/huntsman-dingo"
+for name in huntsman-dingo manifest-compare hse-node staywatch-engine; do
+  install -m 700 "target/release/$name" "$HOME/.local/bin/$name"
+  [[ -x "$HOME/.local/bin/$name" ]] || { echo "Missing installed binary: $name" >&2; exit 5; }
+done
 install -m 700 scripts/huntsman-service.sh "$HOME/.local/bin/huntsman-service"
 "$HOME/.local/bin/huntsman-dingo" status >/dev/null
 mkdir -p "$HOME/.local/state/huntsman-dingo"
