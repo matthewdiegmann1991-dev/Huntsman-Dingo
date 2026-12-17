@@ -480,7 +480,7 @@ fn handle_request(mut req: tiny_http::Request, state: AppState, _worker_guard: A
                 return;
             }
 
-            let parsed: ReconRequest = match serde_json::from_slice(&buf) {
+            let parsed: ReconRequest = match serde_json::from_slice::<ReconRequest>(&buf) {
                 Ok(p) if !p.target.trim().is_empty() => p,
                 _ => {
                     send_json(req, 400, "{\"ok\":false,\"error\":\"invalid_payload\"}".to_string());
