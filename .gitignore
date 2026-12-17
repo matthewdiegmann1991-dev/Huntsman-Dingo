@@ -1,2 +1,9 @@
 /target/
 **/target/
+
+# Native transient evidence
+/evidence/
+/metadata.err
+/metadata.json
+/*-tests*.log
+/clippy-workspace.log
