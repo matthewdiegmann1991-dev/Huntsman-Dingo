@@ -114,6 +114,10 @@ mod tests {
     }
     #[test]
     fn ui() {
-        assert!(UI.contains("/api/status"))
+        assert!(UI.contains("/api/status"));
+        assert!(UI.contains("Investigation workspace"));
+        assert!(UI.contains("Entities &amp; graph"));
+        assert!(UI.contains("name=\"viewport\""));
+        assert!(UI.contains("aria-label=\"Investigation navigation\""));
     }
 }
