@@ -214,6 +214,9 @@ mod tests {
         assert!(UI.contains("aria-label=\"Refresh local API status\""));
         assert!(UI.contains("cache: 'no-store'"));
         assert!(UI.contains("['online', 'ready'].includes(tool.status)"));
+        assert!(UI.contains("window.setInterval"));
+        assert!(UI.contains("document.visibilityState === 'visible'"));
+        assert!(UI.contains("id=\"tool-list\" aria-live=\"polite\""));
     }
     #[test]
     fn responses_disable_caching_and_restrict_content() {

@@ -207,7 +207,7 @@
         </section>
         <section class="panel" id="tools">
           <h2>Local tools</h2>
-          <div class="tool-list" id="tool-list">
+          <div class="tool-list" id="tool-list" aria-live="polite">
             <div class="tool">
               <strong>Manifest Compare</strong>
               <p>Generate an offline HTML report from a JSON manifest:</p>
@@ -271,7 +271,12 @@
           toolList.append(item);
         }
       } catch (error) {
-        toolList.setAttribute('aria-label', 'Tool discovery unavailable');
+        toolList.replaceChildren();
+        const message = document.createElement('div');
+        message.className = 'empty';
+        message.setAttribute('role', 'status');
+        message.textContent = `Tool discovery unavailable: ${error.message || error}`;
+        toolList.append(message);
       }
     }
 
@@ -302,10 +307,15 @@
       }
     }
 
-    refresh.addEventListener('click', refreshStatus);
-    refresh.addEventListener('click', refreshTools);
-    refreshStatus();
-    refreshTools();
+    async function refreshDashboard() {
+      await Promise.all([refreshStatus(), refreshTools()]);
+    }
+
+    refresh.addEventListener('click', refreshDashboard);
+    refreshDashboard();
+    window.setInterval(() => {
+      if (document.visibilityState === 'visible') refreshDashboard();
+    }, 15000);
   </script>
 </body>
 </html>
