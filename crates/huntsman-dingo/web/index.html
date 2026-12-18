@@ -256,7 +256,9 @@
           const status = document.createElement('span');
           status.className = 'tool-status';
           status.dataset.status = tool.status;
-          status.textContent = tool.status === 'online' ? 'Connected' : 'Offline';
+          status.textContent = ['online', 'ready'].includes(tool.status)
+            ? 'Connected'
+            : tool.status === 'unhealthy' ? 'Unhealthy' : 'Offline';
           const title = document.createElement('strong');
           title.textContent = tool.name;
           const link = document.createElement('p');

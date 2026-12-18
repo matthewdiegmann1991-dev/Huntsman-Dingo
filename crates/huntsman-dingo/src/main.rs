@@ -10,6 +10,32 @@ const STATUS: &str =
     r#"{"name":"huntsman-dingo","version":"0.1.0","status":"ready","mode":"local-only"}"#;
 const UI: &str = include_str!("../web/index.html");
 const DEFAULT_PORT: u16 = 18865;
+const PROBE_TIMEOUT: Duration = Duration::from_millis(350);
+
+struct LocalTool {
+    name: &'static str,
+    port: u16,
+    path: &'static str,
+}
+
+const LOCAL_TOOLS: [LocalTool; 3] = [
+    LocalTool {
+        name: "Manifest Compare",
+        port: 18866,
+        path: "/",
+    },
+    LocalTool {
+        name: "Staywatch",
+        port: 8765,
+        path: "/api/status",
+    },
+    LocalTool {
+        name: "HSE Node",
+        port: 18867,
+        path: "/api/status",
+    },
+];
+
 fn send(s: &mut TcpStream, code: &str, typ: &str, body: &str) -> std::io::Result<()> {
     write!(
         s,
@@ -18,25 +44,41 @@ fn send(s: &mut TcpStream, code: &str, typ: &str, body: &str) -> std::io::Result
     )?;
     s.write_all(body.as_bytes())
 }
-fn loopback_health(name: &str, port: u16, path: &str) -> String {
-    if port == DEFAULT_PORT {
-        return format!(
-            "{{\"name\":\"{name}\",\"status\":\"ready\",\"url\":\"http://127.0.0.1:{port}/\"}}"
-        );
+
+fn http_status(response: &[u8]) -> Option<u16> {
+    let line = response.split(|byte| *byte == b'\n').next()?;
+    let line = std::str::from_utf8(line).ok()?.trim_end_matches('\r');
+    let mut fields = line.split_ascii_whitespace();
+    let version = fields.next()?;
+    if version != "HTTP/1.1" && version != "HTTP/1.0" {
+        return None;
     }
-    let address: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
-    let status = match TcpStream::connect_timeout(&address, Duration::from_millis(350)) {
+    fields.next()?.parse().ok()
+}
+
+fn loopback_health(tool: &LocalTool) -> String {
+    let address = SocketAddr::from(([127, 0, 0, 1], tool.port));
+    let status = match TcpStream::connect_timeout(&address, PROBE_TIMEOUT) {
         Ok(mut stream) => {
-            let _ = stream.set_read_timeout(Some(Duration::from_millis(350)));
+            let _ = stream.set_read_timeout(Some(PROBE_TIMEOUT));
             let request = format!(
-                "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
+                "GET {} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n\r\n",
+                tool.path, tool.port
             );
             if stream.write_all(request.as_bytes()).is_ok() {
-                let mut response = [0u8; 128];
-                match stream.read(&mut response) {
-                    Ok(0) => "offline",
-                    Ok(_) => "online",
-                    Err(_) => "offline",
+                let mut response = [0u8; 256];
+                let mut n = 0;
+                while n < response.len() && !response[..n].windows(2).any(|pair| pair == b"\r\n") {
+                    match stream.read(&mut response[n..]) {
+                        Ok(0) => break,
+                        Ok(read) => n += read,
+                        Err(_) => return tool_status(tool, "offline"),
+                    }
+                }
+                match http_status(&response[..n]) {
+                    Some(200..=299) => "online",
+                    Some(_) => "unhealthy",
+                    None => "offline",
                 }
             } else {
                 "offline"
@@ -44,15 +86,22 @@ fn loopback_health(name: &str, port: u16, path: &str) -> String {
         }
         Err(_) => "offline",
     };
-    format!("{{\"name\":\"{name}\",\"status\":\"{status}\",\"url\":\"http://127.0.0.1:{port}/\"}}")
+    tool_status(tool, status)
 }
+
+fn tool_status(tool: &LocalTool, status: &str) -> String {
+    format!(
+        "{{\"name\":\"{}\",\"status\":\"{status}\",\"url\":\"http://127.0.0.1:{}/\"}}",
+        tool.name, tool.port
+    )
+}
+
 fn local_tools() -> String {
-    let tools = [
-        loopback_health("HUNTSMAN-Dingo", DEFAULT_PORT, "/api/status"),
-        loopback_health("Manifest Compare", 18866, "/"),
-        loopback_health("Staywatch", 8765, "/api/status"),
-        loopback_health("HSE Node", 18867, "/api/status"),
-    ];
+    let mut tools = Vec::with_capacity(LOCAL_TOOLS.len() + 1);
+    tools.push(format!(
+        "{{\"name\":\"HUNTSMAN-Dingo\",\"status\":\"ready\",\"url\":\"http://127.0.0.1:{DEFAULT_PORT}/\"}}"
+    ));
+    tools.extend(LOCAL_TOOLS.iter().map(loopback_health));
     format!("{{\"tools\":[{}]}}", tools.join(","))
 }
 fn handle(mut s: TcpStream) -> std::io::Result<()> {
@@ -164,6 +213,7 @@ mod tests {
         assert!(UI.contains("aria-live=\"polite\""));
         assert!(UI.contains("aria-label=\"Refresh local API status\""));
         assert!(UI.contains("cache: 'no-store'"));
+        assert!(UI.contains("['online', 'ready'].includes(tool.status)"));
     }
     #[test]
     fn tool_discovery_lists_consolidated_loopback_services() {
@@ -173,5 +223,16 @@ mod tests {
         assert!(tools.contains("127.0.0.1:18866"));
         assert!(tools.contains("127.0.0.1:8765"));
         assert!(tools.contains("127.0.0.1:18867"));
+    }
+    #[test]
+    fn health_check_requires_successful_http_response() {
+        assert_eq!(http_status(b"HTTP/1.1 200 OK\r\n"), Some(200));
+        assert_eq!(http_status(b"HTTP/1.0 503 Unavailable\r\n"), Some(503));
+        assert_eq!(http_status(b"not an HTTP response\r\n"), None);
+        assert_eq!(
+            http_status(b"HTTP/2 200\r\n"),
+            None,
+            "unknown protocol versions are not considered healthy"
+        );
     }
 }
