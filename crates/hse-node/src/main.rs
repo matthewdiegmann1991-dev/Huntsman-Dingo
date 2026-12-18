@@ -175,12 +175,36 @@ fn header_html() -> Option<Header> {
     Header::from_bytes(&b"Content-Type"[..], &b"text/html; charset=utf-8"[..]).ok()
 }
 
+fn security_headers(html: bool) -> Vec<Header> {
+    let mut headers = vec![
+        Header::from_bytes(&b"Cache-Control"[..], &b"no-store"[..]).expect("static header"),
+        Header::from_bytes(&b"X-Content-Type-Options"[..], &b"nosniff"[..]).expect("static header"),
+    ];
+    if html {
+        headers.push(
+            Header::from_bytes(
+                &b"Content-Security-Policy"[..],
+                &b"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"[..],
+            )
+            .expect("static header"),
+        );
+    }
+    headers
+}
+
+fn with_security_headers<R: Read>(mut response: Response<R>, html: bool) -> Response<R> {
+    for header in security_headers(html) {
+        response = response.with_header(header);
+    }
+    response
+}
+
 fn send_json(req: tiny_http::Request, code: u16, body: String) {
     let mut resp = Response::from_string(body).with_status_code(StatusCode(code));
     if let Some(h) = header_json() {
         resp = resp.with_header(h);
     }
-    let _ = req.respond(resp);
+    let _ = req.respond(with_security_headers(resp, false));
 }
 
 fn extract_host(raw: &str) -> String {
@@ -461,7 +485,7 @@ fn handle_request(mut req: tiny_http::Request, state: AppState, _worker_guard: A
             if let Some(h) = header_html() {
                 resp = resp.with_header(h);
             }
-            let _ = req.respond(resp);
+            let _ = req.respond(with_security_headers(resp, true));
         }
         (Method::Get, "/api/status") => {
             let cache_len = state.cache.lock().map(|g| g.len()).unwrap_or(0);
@@ -791,7 +815,8 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::{
-        append_audit_record, parse_rss_mb, prepare_audit_store, read_recent_audit, WEB_UI,
+        append_audit_record, parse_rss_mb, prepare_audit_store, read_recent_audit,
+        security_headers, WEB_UI,
     };
     use std::os::unix::fs::PermissionsExt;
 
@@ -866,5 +891,25 @@ mod tests {
         assert!(WEB_UI.contains("}, 15000);"));
         assert!(WEB_UI.contains("document.visibilityState === 'visible'"));
         assert!(WEB_UI.contains("document.addEventListener('visibilitychange'"));
+    }
+
+    #[test]
+    fn page_security_headers_allow_embedded_ui_but_restrict_network() {
+        let headers = security_headers(true);
+        let csp = headers
+            .iter()
+            .find(|header| header.field.equiv("Content-Security-Policy"))
+            .unwrap()
+            .value
+            .as_str();
+        assert!(headers.iter().any(|header| {
+            header.field.equiv("Cache-Control") && header.value.as_str() == "no-store"
+        }));
+        assert!(headers.iter().any(|header| {
+            header.field.equiv("X-Content-Type-Options") && header.value.as_str() == "nosniff"
+        }));
+        assert!(csp.contains("script-src 'unsafe-inline'"));
+        assert!(csp.contains("connect-src 'self'"));
+        assert!(csp.contains("frame-ancestors 'none'"));
     }
 }
