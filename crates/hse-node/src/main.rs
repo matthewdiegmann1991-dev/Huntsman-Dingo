@@ -93,7 +93,7 @@ struct StatusResponse {
     bind: String,
     pid: u32,
     uptime_sec: u64,
-    rss_mb: f64,
+    rss_mb: Option<f64>,
     rss_ceiling_mb: f64,
     active_workers: usize,
     worker_ceiling: usize,
@@ -143,15 +143,23 @@ fn unix_now() -> u64 {
         .unwrap_or(0)
 }
 
-fn read_rss_mb() -> f64 {
-    if let Ok(statm) = fs::read_to_string("/proc/self/statm") {
-        if let Some(pages_str) = statm.split_whitespace().nth(1) {
-            if let Ok(pages) = pages_str.parse::<u64>() {
-                return (pages.saturating_mul(4096) as f64) / (1024.0 * 1024.0);
-            }
-        }
+fn parse_rss_mb(status: &str) -> Option<f64> {
+    let value = status.lines().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        (name == "VmRSS").then_some(value)
+    })?;
+    let mut fields = value.split_whitespace();
+    let kib = fields.next()?.parse::<u64>().ok()?;
+    if fields.next()? != "kB" || fields.next().is_some() {
+        return None;
     }
-    0.0
+    Some(kib as f64 / 1024.0)
+}
+
+fn read_rss_mb() -> Option<f64> {
+    fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|status| parse_rss_mb(&status))
 }
 
 fn header_json() -> Option<Header> {
@@ -350,7 +358,10 @@ async function pollStatus() {
     pill.style.color = '#10b981';
     pill.style.borderColor = '#10b981';
     document.getElementById('s-bind').textContent = d.bind;
-    document.getElementById('s-rss').textContent = d.rss_mb.toFixed(1) + ' / ' + d.rss_ceiling_mb + ' MB';
+    const rss = typeof d.rss_mb === 'number' && Number.isFinite(d.rss_mb)
+      ? d.rss_mb.toFixed(1) + ' / ' + d.rss_ceiling_mb + ' MB'
+      : 'Unavailable / ' + d.rss_ceiling_mb + ' MB';
+    document.getElementById('s-rss').textContent = rss;
     document.getElementById('s-sock').textContent = d.active_workers + '/' + d.worker_ceiling + 'W | ' + d.active_sockets + '/' + d.socket_ceiling + 'S';
     document.getElementById('s-cb').textContent = d.cache_entries + ' cached | ' + d.open_circuits + ' open';
   } catch (_) {
@@ -405,7 +416,7 @@ fn handle_request(mut req: tiny_http::Request, state: AppState, _worker_guard: A
     let url = req.url().to_string();
     let method = req.method().clone();
 
-    if read_rss_mb() > (RSS_CEILING_MB - 12.0) {
+    if read_rss_mb().map_or(true, |rss_mb| rss_mb > (RSS_CEILING_MB - 12.0)) {
         if let Ok(mut g) = state.cache.lock() {
             g.clear();
         }
@@ -726,5 +737,29 @@ fn main() {
         let _ = thread::Builder::new()
             .name("hse-worker".to_string())
             .spawn(move || handle_request(req, st, worker_guard));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_rss_mb, WEB_UI};
+
+    #[test]
+    fn parses_kernel_reported_rss_without_page_size_assumptions() {
+        let status = "Name:\thse-node\nVmSize:\t2048 kB\nVmRSS:\t1536 kB\n";
+        assert_eq!(parse_rss_mb(status), Some(1.5));
+    }
+
+    #[test]
+    fn reports_missing_or_malformed_rss_as_unavailable() {
+        assert_eq!(parse_rss_mb("Name:\thse-node\nVmSize:\t2048 kB\n"), None);
+        assert_eq!(parse_rss_mb("VmRSS:\t1 MB\n"), None);
+        assert_eq!(parse_rss_mb("VmRSS:\tnot-a-number kB\n"), None);
+    }
+
+    #[test]
+    fn dashboard_handles_unavailable_rss() {
+        assert!(WEB_UI.contains("typeof d.rss_mb === 'number'"));
+        assert!(WEB_UI.contains("'Unavailable / ' + d.rss_ceiling_mb"));
     }
 }
