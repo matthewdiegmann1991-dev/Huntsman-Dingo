@@ -1,6 +1,6 @@
 # HUNTSMAN-Dingo — consolidated Rust workspace
 
-This repository is a source-preserving, Android Termux AArch64-tested Rust workspace. `huntsman-dingo` is the consolidated local entrypoint and web dashboard; specialized engines remain separate processes to keep memory and failure domains isolated on Termux.
+This repository is a source-preserving Rust workspace optimized for unrooted Android Termux AArch64. `huntsman-dingo` is the consolidated local entrypoint and web dashboard; specialized engines remain separate processes to keep memory use and failure domains isolated on Termux.
 
 ## Members
 
@@ -35,4 +35,4 @@ Open `http://127.0.0.1:18865/` in the Android browser. Stop it with `$HOME/.loca
 
 ## Provenance and limitations
 
-`PROVENANCE.json` records the source locations and original source checksums; its `derived_workspace` section records hashes of the refactored files and the removed duplicate lockfiles. Historical originals remain unchanged. Native workspace test acceptance: 31 tests passed on 2026-12-18 AEST at commit `f4185c5071f1e935f3306093fb6517d17487e104`. The changes in this commit were validated on Linux; rerun native Termux acceptance after updating.
+`PROVENANCE.json` records the source locations and original source checksums; its `derived_workspace` section records hashes of the refactored files and the removed duplicate lockfiles. Historical originals remain unchanged. A previous native acceptance run passed 31 workspace tests at commit `f4185c5071f1e935f3306093fb6517d17487e104`; that result does not cover the current `main`. Current changes are tested on Linux, and the dashboard and manifest tool cross-check for `aarch64-linux-android`; the complete current workspace still requires acceptance on a physical Termux AArch64 device.

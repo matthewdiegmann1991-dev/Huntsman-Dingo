@@ -93,7 +93,7 @@
       },
       {
         "path": "README.md",
-        "sha256": "35fdb2af0e468cd97cf07d16d67c2be926e50dc15cf09dde21e46bd2253ae30a"
+        "sha256": "2ded9688474f8cde9aa85edf5153d2786589b960f80bd1c90d1d4d544cd470d7"
       },
       {
         "path": "crates/hse-node/Cargo.toml",
