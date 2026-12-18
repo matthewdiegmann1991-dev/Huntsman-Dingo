@@ -294,16 +294,17 @@ fn append_audit_record(path: &PathBuf, line: &str) -> std::io::Result<()> {
     writeln!(f, "{}", line)
 }
 
-fn read_recent_audit(path: &PathBuf, limit: usize) -> Vec<serde_json::Value> {
-    let mut items = Vec::new();
-    if let Ok(content) = fs::read_to_string(path) {
-        for line in content.lines().rev().take(limit) {
-            if let Ok(val) = serde_json::from_str::<serde_json::Value>(line) {
-                items.push(val);
-            }
-        }
-    }
-    items
+fn read_recent_audit(path: &PathBuf, limit: usize) -> std::io::Result<Vec<serde_json::Value>> {
+    let content = fs::read_to_string(path)?;
+    content
+        .lines()
+        .rev()
+        .take(limit)
+        .map(|line| {
+            serde_json::from_str(line)
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+        })
+        .collect()
 }
 
 const WEB_UI: &str = r#"<!DOCTYPE html>
@@ -418,9 +419,14 @@ async function executeRecon() {
 }
 async function loadHistory() {
   const out = document.getElementById('output');
-  const r = await fetch('/api/history');
-  const d = await r.json();
-  out.textContent = JSON.stringify(d, null, 2);
+  try {
+    const r = await fetch('/api/history', {cache: 'no-store'});
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const d = await r.json();
+    out.textContent = JSON.stringify(d, null, 2);
+  } catch (e) {
+    out.textContent = 'History unavailable: ' + e.message;
+  }
 }
 async function flushCache() {
   await fetch('/api/flush', {method: 'POST'});
@@ -491,16 +497,25 @@ fn handle_request(mut req: tiny_http::Request, state: AppState, _worker_guard: A
                 .unwrap_or_else(|_| "{\"status\":\"error\"}".to_string());
             send_json(req, 200, body);
         }
-        (Method::Get, "/api/history") => {
-            let records = read_recent_audit(&state.audit_path, 25);
-            let body = serde_json::to_string(&serde_json::json!({
-                "ok": true,
-                "count": records.len(),
-                "records": records
-            }))
-            .unwrap_or_else(|_| "{\"ok\":false}".to_string());
-            send_json(req, 200, body);
-        }
+        (Method::Get, "/api/history") => match read_recent_audit(&state.audit_path, 25) {
+            Ok(records) => {
+                let body = serde_json::to_string(&serde_json::json!({
+                    "ok": true,
+                    "count": records.len(),
+                    "records": records
+                }))
+                .unwrap_or_else(|_| "{\"ok\":false}".to_string());
+                send_json(req, 200, body);
+            }
+            Err(e) => {
+                eprintln!("[AUDIT ERROR] Could not read history: {e}");
+                send_json(
+                    req,
+                    500,
+                    "{\"ok\":false,\"error\":\"audit_unavailable\"}".to_string(),
+                );
+            }
+        },
         (Method::Post, "/api/flush") => {
             if let Ok(mut g) = state.cache.lock() {
                 g.clear();
@@ -775,7 +790,9 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{append_audit_record, parse_rss_mb, prepare_audit_store, WEB_UI};
+    use super::{
+        append_audit_record, parse_rss_mb, prepare_audit_store, read_recent_audit, WEB_UI,
+    };
     use std::os::unix::fs::PermissionsExt;
 
     fn test_audit_path() -> std::path::PathBuf {
@@ -808,8 +825,20 @@ mod tests {
             0o600
         );
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\"ok\":true}\n");
+        assert_eq!(read_recent_audit(&path, 25).unwrap()[0]["ok"], true);
 
         std::fs::remove_dir_all(path.parent().unwrap().parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn audit_history_read_errors_are_not_reported_as_empty_results() {
+        let path = test_audit_path();
+        let parent = path.parent().unwrap().parent().unwrap();
+        std::fs::create_dir_all(parent).unwrap();
+        let blocker = parent.join("not-a-directory");
+        std::fs::write(&blocker, b"file").unwrap();
+        assert!(read_recent_audit(&blocker.join("audit.ndjson"), 25).is_err());
+        std::fs::remove_dir_all(parent).unwrap();
     }
 
     #[test]
