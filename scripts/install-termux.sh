@@ -5,7 +5,10 @@ repo='https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo.git'
 [[ "${PREFIX:-}" == /data/data/com.termux/files/usr ]] || { echo 'Termux prefix required' >&2; exit 2; }
 command -v getprop >/dev/null || { echo 'Android getprop unavailable' >&2; exit 2; }
 [[ -n "$(getprop ro.build.version.release)" ]] || { echo 'Android runtime not detected' >&2; exit 2; }
-for x in git cargo rustc clang; do command -v "$x" >/dev/null || { echo "Missing prerequisite: $x" >&2; exit 3; }; done
+for x in git cargo rustc clang pkg-config curl setsid nohup ps; do
+  command -v "$x" >/dev/null || { echo "Missing prerequisite: $x (install the corresponding Termux package)" >&2; exit 3; }
+done
+pkg-config --exists sqlite3 || { echo 'SQLite development files missing; run: pkg install libsqlite' >&2; exit 3; }
 root="$(git rev-parse --show-toplevel)"
 [[ "$(git -C "$root" remote get-url origin)" == "$repo" ]] || { echo 'Installation must originate from canonical GitHub repository' >&2; exit 4; }
 branch="$(git -C "$root" symbolic-ref --short HEAD)"

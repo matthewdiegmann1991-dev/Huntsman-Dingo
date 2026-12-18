@@ -93,7 +93,7 @@
       },
       {
         "path": "README.md",
-        "sha256": "2ded9688474f8cde9aa85edf5153d2786589b960f80bd1c90d1d4d544cd470d7"
+        "sha256": "b146331eaa7d9071aa77d2bef86fff5f6c2940b8ecd1acac182dca422b5c0cb3"
       },
       {
         "path": "crates/hse-node/Cargo.toml",
@@ -126,6 +126,14 @@
       {
         "path": "scripts/huntsman-service.sh",
         "sha256": "69509148e2d3525dcce2bdc18fb3ea21a7f2ab03aef2c955b895410429f0ed5d"
+      },
+      {
+        "path": "scripts/install-termux.sh",
+        "sha256": "a6515a7960c2815d18063aed9021143ff16d7dc40582379c91eec493ae3a9d17"
+      },
+      {
+        "path": "scripts/verify-termux.sh",
+        "sha256": "e776544ebe33e119c5d03b949749a83d68e701ad2004833b25600bc2bc2d28a5"
       }
     ],
     "removed_lockfiles": [

@@ -5,6 +5,9 @@ command -v getprop >/dev/null
 [[ "$(uname -m)" == aarch64 ]]
 [[ "${PREFIX:-}" == /data/data/com.termux/files/usr ]]
 [[ -n "$(getprop ro.build.version.release)" ]]
+for x in curl grep mktemp ps setsid nohup; do
+  command -v "$x" >/dev/null || { echo "Missing prerequisite: $x" >&2; exit 3; }
+done
 root="$(git rev-parse --show-toplevel)"
 [[ "$(git -C "$root" remote get-url origin)" == "$repo" ]]
 remote="$(git ls-remote "$repo" refs/heads/main | cut -f1)"

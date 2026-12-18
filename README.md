@@ -13,7 +13,7 @@ The historical manifest-compare `xtask` sources are retained at `crates/manifest
 
 ## Android Termux (unrooted)
 
-Install the build and runtime prerequisites using `pkg install git rust clang pkg-config libsqlite curl` if absent. No root access is required. After the GitHub `main` branch has been published and verified:
+Install the build and runtime prerequisites using `pkg install git rust clang pkg-config libsqlite curl coreutils procps util-linux` if absent. No root access is required. The installer checks the compiler, SQLite development metadata, HTTP client, and service-manager utilities before building. After the GitHub `main` branch has been published and verified:
 
 ```sh
 git clone https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo.git
