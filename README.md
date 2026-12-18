@@ -31,7 +31,7 @@ The workspace has one root `Cargo.lock` and shared dependency declarations. Rele
 $HOME/.local/bin/huntsman-service start
 ```
 
-Open `http://127.0.0.1:18865/` in the Android browser. Stop it with `$HOME/.local/bin/huntsman-service stop`. Staywatch and HSE Node are independent processes and are not represented as connected until backend integration is implemented.
+Open `http://127.0.0.1:18865/` in the Android browser. Stop it with `$HOME/.local/bin/huntsman-service stop`. For an optional full local stack, start all four services with `$HOME/.local/bin/huntsman-service stack start`, inspect them with `stack status`, and stop them with `stack stop`. Starting only the main dashboard is the lower-memory default; stack commands preserve separate processes and loopback-only bindings.
 
 ## Provenance and limitations
 

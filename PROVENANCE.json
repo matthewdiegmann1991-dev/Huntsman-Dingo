@@ -93,7 +93,7 @@
       },
       {
         "path": "README.md",
-        "sha256": "33170b9d2331f8e8e1bbe9e8efb54b5a9572943549c4f901790303c6d122976a"
+        "sha256": "35fdb2af0e468cd97cf07d16d67c2be926e50dc15cf09dde21e46bd2253ae30a"
       },
       {
         "path": "crates/hse-node/Cargo.toml",
@@ -125,7 +125,7 @@
       },
       {
         "path": "scripts/huntsman-service.sh",
-        "sha256": "64b6cd85893814d1185479bb9da6db886fdbd904e09c23dde9abe9acb4b3f1a8"
+        "sha256": "02622f836c0cbaf117a0a6df8c2f5069335975df2008842dd35e73a0a74475ec"
       }
     ],
     "removed_lockfiles": [
