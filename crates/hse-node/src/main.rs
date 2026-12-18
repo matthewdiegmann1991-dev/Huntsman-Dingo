@@ -4,6 +4,7 @@ use std::env;
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -259,17 +260,38 @@ fn record_circuit_outcome(
     }
 }
 
-fn append_audit_record(path: &PathBuf, line: &str) {
-    if let Ok(meta) = fs::metadata(path) {
-        if meta.len() >= MAX_AUDIT_FILE_BYTES {
+fn prepare_audit_store(path: &PathBuf) -> std::io::Result<()> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| std::io::Error::other("audit path has no parent directory"))?;
+    fs::create_dir_all(parent)?;
+    fs::set_permissions(parent, fs::Permissions::from_mode(0o700))?;
+    OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .open(path)?
+        .set_permissions(fs::Permissions::from_mode(0o600))
+}
+
+fn append_audit_record(path: &PathBuf, line: &str) -> std::io::Result<()> {
+    match fs::metadata(path) {
+        Ok(meta) if meta.len() >= MAX_AUDIT_FILE_BYTES => {
             let mut backup = path.clone();
             backup.set_extension("ndjson.prev");
-            let _ = fs::rename(path, backup);
+            fs::rename(path, backup)?;
         }
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
     }
-    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(path) {
-        let _ = writeln!(f, "{}", line);
-    }
+    let mut f = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .open(path)?;
+    f.set_permissions(fs::Permissions::from_mode(0o600))?;
+    writeln!(f, "{}", line)
 }
 
 fn read_recent_audit(path: &PathBuf, limit: usize) -> Vec<serde_json::Value> {
@@ -664,7 +686,9 @@ fn handle_request(mut req: tiny_http::Request, state: AppState, _worker_guard: A
             let serialized =
                 serde_json::to_string(&res).unwrap_or_else(|_| "{\"ok\":false}".to_string());
 
-            append_audit_record(&state.audit_path, &serialized);
+            if let Err(e) = append_audit_record(&state.audit_path, &serialized) {
+                eprintln!("[AUDIT ERROR] Could not append record: {e}");
+            }
 
             if ok {
                 if let Ok(mut g) = state.cache.lock() {
@@ -692,6 +716,10 @@ fn main() {
     let bind_addr = env::var("HSE_BIND").unwrap_or_else(|_| "127.0.0.1:18867".to_string());
     let home = env::var("HOME").unwrap_or_else(|_| ".".to_string());
     let audit_path = PathBuf::from(home).join(".local/share/hse-node/audit.ndjson");
+    if let Err(e) = prepare_audit_store(&audit_path) {
+        eprintln!("[FATAL] Cannot prepare audit store: {e}");
+        std::process::exit(1);
+    }
 
     let server = match Server::http(&bind_addr) {
         Ok(s) => s,
@@ -742,7 +770,42 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_rss_mb, WEB_UI};
+    use super::{append_audit_record, parse_rss_mb, prepare_audit_store, WEB_UI};
+    use std::os::unix::fs::PermissionsExt;
+
+    fn test_audit_path() -> std::path::PathBuf {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir()
+            .join(format!("hse-node-audit-{}-{nonce}", std::process::id()))
+            .join("private")
+            .join("audit.ndjson")
+    }
+
+    #[test]
+    fn audit_store_initializes_private_directory_and_appends_records() {
+        let path = test_audit_path();
+        prepare_audit_store(&path).unwrap();
+        append_audit_record(&path, r#"{"ok":true}"#).unwrap();
+
+        assert_eq!(
+            std::fs::metadata(path.parent().unwrap())
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o700
+        );
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\"ok\":true}\n");
+
+        std::fs::remove_dir_all(path.parent().unwrap().parent().unwrap()).unwrap();
+    }
 
     #[test]
     fn parses_kernel_reported_rss_without_page_size_assumptions() {
