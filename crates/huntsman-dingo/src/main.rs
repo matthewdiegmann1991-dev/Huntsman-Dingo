@@ -96,15 +96,15 @@ fn tool_status(tool: &LocalTool, status: &str) -> String {
     )
 }
 
-fn local_tools() -> String {
+fn local_tools(core_port: u16) -> String {
     let mut tools = Vec::with_capacity(LOCAL_TOOLS.len() + 1);
     tools.push(format!(
-        "{{\"name\":\"HUNTSMAN-Dingo\",\"status\":\"ready\",\"url\":\"http://127.0.0.1:{DEFAULT_PORT}/\"}}"
+        "{{\"name\":\"HUNTSMAN-Dingo\",\"status\":\"ready\",\"url\":\"http://127.0.0.1:{core_port}/\"}}"
     ));
     tools.extend(LOCAL_TOOLS.iter().map(loopback_health));
     format!("{{\"tools\":[{}]}}", tools.join(","))
 }
-fn handle(mut s: TcpStream) -> std::io::Result<()> {
+fn handle(mut s: TcpStream, port: u16) -> std::io::Result<()> {
     s.set_read_timeout(Some(Duration::from_secs(3)))?;
     let mut b = [0u8; 8192];
     let n = s.read(&mut b)?;
@@ -117,7 +117,7 @@ fn handle(mut s: TcpStream) -> std::io::Result<()> {
             send(&mut s, "200 OK", "application/json", STATUS)
         }
         "GET /api/tools HTTP/1.1" | "GET /api/tools HTTP/1.0" => {
-            send(&mut s, "200 OK", "application/json", &local_tools())
+            send(&mut s, "200 OK", "application/json", &local_tools(port))
         }
         _ => send(&mut s, "404 Not Found", "text/plain", "Not found"),
     }
@@ -128,7 +128,7 @@ fn serve(port: u16) -> std::io::Result<()> {
     for c in l.incoming() {
         match c {
             Ok(s) => {
-                if let Err(e) = handle(s) {
+                if let Err(e) = handle(s, port) {
                     eprintln!("{e}")
                 }
             }
@@ -217,12 +217,18 @@ mod tests {
     }
     #[test]
     fn tool_discovery_lists_consolidated_loopback_services() {
-        let tools = local_tools();
+        let tools = local_tools(DEFAULT_PORT);
         assert!(tools.contains("HUNTSMAN-Dingo"));
         assert!(tools.contains("Manifest Compare"));
         assert!(tools.contains("127.0.0.1:18866"));
         assert!(tools.contains("127.0.0.1:8765"));
         assert!(tools.contains("127.0.0.1:18867"));
+    }
+    #[test]
+    fn tool_discovery_uses_the_active_dashboard_port() {
+        let tools = local_tools(19000);
+        assert!(tools.contains("\"url\":\"http://127.0.0.1:19000/\""));
+        assert!(!tools.contains("\"url\":\"http://127.0.0.1:18865/\""));
     }
     #[test]
     fn health_check_requires_successful_http_response() {
