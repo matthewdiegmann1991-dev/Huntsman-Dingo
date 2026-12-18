@@ -11,4 +11,4 @@ serde_json = { workspace = true, features = ["raw_value"] }
 name = "manifest-compare"
 path = "main.rs"
 
-
+[lints]

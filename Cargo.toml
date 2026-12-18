@@ -16,3 +16,9 @@ debug = 0
 
 [profile.dev]
 debug = 0
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"

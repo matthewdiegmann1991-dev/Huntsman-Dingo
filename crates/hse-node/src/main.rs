@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+#![cfg_attr(test, allow(clippy::unwrap_used))]
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::env;
@@ -473,7 +475,7 @@ fn handle_request(mut req: tiny_http::Request, state: AppState, _worker_guard: A
     let url = req.url().to_string();
     let method = req.method().clone();
 
-    if read_rss_mb().map_or(true, |rss_mb| rss_mb > (RSS_CEILING_MB - 12.0)) {
+    if read_rss_mb().is_none_or(|rss_mb| rss_mb > (RSS_CEILING_MB - 12.0)) {
         if let Ok(mut g) = state.cache.lock() {
             g.clear();
         }
@@ -756,6 +758,21 @@ fn handle_request(mut req: tiny_http::Request, state: AppState, _worker_guard: A
     }
 }
 
+fn validate_bind_addr(addr: &str, allow_non_loopback: bool) -> Result<(), String> {
+    let sock: std::net::SocketAddr = addr
+        .parse()
+        .map_err(|_| format!("invalid HSE_BIND socket address: {addr}"))?;
+    if sock.port() < 1024 {
+        return Err(format!("HSE_BIND port must be >= 1024: {}", sock.port()));
+    }
+    if !allow_non_loopback && !sock.ip().is_loopback() {
+        return Err(format!(
+            "refusing non-loopback HSE_BIND={addr} (set HSE_ALLOW_NON_LOOPBACK=1 to override)"
+        ));
+    }
+    Ok(())
+}
+
 fn main() {
     let bind_addr = env::var("HSE_BIND").unwrap_or_else(|_| "127.0.0.1:18867".to_string());
     let home = env::var("HOME").unwrap_or_else(|_| ".".to_string());
@@ -765,6 +782,11 @@ fn main() {
         std::process::exit(1);
     }
 
+    let allow_non_loopback = env::var("HSE_ALLOW_NON_LOOPBACK").ok().as_deref() == Some("1");
+    if let Err(err) = validate_bind_addr(&bind_addr, allow_non_loopback) {
+        eprintln!("{err}");
+        std::process::exit(2);
+    }
     let server = match Server::http(&bind_addr) {
         Ok(s) => s,
         Err(e) => {
@@ -911,5 +933,14 @@ mod tests {
         assert!(csp.contains("script-src 'unsafe-inline'"));
         assert!(csp.contains("connect-src 'self'"));
         assert!(csp.contains("frame-ancestors 'none'"));
+    }
+
+    #[test]
+    fn bind_addr_enforces_loopback_and_unprivileged_port() {
+        assert!(crate::validate_bind_addr("127.0.0.1:18867", false).is_ok());
+        assert!(crate::validate_bind_addr("[::1]:18867", false).is_ok());
+        assert!(crate::validate_bind_addr("0.0.0.0:18867", false).is_err());
+        assert!(crate::validate_bind_addr("127.0.0.1:80", false).is_err());
+        assert!(crate::validate_bind_addr("0.0.0.0:18867", true).is_ok());
     }
 }
