@@ -125,7 +125,7 @@
       },
       {
         "path": "scripts/huntsman-service.sh",
-        "sha256": "02622f836c0cbaf117a0a6df8c2f5069335975df2008842dd35e73a0a74475ec"
+        "sha256": "69509148e2d3525dcce2bdc18fb3ea21a7f2ab03aef2c955b895410429f0ed5d"
       }
     ],
     "removed_lockfiles": [

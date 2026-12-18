@@ -76,7 +76,8 @@ start_named() {
   pid=$!
   printf '%s\n' "$pid" > "$pidfile"
   for _ in {1..20}; do
-    if curl --silent --fail --max-time 1 "http://127.0.0.1:$port$path" >/dev/null; then
+    if alive "$name" "$pidfile" &&
+      curl --silent --fail --max-time 1 "http://127.0.0.1:$port$path" >/dev/null; then
       echo "RUNNING service=$name port=$port pid=$pid"
       STARTED_NOW=1
       return 0
