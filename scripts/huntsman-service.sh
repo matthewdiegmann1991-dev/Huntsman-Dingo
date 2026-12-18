@@ -6,7 +6,7 @@ mkdir -p "$STATE"; chmod 700 "$STATE"
 usage(){ echo 'Usage: huntsman-service.sh start [port] | stop [port] | status [port] | list | logs [port]'; }
 valid_port(){ [[ "$1" =~ ^[0-9]{1,5}$ ]] && ((10#$1 >= 1024 && 10#$1 <= 65535)); }
 alive(){ local pid; [[ -s "$1" ]] || return 1; read -r pid < "$1"; [[ "$pid" =~ ^[0-9]+$ ]] || return 1; kill -0 "$pid" 2>/dev/null || return 1; local cmd; cmd="$(ps -p "$pid" -o args= 2>/dev/null || :)"; [[ "$cmd" == *huntsman-dingo* ]]; }
-cmd="${1:-}"; port="${2:-8765}";
+cmd="${1:-}"; port="${2:-18865}";
 case "$cmd" in
  start|stop|status|logs) valid_port "$port" || { echo 'Invalid port (1024-65535)' >&2; exit 2; };;
  list) for f in "$STATE"/instance-*.pid; do [[ -e "$f" ]] || continue; p="${f##*/instance-}"; p="${p%.pid}"; if alive "$f"; then echo "$p RUNNING $(cat "$f")"; else echo "$p STOPPED"; fi; done; exit 0;;

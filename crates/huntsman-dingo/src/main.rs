@@ -9,6 +9,7 @@ use std::{
 const STATUS: &str =
     r#"{"name":"huntsman-dingo","version":"0.1.0","status":"ready","mode":"local-only"}"#;
 const UI: &str = include_str!("../web/index.html");
+const DEFAULT_PORT: u16 = 18865;
 fn send(s: &mut TcpStream, code: &str, typ: &str, body: &str) -> std::io::Result<()> {
     write!(
         s,
@@ -71,7 +72,7 @@ fn run(a: &[String]) -> Result<(), String> {
             println!("{STATUS}");
             Ok(())
         }
-        [c] if c == "serve" => serve(8765).map_err(|e| e.to_string()),
+        [c] if c == "serve" => serve(DEFAULT_PORT).map_err(|e| e.to_string()),
         [c, p] if c == "serve" => {
             let p: u16 = p.parse().map_err(|_| "invalid port")?;
             if p == 0 {
@@ -119,5 +120,8 @@ mod tests {
         assert!(UI.contains("Entities &amp; graph"));
         assert!(UI.contains("name=\"viewport\""));
         assert!(UI.contains("aria-label=\"Investigation navigation\""));
+        assert!(UI.contains("aria-live=\"polite\""));
+        assert!(UI.contains("aria-label=\"Refresh local API status\""));
+        assert!(UI.contains("cache: 'no-store'"));
     }
 }

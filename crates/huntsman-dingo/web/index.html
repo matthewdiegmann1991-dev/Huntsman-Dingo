@@ -1,7 +1,275 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><title>HUNTSMAN · Investigation Workspace</title>
-<style>
-:root{color-scheme:dark;--bg:#0b1017;--panel:#121c27;--line:#29394a;--ink:#e6edf5;--muted:#a0b2c5;--accent:#52c6b2}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px system-ui,sans-serif}header{display:flex;align-items:center;justify-content:space-between;padding:15px 20px;background:#101925;border-bottom:1px solid var(--line)}.brand{font-weight:800;letter-spacing:.12em}.brand span{color:var(--accent)}.shell{display:grid;grid-template-columns:220px minmax(0,1fr);min-height:calc(100vh - 55px)}aside{background:#101925;border-right:1px solid var(--line);padding:18px 12px}nav a{display:block;padding:12px;color:var(--muted);text-decoration:none;border-radius:7px}nav a[aria-current=page],nav a:hover{background:#203344;color:#fff}main{padding:24px;max-width:1450px;width:100%;margin:auto}h1{margin:0 0 6px;font-size:24px}p{color:var(--muted)}.cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:22px 0}.card,.panel{border:1px solid var(--line);background:var(--panel);border-radius:10px;padding:20px}.metric{font-size:26px;font-weight:750;margin-top:12px}.k{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.09em}.layout{display:grid;grid-template-columns:1.3fr 1fr;gap:14px}.panel h2{font-size:16px;margin:0 0 18px}.empty{border:1px dashed #42566c;border-radius:8px;padding:32px;text-align:center;color:var(--muted)}.pill{color:var(--accent);font-size:12px}code{overflow-wrap:anywhere}footer{margin-top:24px;color:var(--muted);font-size:12px}@media(max-width:760px){.shell{grid-template-columns:1fr}aside{border-right:0;border-bottom:1px solid var(--line);padding:8px}nav{display:flex;overflow-x:auto}nav a{white-space:nowrap;padding:10px}main{padding:14px}.cards{grid-template-columns:1fr}.layout{grid-template-columns:1fr}}
-</style></head><body><header><div class="brand">HUNTSMAN<span> / DINGO</span></div><div class="pill" id="connection" role="status">Checking local API…</div></header><div class="shell"><aside><nav aria-label="Investigation navigation"><a href="#overview" aria-current="page">Overview</a><a href="#investigations">Investigations</a><a href="#entities">Entities &amp; graph</a><a href="#sources">Data sources</a><a href="#activity">Activity</a></nav></aside><main><section id="overview"><h1>Investigation workspace</h1><p>Local-first forensic intelligence dashboard · Android Termux</p><div class="cards"><div class="card"><div class="k">Engine</div><div class="metric" id="engine">Checking</div></div><div class="card"><div class="k">Investigations</div><div class="metric">—</div><div class="k">Not connected</div></div><div class="card"><div class="k">Evidence records</div><div class="metric">—</div><div class="k">Not connected</div></div></div></section><div class="layout"><section class="panel" id="investigations"><h2>Investigations</h2><div class="empty">No investigation store connected. This view does not fabricate records.</div></section><section class="panel" id="entities"><h2>Entity relationships</h2><div class="empty">Graph visualization pending backend integration.</div></section><section class="panel" id="sources"><h2>Data sources</h2><p>Provider adapters require separate capability and authorization checks.</p></section><section class="panel" id="activity"><h2>Engine activity</h2><p>Read-only status: <code id="details">Awaiting response</code></p></section></div><footer>Original HUNTSMAN interface inspired by investigative workflows; no SpiderFoot or Maltego assets copied.</footer></main></div><script>
-(async()=>{const el=document.getElementById('connection'),engine=document.getElementById('engine'),details=document.getElementById('details');try{const r=await fetch('/api/status',{cache:'no-store'});if(!r.ok)throw Error('HTTP '+r.status);const data=await r.json();engine.textContent=data.status==='ready'?'Ready':String(data.status||'Unknown');details.textContent=JSON.stringify(data);el.textContent='Local API connected';}catch(e){engine.textContent='Offline';el.textContent='Local API unavailable';details.textContent=String(e.message||e);}})();
-</script></body></html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0b1017">
+  <title>HUNTSMAN · Investigation Workspace</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b1017;
+      --panel: #121c27;
+      --panel-raised: #172432;
+      --line: #29394a;
+      --ink: #e6edf5;
+      --muted: #a0b2c5;
+      --accent: #52c6b2;
+      --danger: #ff907f;
+      font: 15px/1.5 system-ui, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--ink); }
+    button, a { font: inherit; }
+    a { color: var(--accent); }
+    a:focus-visible, button:focus-visible {
+      outline: 3px solid var(--accent);
+      outline-offset: 3px;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      min-height: 64px;
+      padding: 12px 20px;
+      background: #101925;
+      border-bottom: 1px solid var(--line);
+    }
+    .brand { font-weight: 800; letter-spacing: .12em; white-space: nowrap; }
+    .brand span { color: var(--accent); }
+    .header-actions { display: flex; align-items: center; gap: 12px; }
+    #connection { color: var(--muted); font-size: .9rem; }
+    #connection[data-state="ready"] { color: var(--accent); }
+    #connection[data-state="error"] { color: var(--danger); }
+    button {
+      min-height: 42px;
+      padding: 8px 14px;
+      color: var(--ink);
+      background: var(--panel-raised);
+      border: 1px solid #40556b;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+    button:disabled { cursor: wait; opacity: .7; }
+    .shell {
+      display: grid;
+      grid-template-columns: 220px minmax(0, 1fr);
+      min-height: calc(100vh - 64px);
+    }
+    aside {
+      position: sticky;
+      top: 64px;
+      align-self: start;
+      height: calc(100vh - 64px);
+      padding: 18px 12px;
+      overflow-y: auto;
+      background: #101925;
+      border-right: 1px solid var(--line);
+    }
+    nav a {
+      display: block;
+      margin: 3px 0;
+      padding: 11px 12px;
+      color: var(--muted);
+      text-decoration: none;
+      border-radius: 7px;
+    }
+    nav a[aria-current="page"], nav a:hover {
+      color: #fff;
+      background: #203344;
+    }
+    main { width: min(100%, 1450px); margin: 0 auto; padding: 28px; }
+    section { scroll-margin-top: 84px; }
+    h1 { margin: 0 0 6px; font-size: clamp(1.5rem, 3vw, 2rem); line-height: 1.2; }
+    h2 { margin: 0 0 14px; font-size: 1.1rem; }
+    p { color: var(--muted); }
+    .intro { margin: 0; }
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+      margin: 22px 0;
+    }
+    .card, .panel {
+      min-width: 0;
+      padding: 18px;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+    }
+    .metric { margin-top: 8px; font-size: 1.5rem; font-weight: 750; overflow-wrap: anywhere; }
+    .k {
+      color: var(--muted);
+      font-size: .75rem;
+      text-transform: uppercase;
+      letter-spacing: .09em;
+    }
+    .layout { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+    .empty {
+      padding: 24px;
+      color: var(--muted);
+      text-align: center;
+      border: 1px dashed #42566c;
+      border-radius: 8px;
+    }
+    .tool-list { display: grid; gap: 10px; }
+    .tool {
+      padding: 14px;
+      background: var(--panel-raised);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+    }
+    .tool p { margin: 5px 0 0; }
+    code { overflow-wrap: anywhere; }
+    footer { margin-top: 24px; color: var(--muted); font-size: .8rem; }
+    @media (max-width: 760px) {
+      header { padding: 10px 14px; }
+      .shell { grid-template-columns: minmax(0, 1fr); }
+      aside {
+        position: sticky;
+        top: 64px;
+        z-index: 1;
+        height: auto;
+        padding: 6px 8px;
+        border-right: 0;
+        border-bottom: 1px solid var(--line);
+      }
+      nav { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: thin; }
+      nav a { flex: 0 0 auto; min-height: 44px; padding: 10px; }
+      main { padding: 20px 14px; }
+      .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+      .layout { grid-template-columns: minmax(0, 1fr); }
+    }
+    @media (max-width: 420px) {
+      header { align-items: flex-start; }
+      .header-actions { align-items: flex-end; flex-direction: column-reverse; gap: 4px; }
+      #connection { font-size: .8rem; }
+      .cards { grid-template-columns: minmax(0, 1fr); }
+      .card, .panel { padding: 15px; }
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      html { scroll-behavior: smooth; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">HUNTSMAN<span> / DINGO</span></div>
+    <div class="header-actions">
+      <div id="connection" role="status" aria-live="polite" data-state="checking">Checking local API…</div>
+      <button id="refresh" type="button" aria-label="Refresh local API status">Refresh</button>
+    </div>
+  </header>
+  <div class="shell">
+    <aside>
+      <nav aria-label="Investigation navigation">
+        <a href="#overview" aria-current="page">Overview</a>
+        <a href="#investigations">Investigations</a>
+        <a href="#entities">Entities &amp; graph</a>
+        <a href="#tools">Local tools</a>
+        <a href="#activity">Activity</a>
+      </nav>
+    </aside>
+    <main>
+      <section id="overview">
+        <h1>Investigation workspace</h1>
+        <p class="intro">Local-first workspace · Designed for Android Termux · No root required</p>
+        <div class="cards">
+          <div class="card">
+            <div class="k">Core engine</div>
+            <div class="metric" id="engine">Checking</div>
+          </div>
+          <div class="card">
+            <div class="k">Runtime mode</div>
+            <div class="metric" id="mode">—</div>
+          </div>
+          <div class="card">
+            <div class="k">Version</div>
+            <div class="metric" id="version">—</div>
+          </div>
+        </div>
+      </section>
+      <div class="layout">
+        <section class="panel" id="investigations">
+          <h2>Investigations</h2>
+          <div class="empty">No investigation store connected. This view does not fabricate records.</div>
+        </section>
+        <section class="panel" id="entities">
+          <h2>Entity relationships</h2>
+          <div class="empty">Graph visualization is not connected to a backend.</div>
+        </section>
+        <section class="panel" id="tools">
+          <h2>Local tools</h2>
+          <div class="tool-list">
+            <div class="tool">
+              <strong>Manifest Compare</strong>
+              <p>Generate an offline HTML report from a JSON manifest:</p>
+              <code>manifest-compare --html &lt; manifest.json</code>
+            </div>
+            <div class="tool">
+              <strong>Staywatch</strong>
+              <p>Separate local service on <code>127.0.0.1:8765</code>; start it with <code>staywatch-engine serve</code>.</p>
+            </div>
+            <div class="tool">
+              <strong>HSE Node</strong>
+              <p>Separate local service on <code>127.0.0.1:18867</code>; start it with <code>hse-node</code>.</p>
+            </div>
+          </div>
+        </section>
+        <section class="panel" id="activity">
+          <h2>Engine activity</h2>
+          <p>Read-only API status: <code id="details">Awaiting response</code></p>
+          <p>Last checked: <time id="checked">Not yet checked</time></p>
+        </section>
+      </div>
+      <footer>
+        The dashboard displays only data returned by the connected local API. Other tools run independently and are not shown as connected.
+      </footer>
+    </main>
+  </div>
+  <script>
+    const connection = document.getElementById('connection');
+    const engine = document.getElementById('engine');
+    const mode = document.getElementById('mode');
+    const version = document.getElementById('version');
+    const details = document.getElementById('details');
+    const checked = document.getElementById('checked');
+    const refresh = document.getElementById('refresh');
+
+    async function refreshStatus() {
+      refresh.disabled = true;
+      connection.dataset.state = 'checking';
+      connection.textContent = 'Checking local API…';
+      try {
+        const response = await fetch('/api/status', { cache: 'no-store' });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const data = await response.json();
+        engine.textContent = data.status === 'ready' ? 'Ready' : String(data.status || 'Unknown');
+        mode.textContent = String(data.mode || 'Unknown');
+        version.textContent = String(data.version || 'Unknown');
+        details.textContent = JSON.stringify(data);
+        connection.dataset.state = data.status === 'ready' ? 'ready' : 'error';
+        connection.textContent = data.status === 'ready' ? 'Local API connected' : 'Local API status unknown';
+      } catch (error) {
+        engine.textContent = 'Offline';
+        mode.textContent = '—';
+        version.textContent = '—';
+        details.textContent = String(error.message || error);
+        connection.dataset.state = 'error';
+        connection.textContent = 'Local API unavailable';
+      } finally {
+        checked.textContent = new Date().toLocaleTimeString();
+        refresh.disabled = false;
+      }
+    }
+
+    refresh.addEventListener('click', refreshStatus);
+    refreshStatus();
+  </script>
+</body>
+</html>

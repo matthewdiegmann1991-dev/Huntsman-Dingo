@@ -678,7 +678,7 @@ fn handle_request(mut req: tiny_http::Request, state: AppState, _worker_guard: A
 }
 
 fn main() {
-    let bind_addr = env::var("HSE_BIND").unwrap_or_else(|_| "127.0.0.1:8765".to_string());
+    let bind_addr = env::var("HSE_BIND").unwrap_or_else(|_| "127.0.0.1:18867".to_string());
     let home = env::var("HOME").unwrap_or_else(|_| ".".to_string());
     let audit_path = PathBuf::from(home).join(".local/share/hse-node/audit.ndjson");
 
