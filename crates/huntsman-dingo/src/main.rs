@@ -39,7 +39,7 @@ const LOCAL_TOOLS: [LocalTool; 3] = [
 fn send(s: &mut TcpStream, code: &str, typ: &str, body: &str) -> std::io::Result<()> {
     write!(
         s,
-        "HTTP/1.1 {code}\r\nContent-Type: {typ}\r\nContent-Length: {}\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\n\r\n",
+        "HTTP/1.1 {code}\r\nContent-Type: {typ}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n\r\n",
         body.len()
     )?;
     s.write_all(body.as_bytes())
@@ -214,6 +214,28 @@ mod tests {
         assert!(UI.contains("aria-label=\"Refresh local API status\""));
         assert!(UI.contains("cache: 'no-store'"));
         assert!(UI.contains("['online', 'ready'].includes(tool.status)"));
+    }
+    #[test]
+    fn responses_disable_caching_and_restrict_content() {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = server.local_addr().unwrap();
+        let client = std::thread::spawn(move || {
+            let mut socket = TcpStream::connect(address).unwrap();
+            socket
+                .write_all(b"GET /api/status HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                .unwrap();
+            socket.shutdown(std::net::Shutdown::Write).unwrap();
+            let mut response = Vec::new();
+            socket.read_to_end(&mut response).unwrap();
+            response
+        });
+        handle(server.accept().unwrap().0, DEFAULT_PORT).unwrap();
+        let response = client.join().unwrap();
+        let headers = String::from_utf8_lossy(&response);
+        assert!(headers.contains("Cache-Control: no-store"));
+        assert!(headers.contains("X-Content-Type-Options: nosniff"));
+        assert!(headers.contains("connect-src 'self'"));
+        assert!(headers.contains("frame-ancestors 'none'"));
     }
     #[test]
     fn tool_discovery_lists_consolidated_loopback_services() {

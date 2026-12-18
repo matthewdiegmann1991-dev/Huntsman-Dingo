@@ -105,7 +105,7 @@
       },
       {
         "path": "crates/huntsman-dingo/src/main.rs",
-        "sha256": "1587fcff23786663eacd701ea835d46cef2e21c644975f751f4d67674af5fbed"
+        "sha256": "3955f3cfde7a77aaaa50c1ae5b5298365a72bb875233f8dcf272648b41881d84"
       },
       {
         "path": "crates/huntsman-dingo/web/index.html",
