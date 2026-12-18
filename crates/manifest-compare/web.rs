@@ -112,7 +112,7 @@ fn handle(mut s: TcpStream, host: &str) -> io::Result<()> {
     )
 }
 pub fn serve() -> io::Result<()> {
-    let listener = TcpListener::bind(("127.0.0.1", 0))?;
+    let listener = TcpListener::bind(("127.0.0.1", 18866))?;
     let host = listener.local_addr()?.to_string();
     println!("http://{host}/");
     for stream in listener.incoming() {

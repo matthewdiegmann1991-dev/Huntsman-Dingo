@@ -125,6 +125,8 @@
       border-radius: 8px;
     }
     .tool p { margin: 5px 0 0; }
+    .tool-status { float: right; color: var(--muted); font-size: .78rem; }
+    .tool-status[data-status="online"], .tool-status[data-status="ready"] { color: var(--accent); }
     code { overflow-wrap: anywhere; }
     footer { margin-top: 24px; color: var(--muted); font-size: .8rem; }
     @media (max-width: 760px) {
@@ -205,7 +207,7 @@
         </section>
         <section class="panel" id="tools">
           <h2>Local tools</h2>
-          <div class="tool-list">
+          <div class="tool-list" id="tool-list">
             <div class="tool">
               <strong>Manifest Compare</strong>
               <p>Generate an offline HTML report from a JSON manifest:</p>
@@ -240,6 +242,36 @@
     const details = document.getElementById('details');
     const checked = document.getElementById('checked');
     const refresh = document.getElementById('refresh');
+    const toolList = document.getElementById('tool-list');
+
+    async function refreshTools() {
+      try {
+        const response = await fetch('/api/tools', { cache: 'no-store' });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const data = await response.json();
+        toolList.replaceChildren();
+        for (const tool of data.tools || []) {
+          const item = document.createElement('div');
+          item.className = 'tool';
+          const status = document.createElement('span');
+          status.className = 'tool-status';
+          status.dataset.status = tool.status;
+          status.textContent = tool.status === 'online' ? 'Connected' : 'Offline';
+          const title = document.createElement('strong');
+          title.textContent = tool.name;
+          const link = document.createElement('p');
+          const anchor = document.createElement('a');
+          anchor.href = tool.url;
+          anchor.textContent = tool.url;
+          anchor.rel = 'noreferrer';
+          link.append(anchor);
+          item.append(status, title, link);
+          toolList.append(item);
+        }
+      } catch (error) {
+        toolList.setAttribute('aria-label', 'Tool discovery unavailable');
+      }
+    }
 
     async function refreshStatus() {
       refresh.disabled = true;
@@ -269,7 +301,9 @@
     }
 
     refresh.addEventListener('click', refreshStatus);
+    refresh.addEventListener('click', refreshTools);
     refreshStatus();
+    refreshTools();
   </script>
 </body>
 </html>

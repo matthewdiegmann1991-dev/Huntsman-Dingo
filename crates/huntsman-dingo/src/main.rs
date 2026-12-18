@@ -2,7 +2,7 @@
 use std::{
     env,
     io::{Read, Write},
-    net::{TcpListener, TcpStream, ToSocketAddrs},
+    net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs},
     process::ExitCode,
     time::Duration,
 };
@@ -18,6 +18,43 @@ fn send(s: &mut TcpStream, code: &str, typ: &str, body: &str) -> std::io::Result
     )?;
     s.write_all(body.as_bytes())
 }
+fn loopback_health(name: &str, port: u16, path: &str) -> String {
+    if port == DEFAULT_PORT {
+        return format!(
+            "{{\"name\":\"{name}\",\"status\":\"ready\",\"url\":\"http://127.0.0.1:{port}/\"}}"
+        );
+    }
+    let address: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
+    let status = match TcpStream::connect_timeout(&address, Duration::from_millis(350)) {
+        Ok(mut stream) => {
+            let _ = stream.set_read_timeout(Some(Duration::from_millis(350)));
+            let request = format!(
+                "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
+            );
+            if stream.write_all(request.as_bytes()).is_ok() {
+                let mut response = [0u8; 128];
+                match stream.read(&mut response) {
+                    Ok(0) => "offline",
+                    Ok(_) => "online",
+                    Err(_) => "offline",
+                }
+            } else {
+                "offline"
+            }
+        }
+        Err(_) => "offline",
+    };
+    format!("{{\"name\":\"{name}\",\"status\":\"{status}\",\"url\":\"http://127.0.0.1:{port}/\"}}")
+}
+fn local_tools() -> String {
+    let tools = [
+        loopback_health("HUNTSMAN-Dingo", DEFAULT_PORT, "/api/status"),
+        loopback_health("Manifest Compare", 18866, "/"),
+        loopback_health("Staywatch", 8765, "/api/status"),
+        loopback_health("HSE Node", 18867, "/api/status"),
+    ];
+    format!("{{\"tools\":[{}]}}", tools.join(","))
+}
 fn handle(mut s: TcpStream) -> std::io::Result<()> {
     s.set_read_timeout(Some(Duration::from_secs(3)))?;
     let mut b = [0u8; 8192];
@@ -29,6 +66,9 @@ fn handle(mut s: TcpStream) -> std::io::Result<()> {
         }
         "GET /api/status HTTP/1.1" | "GET /api/status HTTP/1.0" => {
             send(&mut s, "200 OK", "application/json", STATUS)
+        }
+        "GET /api/tools HTTP/1.1" | "GET /api/tools HTTP/1.0" => {
+            send(&mut s, "200 OK", "application/json", &local_tools())
         }
         _ => send(&mut s, "404 Not Found", "text/plain", "Not found"),
     }
@@ -116,6 +156,7 @@ mod tests {
     #[test]
     fn ui() {
         assert!(UI.contains("/api/status"));
+        assert!(UI.contains("/api/tools"));
         assert!(UI.contains("Investigation workspace"));
         assert!(UI.contains("Entities &amp; graph"));
         assert!(UI.contains("name=\"viewport\""));
@@ -123,5 +164,14 @@ mod tests {
         assert!(UI.contains("aria-live=\"polite\""));
         assert!(UI.contains("aria-label=\"Refresh local API status\""));
         assert!(UI.contains("cache: 'no-store'"));
+    }
+    #[test]
+    fn tool_discovery_lists_consolidated_loopback_services() {
+        let tools = local_tools();
+        assert!(tools.contains("HUNTSMAN-Dingo"));
+        assert!(tools.contains("Manifest Compare"));
+        assert!(tools.contains("127.0.0.1:18866"));
+        assert!(tools.contains("127.0.0.1:8765"));
+        assert!(tools.contains("127.0.0.1:18867"));
     }
 }

@@ -93,7 +93,7 @@
       },
       {
         "path": "README.md",
-        "sha256": "09c640d66cdddc1005fc0a98dea7f61140e17eecfd1047c9a23490708ee7c0ad"
+        "sha256": "33170b9d2331f8e8e1bbe9e8efb54b5a9572943549c4f901790303c6d122976a"
       },
       {
         "path": "crates/hse-node/Cargo.toml",
@@ -105,15 +105,19 @@
       },
       {
         "path": "crates/huntsman-dingo/src/main.rs",
-        "sha256": "33ecb31da53142fae6786928e59573cc3b3f075669e6c88079f47e8baaf41e3c"
+        "sha256": "4f2244bf9f280cb41071e7d8d04a480f0c309372fc4f86de05555f21158e8e48"
       },
       {
         "path": "crates/huntsman-dingo/web/index.html",
-        "sha256": "acbd498db5e6ce116d69e87a508711d15d6d47ceb08f4fbbd36c4c3f6f225644"
+        "sha256": "ffbb75db4aec8efbe445127cad64bcf8a712859772574995fb251e9496795346"
       },
       {
         "path": "crates/manifest-compare/Cargo.toml",
         "sha256": "36d0cec1af083cc833a3cb902d7b57c46c3f55ee38c63bf4b9a77dbdc6f5be15"
+      },
+      {
+        "path": "crates/manifest-compare/web.rs",
+        "sha256": "66dea89d4c62b5b0b5895042a2e866921f90d31d645f2d4186dc6e1a0835ab87"
       },
       {
         "path": "crates/staywatch-rust/Cargo.toml",
