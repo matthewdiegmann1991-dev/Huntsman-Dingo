@@ -373,7 +373,7 @@ const WEB_UI: &str = r#"<!DOCTYPE html>
 <script>
 async function pollStatus() {
   try {
-    const r = await fetch('/api/status');
+    const r = await fetch('/api/status', {cache: 'no-store'});
     const d = await r.json();
     const pill = document.getElementById('status-pill');
     pill.textContent = 'ONLINE // ' + d.arch.toUpperCase() + ' (PID ' + d.pid + ' | ' + d.uptime_sec + 's)';
@@ -427,7 +427,12 @@ async function flushCache() {
   pollStatus();
 }
 pollStatus();
-setInterval(pollStatus, 2000);
+setInterval(() => {
+  if (document.visibilityState === 'visible') pollStatus();
+}, 15000);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') pollStatus();
+});
 </script>
 </body>
 </html>
@@ -824,5 +829,13 @@ mod tests {
     fn dashboard_handles_unavailable_rss() {
         assert!(WEB_UI.contains("typeof d.rss_mb === 'number'"));
         assert!(WEB_UI.contains("'Unavailable / ' + d.rss_ceiling_mb"));
+    }
+
+    #[test]
+    fn dashboard_status_polling_respects_mobile_visibility() {
+        assert!(WEB_UI.contains("fetch('/api/status', {cache: 'no-store'})"));
+        assert!(WEB_UI.contains("}, 15000);"));
+        assert!(WEB_UI.contains("document.visibilityState === 'visible'"));
+        assert!(WEB_UI.contains("document.addEventListener('visibilitychange'"));
     }
 }
