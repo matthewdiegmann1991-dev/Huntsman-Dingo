@@ -7,7 +7,6 @@ This repository is a source-preserving Rust workspace optimized for unrooted And
 - `crates/huntsman-dingo` — consolidated CLI, local HTTP entrypoint, service discovery and mobile dashboard.
 - `crates/manifest-compare` — bounded manifest comparison, HTML reporting and local HTTP interface on port `18866`.
 - `crates/hse-node` — local HTTP telemetry/recon engine.
-- `crates/staywatch-rust` — lodging quote engine.
 
 The historical manifest-compare `xtask` sources are retained at `crates/manifest-compare/xtask` but not integrated as a workspace member yet.
 
@@ -25,7 +24,6 @@ cargo run --locked -p huntsman-dingo -- status
 
 The offline test requires dependencies already cached locally; omit `--offline` on the first dependency fetch. Native acceptance is performed on physical Android AArch64 Termux, not Windows.
 
-The workspace has one root `Cargo.lock` and shared dependency declarations. Release builds use a moderate optimization level and four codegen units to balance Termux build time, memory use, and runtime performance. The web services bind to loopback by default on separate ports: HUNTSMAN-Dingo on `8080`, Manifest Compare on `18866`, Staywatch on `8765`, and HSE Node on `18867`. Start the main mobile dashboard with:
 
 ```sh
 $HOME/.local/bin/huntsman-service start

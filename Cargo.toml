@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/huntsman-dingo", "crates/manifest-compare", "crates/hse-node", "crates/staywatch-rust"]
+members = ["crates/huntsman-dingo", "crates/manifest-compare", "crates/hse-node"]
 resolver = "3"
 
 [workspace.dependencies]
