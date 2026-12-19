@@ -25,14 +25,61 @@ cargo run --locked -p huntsman-dingo -- status
 
 The offline test requires dependencies already cached locally; omit `--offline` on the first dependency fetch. Native acceptance is performed on physical Android AArch64 Termux, not Windows.
 
-The workspace has one root `Cargo.lock` and shared dependency declarations. Release builds use a moderate optimization level and four codegen units to balance Termux build time, memory use, and runtime performance. The web services bind to loopback by default on separate ports: HUNTSMAN-Dingo on `18865`, Manifest Compare on `18866`, Staywatch on `8765`, and HSE Node on `18867`. Start the main mobile dashboard with:
+The workspace has one root `Cargo.lock` and shared dependency declarations. Release builds use a moderate optimization level and four codegen units to balance Termux build time, memory use, and runtime performance. The web services bind to loopback by default on separate ports: HUNTSMAN-Dingo on `8080`, Manifest Compare on `18866`, Staywatch on `8765`, and HSE Node on `18867`. Start the main mobile dashboard with:
 
 ```sh
 $HOME/.local/bin/huntsman-service start
 ```
 
-Open `http://127.0.0.1:18865/` in the Android browser. Stop it with `$HOME/.local/bin/huntsman-service stop`. For an optional full local stack, start all four services with `$HOME/.local/bin/huntsman-service stack start`, inspect them with `stack status`, and stop them with `stack stop`. Starting only the main dashboard is the lower-memory default; stack commands preserve separate processes and loopback-only bindings.
+Open `http://127.0.0.1:8080/` in the Android browser. Stop it with `$HOME/.local/bin/huntsman-service stop`. For an optional full local stack, start all four services with `$HOME/.local/bin/huntsman-service stack start`, inspect them with `stack status`, and stop them with `stack stop`. Starting only the main dashboard is the lower-memory default; stack commands preserve separate processes and loopback-only bindings.
 
 ## Provenance and limitations
 
 `PROVENANCE.json` records the source locations and original source checksums; its `derived_workspace` section records hashes of the refactored files and the removed duplicate lockfiles. Historical originals remain unchanged. A previous native acceptance run passed 31 workspace tests at commit `f4185c5071f1e935f3306093fb6517d17487e104`; that result does not cover the current `main`. Current changes are tested on Linux, and the dashboard and manifest tool cross-check for `aarch64-linux-android`; the complete current workspace still requires acceptance on a physical Termux AArch64 device.
+
+### Candidate and installation evidence
+
+Run `bash scripts/check-termux-candidate.sh "$(git rev-parse HEAD)"` on a
+clean, exact candidate checkout in physical Android Termux. This runs Cargo
+gates without installing. For an approved published revision, run the installer
+then `bash scripts/verify-termux.sh`. The verifier checks the installed SHA-256
+receipt, requires port 8080 free by default, and probes only the instance it
+launches. This is an HTTP smoke test, not same-phone Chrome or RSS acceptance.
+Earlier installations need an updated receipt from the installer. Stop a
+previously started `18865` dashboard explicitly with `huntsman-service stop 18865`.
+
+For the installed smoke check, `llvm-readelf` (Termux `llvm`) or
+`readelf` (Termux `binutils`) is required. The check records the installed
+executables' 16 KiB LOAD alignment and the kernel-reported peak RSS of its
+isolated dashboard smoke process against 128 MiB. Neither result substitutes
+for running on a 16 KiB device, examining shared libraries where applicable,
+or testing real Chrome interactions and sustained workloads. See the
+[Android page size guidance](https://developer.android.com/guide/practices/page-sizes).
+
+The workspace requests 16 KiB ELF LOAD alignment for
+`aarch64-linux-android` in `.cargo/config.toml`. This is a linker setting,
+not proof that the installed files are aligned. If custom `RUSTFLAGS` or
+`CARGO_ENCODED_RUSTFLAGS` replace the target configuration, preserve the
+alignment flag and rely on the native readelf check for the actual result.
+
+### Local investigation titles (opt-in)
+
+Use a private directory outside the checkout. This keeps the dashboard read-only:
+create a title through the CLI, then display persisted titles in the browser. No
+people, accounts or remote services are searched. This is not a graph backend.
+
+```bash
+umask 077
+db_dir="$(mktemp -d "$HOME/huntsman-investigations.XXXXXX")"
+export HUNTSMAN_INVESTIGATIONS_DB="$db_dir/cases.sqlite3"
+./target/release/huntsman-dingo investigation-create 'Synthetic restart fixture'
+./target/release/huntsman-dingo serve 8080
+```
+
+Open http://127.0.0.1:8080 in Chrome and confirm that Investigations shows the
+fixture. Stop the server with Ctrl+C and rerun only the last command with the
+same database path. Confirm the title reappears, and only once. The dashboard
+reads at most the 100 most recent titles; it does not modify the database.
+Leave the environment variable unset to run without this opt-in store. Use the
+literal loopback URL shown above; other hostnames are not accepted by the
+investigation endpoint. Do not use this preview to store sensitive records.

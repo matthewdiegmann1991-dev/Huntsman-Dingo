@@ -2,14 +2,24 @@
 set -euo pipefail
 repo='https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo.git'
 command -v getprop >/dev/null
-[[ "$(uname -m)" == aarch64 ]]
+command -v sha256sum >/dev/null
+[[ "$(uname -m)" == aarch64 && "$EUID" != 0 ]]
 [[ "${PREFIX:-}" == /data/data/com.termux/files/usr ]]
 [[ -n "$(getprop ro.build.version.release)" ]]
-for x in curl grep mktemp ps setsid nohup; do
-  command -v "$x" >/dev/null || { echo "Missing prerequisite: $x" >&2; exit 3; }
+for x in awk curl grep mktemp; do
+  command -v "$x" >/dev/null || { echo "BLOCKED: missing prerequisite $x" >&2; exit 3; }
 done
+if command -v llvm-readelf >/dev/null; then
+  readelf=llvm-readelf
+elif command -v readelf >/dev/null; then
+  readelf=readelf
+else
+  echo 'BLOCKED: install the Termux llvm or binutils package for ELF inspection' >&2
+  exit 3
+fi
 root="$(git rev-parse --show-toplevel)"
 [[ "$(git -C "$root" remote get-url origin)" == "$repo" ]]
+[[ -z "$(git -C "$root" status --porcelain)" ]] || { echo "Verification requires a clean checkout" >&2; exit 4; }
 remote="$(git ls-remote "$repo" refs/heads/main | cut -f1)"
 [[ "$remote" == "$(git -C "$root" rev-parse HEAD)" ]]
 installed="$(cat "$HOME/.local/state/huntsman-dingo/installed-github-sha")"
@@ -18,15 +28,78 @@ binary="$HOME/.local/bin/huntsman-dingo"
 for name in huntsman-dingo manifest-compare hse-node staywatch-engine; do
   [[ -x "$HOME/.local/bin/$name" ]] || { echo "Missing installed binary: $name" >&2; exit 5; }
 done
-[[ -x "$binary" ]]
-"$binary" status | grep -q '"status":"ready"'
-port="${1:-18865}"
-[[ "$port" =~ ^[0-9]{4,5}$ ]]
-"$HOME/.local/bin/huntsman-service" start "$port"
-trap '"$HOME/.local/bin/huntsman-service" stop "$port" >/dev/null || :' EXIT
-curl --fail --silent --max-time 3 "http://127.0.0.1:$port/api/status" | grep -q '"status":"ready"'
-page="$(mktemp)"
-trap 'rm -f "$page"; "$HOME/.local/bin/huntsman-service" stop "$port" >/dev/null || :' EXIT
-curl --fail --silent --max-time 3 --output "$page" "http://127.0.0.1:$port/"
-grep -q 'Investigation workspace' "$page"
-printf 'PASS Android=%s arch=%s github=%s installed=%s port=%s\n' "$(getprop ro.build.version.release)" "$(uname -m)" "$remote" "$installed" "$port"
+receipt="$HOME/.local/state/huntsman-dingo/installed-receipt"
+[[ -f "$receipt" ]] || { echo 'Missing installation receipt; reinstall the verified revision first' >&2; exit 5; }
+recorded="$(cat -- "$receipt")"
+observed="$(
+  printf '%s\n' "$remote"
+  cd "$HOME/.local/bin"
+  sha256sum huntsman-dingo manifest-compare hse-node staywatch-engine huntsman-service
+)" || { echo 'Could not hash installed files' >&2; exit 5; }
+[[ "$observed" == "$recorded" ]] || { echo 'Installed files do not match the revision receipt' >&2; exit 5; }
+# Android guide: https://developer.android.com/guide/practices/page-sizes
+# This checks executable PT_LOAD headers, not runtime support or shared libraries.
+check_elf() {
+  local file="$1" header segments type align seen=0
+  header="$(LC_ALL=C "$readelf" -h "$file")" || return 1
+  [[ "$header" =~ Class:[[:blank:]]+ELF64 ]] || return 1
+  [[ "$header" =~ Machine:[[:blank:]]+AArch64 ]] || return 1
+  segments="$(LC_ALL=C "$readelf" -lW "$file")" || return 1
+  while IFS= read -r line; do
+    local -a fields=()
+    read -ra fields <<< "$line"
+    type="${fields[0]:-}"
+    [[ "$type" == LOAD ]] || continue
+    align="${fields[-1]}"
+    [[ "$align" =~ ^0x[0-9a-fA-F]{1,8}$ ]] || return 1
+    (( align >= 16384 && (align & (align - 1)) == 0 )) || return 1
+    seen=$((seen + 1))
+  done <<< "$segments"
+  ((seen > 0)) || return 1
+  printf 'ELF_LOAD_ALIGNMENT_PASS file=%s segments=%s minimum_bytes=16384\n' "${file##*/}" "$seen"
+}
+for name in huntsman-dingo manifest-compare hse-node staywatch-engine; do
+  check_elf "$HOME/.local/bin/$name" || { echo "FAIL: $name is not a verified 16 KiB-aligned AArch64 ELF" >&2; exit 6; }
+done
+printf 'DEVICE_PAGE_SIZE_BYTES=%s\n' "$(getconf PAGE_SIZE 2>/dev/null || printf unavailable)"
+status="$("$binary" status)"
+[[ "$status" == *'"status":"ready"'* ]]
+port="${1:-8080}"
+[[ "$port" =~ ^[0-9]{1,5}$ ]] && ((10#$port >= 1024 && 10#$port <= 65535))
+port="$((10#$port))"
+base="http://127.0.0.1:$port"
+scratch="$(mktemp -d)"
+"$binary" serve "$port" >"$scratch/server.log" 2>&1 &
+pid=$!
+cleanup() {
+  local rc=$?
+  kill "$pid" 2>/dev/null || :
+  wait "$pid" 2>/dev/null || :
+  if ((rc == 0)); then
+    rm -f -- "$scratch/server.log" "$scratch/page"
+    rmdir -- "$scratch"
+  else
+    printf 'HTTP smoke failed; log: %s/server.log\n' "$scratch" >&2
+  fi
+}
+trap cleanup EXIT
+probe() { curl --noproxy '*' --fail --silent --max-time 2 "$@"; }
+owns_listener() { [[ "$(probe "$base/api/service")" == "$pid" ]]; }
+for _ in {1..10}; do
+  owns_listener && break
+  kill -0 "$pid" 2>/dev/null || break
+  sleep 0.2
+done
+owns_listener || { echo "Port $port did not serve the verification process" >&2; exit 6; }
+reply="$(probe "$base/api/status")"
+[[ "$reply" == "$status" ]]
+probe --output "$scratch/page" "$base/"
+grep -Fq 'Investigation workspace' "$scratch/page"
+owns_listener || exit 6
+# Kernel peak resident size since this exact smoke process started.
+peak="$(LC_ALL=C awk '$1 == "VmHWM:" && $2 ~ /^[0-9]+$/ && $3 == "kB" { print $2 }' "/proc/$pid/status")" ||
+  { echo 'BLOCKED: kernel peak RSS could not be read' >&2; exit 7; }
+[[ "$peak" =~ ^[1-9][0-9]{0,8}$ ]] || { echo 'BLOCKED: kernel peak RSS unavailable' >&2; exit 7; }
+printf 'SMOKE_PEAK_RSS_KIB=%s LIMIT_KIB=131072\n' "$peak"
+((10#$peak <= 131072)) || { echo 'FAIL: peak RSS exceeded 128 MiB during smoke' >&2; exit 7; }
+printf 'HTTP_SMOKE_PASS Android=%s arch=%s github=%s port=%s; Chrome and sustained load not tested\n' "$(getprop ro.build.version.release)" "$(uname -m)" "$remote" "$port"

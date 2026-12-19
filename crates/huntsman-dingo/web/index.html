@@ -199,7 +199,8 @@
       <div class="layout">
         <section class="panel" id="investigations">
           <h2>Investigations</h2>
-          <div class="empty">No investigation store connected. This view does not fabricate records.</div>
+          <p id="case-status" role="status">Checking local store…</p>
+          <ul id="case-list"></ul>
         </section>
         <section class="panel" id="entities">
           <h2>Entity relationships</h2>
@@ -307,8 +308,29 @@
       }
     }
 
+    async function refreshInvestigations() {
+      const status = document.getElementById('case-status');
+      const list = document.getElementById('case-list');
+      try {
+        const response = await fetch('/api/investigations', { cache: 'no-store' });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+        if (!Array.isArray(data)) throw new Error('Unexpected investigation response');
+        const items = data.map(record => {
+          const item = document.createElement('li');
+          item.textContent = `#${record.id} · ${record.title}`;
+          return item;
+        });
+        list.replaceChildren(...items);
+        status.textContent = items.length ? 'Most recent local investigations' : 'No local investigations';
+      } catch (error) {
+        list.replaceChildren();
+        status.textContent = error.message || 'Local store unavailable';
+      }
+    }
+
     async function refreshDashboard() {
-      await Promise.all([refreshStatus(), refreshTools()]);
+      await Promise.all([refreshStatus(), refreshTools(), refreshInvestigations()]);
     }
 
     refresh.addEventListener('click', refreshDashboard);
