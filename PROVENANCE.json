@@ -4,8 +4,7 @@
   "sources": {
     "huntsman-dingo": "native-20261217T160925Z-28994/source",
     "manifest-compare": "huntsman.RA69BcT6",
-    "hse-node": ".local/src/hse-node",
-    "staywatch-rust": ".local/share/staywatch-rust"
+    "hse-node": ".local/src/hse-node"
   },
   "files": [
     {
@@ -71,76 +70,59 @@
     {
       "path": "crates/manifest-compare/xtask/main.rs",
       "sha256": "f345b1baf37a02b4696c1a4a7d312213517a631734caf388febae9702912ee0b"
-    },
-    {
-      "path": "crates/staywatch-rust/Cargo.lock",
-      "sha256": "eb1c9d83e4de97d8c6f3995430d1d42d8c86e41987b1a3a53df5764579ce9375"
-    },
-    {
-      "path": "crates/staywatch-rust/Cargo.toml",
-      "sha256": "8037ca5a4baec5251ecb2753639999fa9f290b69d5a0cae5d85febbe0cb6fb70"
-    },
-    {
-      "path": "crates/staywatch-rust/src/main.rs",
-      "sha256": "67857e582da5323ffb9a3b4635b334003ccae13541b69c4abe077c7395db2436"
     }
   ],
   "derived_workspace": {
     "current_file_hashes": [
       {
         "path": "Cargo.toml",
-        "sha256": "d556a88b3e1768cc7e5095848e12b90ec601e93baec273db2c8204c7d429436f"
+        "sha256": "5736d83d9af49be1ec321cd75a257357004f0b0efb439f06085298603fe65e9a"
       },
       {
         "path": "README.md",
-        "sha256": "b146331eaa7d9071aa77d2bef86fff5f6c2940b8ecd1acac182dca422b5c0cb3"
+        "sha256": "320dd3a4e2dce6faba8e63ee23dfe06fb6098e9141c9b139c2a6850f550351a4"
       },
       {
         "path": "crates/hse-node/Cargo.toml",
-        "sha256": "faf940df991aedfb47d7dae665cb5e1c8e2062ced530ac3eec66df9e67975268"
+        "sha256": "f2e0babbe7dfc13ebb425520fe645661b4264f47181c5fa4038b81693671ed88"
       },
       {
         "path": "crates/hse-node/src/main.rs",
-        "sha256": "a4477c37ecd078f54e6b19b94be1aaf5abd31248bea597f10bbfb82514e61018"
+        "sha256": "053fdd24b5e1520480663b6d4837b2caf70a6a422707ad76ecd271548e430abc"
       },
       {
         "path": "crates/huntsman-dingo/src/main.rs",
-        "sha256": "c0125ca2ee419df566c63e1492a7e4f6d1a63aaf4f9756e11918bc7e791329fe"
+        "sha256": "2b26e27e350a71d1babb51ac572e356fe7dbcf90e7416cd267a78cec49a400fe"
       },
       {
         "path": "crates/huntsman-dingo/web/index.html",
-        "sha256": "c850566e6590133bc609e4e68645faaefdfbf6db5ac4ea9eafdc979efade2fc9"
+        "sha256": "9dfcfcc527a029b28da197f9fc332fbfabf625e6be3c0a87392d11df339b9754"
       },
       {
         "path": "crates/manifest-compare/Cargo.toml",
-        "sha256": "36d0cec1af083cc833a3cb902d7b57c46c3f55ee38c63bf4b9a77dbdc6f5be15"
+        "sha256": "ec68681e4db6fc780ae311e60576637d4adf05d53d431fdffd2de64f4670e657"
       },
       {
         "path": "crates/manifest-compare/web.rs",
         "sha256": "66dea89d4c62b5b0b5895042a2e866921f90d31d645f2d4186dc6e1a0835ab87"
       },
       {
-        "path": "crates/staywatch-rust/Cargo.toml",
-        "sha256": "ca1d9b306832054fb790be9dc7d3f23b87c14aa5e2c5a390370aadecf0bb58f5"
-      },
-      {
         "path": "scripts/huntsman-service.sh",
-        "sha256": "69509148e2d3525dcce2bdc18fb3ea21a7f2ab03aef2c955b895410429f0ed5d"
+        "sha256": "7c8b34448e6bc5b96c9147782dfb6561c4454eb57bcf1a72468427ed1e302a5d"
       },
       {
         "path": "scripts/install-termux.sh",
-        "sha256": "a6515a7960c2815d18063aed9021143ff16d7dc40582379c91eec493ae3a9d17"
+        "sha256": "77d36b2d141fc3d72cf1ec7245feccb51b68791757036bf94dbfe0a03789307d"
       },
       {
         "path": "scripts/verify-termux.sh",
-        "sha256": "e776544ebe33e119c5d03b949749a83d68e701ad2004833b25600bc2bc2d28a5"
+        "sha256": "abc4b1d779569fdf90202c131b24d185b12601b09f3a29d87664595252198544"
       }
     ],
     "removed_lockfiles": [
       "crates/hse-node/Cargo.lock",
       "crates/huntsman-dingo/Cargo.lock",
-      "crates/manifest-compare/Cargo.lock",
-      "crates/staywatch-rust/Cargo.lock"
+      "crates/manifest-compare/Cargo.lock"
     ]
   }
 }

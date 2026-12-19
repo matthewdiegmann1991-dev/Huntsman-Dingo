@@ -21,16 +21,11 @@ struct LocalTool {
     path: &'static str,
 }
 
-const LOCAL_TOOLS: [LocalTool; 3] = [
+const LOCAL_TOOLS: [LocalTool; 2] = [
     LocalTool {
         name: "Manifest Compare",
         port: 18866,
         path: "/",
-    },
-    LocalTool {
-        name: "Staywatch",
-        port: 8765,
-        path: "/api/status",
     },
     LocalTool {
         name: "HSE Node",
@@ -150,7 +145,31 @@ fn handle(mut s: TcpStream, port: u16) -> std::io::Result<()> {
         }
     }
     let req = String::from_utf8_lossy(&b[..n]);
-    match req.lines().next().unwrap_or("") {
+    let request_line = req.lines().next().unwrap_or("");
+    let mut parts = request_line.split_ascii_whitespace();
+    let method = parts.next().unwrap_or("");
+    let target = parts.next().unwrap_or("");
+    let version = parts.next().unwrap_or("");
+
+    if method == "GET"
+        && matches!(version, "HTTP/1.0" | "HTTP/1.1")
+        && (target == "/api/graph" || target.starts_with("/api/graph?"))
+    {
+        let (code, content_type, body) = huntsman_graph_dispatch(target);
+        let status = match code {
+            200 => "200 OK",
+            400 => "400 Bad Request",
+            401 => "401 Unauthorized",
+            403 => "403 Forbidden",
+            404 => "404 Not Found",
+            405 => "405 Method Not Allowed",
+            422 => "422 Unprocessable Entity",
+            _ => "500 Internal Server Error",
+        };
+        return send(&mut s, status, content_type, &body);
+    }
+
+    match request_line {
         "GET / HTTP/1.1" | "GET / HTTP/1.0" => {
             send(&mut s, "200 OK", "text/html; charset=utf-8", UI)
         }
@@ -316,7 +335,7 @@ mod tests {
         assert!(tools.contains("HUNTSMAN-Dingo"));
         assert!(tools.contains("Manifest Compare"));
         assert!(tools.contains("127.0.0.1:18866"));
-        assert!(tools.contains("127.0.0.1:8765"));
+
         assert!(tools.contains("127.0.0.1:18867"));
     }
     #[test]
@@ -345,3 +364,13 @@ mod tests {
         );
     }
 }
+
+mod graph_api;
+
+// HUNTSMAN_GRAPH_API_BEGIN
+#[allow(dead_code)]
+fn huntsman_graph_dispatch(url: &str) -> (u16, &'static str, String) {
+    let raw_query = url.split_once('?').map_or("", |(_, q)| q);
+    graph_api::serve_graph_response(raw_query)
+}
+// HUNTSMAN_GRAPH_API_END
