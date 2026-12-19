@@ -5,6 +5,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 STATE="${HUNTSMAN_STATE_DIR:-$HOME/.local/state/huntsman-dingo}"
 mkdir -p "$STATE"
 chmod 700 "$STATE"
+DEFAULT_PORT=8080
 
 usage() {
   echo 'Usage: huntsman-service start [port] | stop [port] | status [port] | list | logs [port] | stack start|stop|status'
@@ -55,6 +56,19 @@ alive() {
   [[ "$command" == *"$name"* ]]
 }
 
+listener_ready() {
+  local name="$1" port="$2" path="$3" pidfile="$4" seconds="$5" pid reply
+  alive "$name" "$pidfile" || return 1
+  if [[ "$name" == huntsman-dingo ]]; then
+    read -r pid < "$pidfile" || return 1
+    reply="$(curl --noproxy '*' --silent --fail --max-time "$seconds" \
+      "http://127.0.0.1:$port/api/service")" || return 1
+    [[ "$reply" == "$pid" ]] || return 1
+  fi
+  curl --noproxy '*' --silent --fail --max-time "$seconds" \
+    "http://127.0.0.1:$port$path" >/dev/null
+}
+
 start_named() {
   local name="$1" port="$2" path="$3"
   shift 3
@@ -62,7 +76,7 @@ start_named() {
   pidfile="$(pidfile_for "$name" "$port")"
   logfile="$(logfile_for "$name" "$port")"
   if alive "$name" "$pidfile"; then
-    if curl --silent --fail --max-time 2 "http://127.0.0.1:$port$path" >/dev/null; then
+    if listener_ready "$name" "$port" "$path" "$pidfile" 2; then
       echo "ALREADY_RUNNING service=$name port=$port pid=$(cat "$pidfile")"
       STARTED_NOW=0
       return 0
@@ -76,8 +90,7 @@ start_named() {
   pid=$!
   printf '%s\n' "$pid" > "$pidfile"
   for _ in {1..20}; do
-    if alive "$name" "$pidfile" &&
-      curl --silent --fail --max-time 1 "http://127.0.0.1:$port$path" >/dev/null; then
+    if listener_ready "$name" "$port" "$path" "$pidfile" 1; then
       echo "RUNNING service=$name port=$port pid=$pid"
       STARTED_NOW=1
       return 0
@@ -120,8 +133,7 @@ stop_named() {
 status_named() {
   local name="$1" port="$2" path="$3" pidfile
   pidfile="$(pidfile_for "$name" "$port")"
-  if alive "$name" "$pidfile" &&
-    curl --silent --fail --max-time 2 "http://127.0.0.1:$port$path" >/dev/null; then
+  if listener_ready "$name" "$port" "$path" "$pidfile" 2; then
     echo "RUNNING service=$name port=$port pid=$(cat "$pidfile")"
     return 0
   fi
@@ -137,34 +149,34 @@ start_core() {
 stack_start() {
   local started=() name
   STARTED_NOW=0
-  if ! start_core 18865; then
+  if ! start_core "$DEFAULT_PORT"; then
     return 1
   fi
   [[ "$STARTED_NOW" == 1 ]] && started+=(huntsman-dingo)
 
   if ! start_named manifest-compare 18866 / --serve; then
-    for name in "${started[@]}"; do stop_named "$name" 18865 || :; done
+    for name in "${started[@]}"; do stop_named "$name" "$DEFAULT_PORT" || :; done
     return 1
   fi
   [[ "$STARTED_NOW" == 1 ]] && started+=(manifest-compare)
 
   local staywatch
   staywatch="$(binary_for staywatch-engine)" || {
-    for name in "${started[@]}"; do stop_named "$name" 18865 || :; done
+    for name in "${started[@]}"; do stop_named "$name" "$DEFAULT_PORT" || :; done
     return 1
   }
   if ! "$staywatch" init; then
-    for name in "${started[@]}"; do stop_named "$name" 18865 || :; done
+    for name in "${started[@]}"; do stop_named "$name" "$DEFAULT_PORT" || :; done
     return 1
   fi
   if ! start_named staywatch-engine 8765 /api/status serve; then
-    for name in "${started[@]}"; do stop_named "$name" 18865 || :; done
+    for name in "${started[@]}"; do stop_named "$name" "$DEFAULT_PORT" || :; done
     return 1
   fi
   [[ "$STARTED_NOW" == 1 ]] && started+=(staywatch-engine)
 
   if ! start_named hse-node 18867 /api/status; then
-    for name in "${started[@]}"; do stop_named "$name" 18865 || :; done
+    for name in "${started[@]}"; do stop_named "$name" "$DEFAULT_PORT" || :; done
     return 1
   fi
 }
@@ -174,13 +186,13 @@ stack_stop() {
   stop_named hse-node || failed=1
   stop_named staywatch-engine || failed=1
   stop_named manifest-compare || failed=1
-  stop_named huntsman-dingo 18865 || failed=1
+  stop_named huntsman-dingo "$DEFAULT_PORT" || failed=1
   return "$failed"
 }
 
 stack_status() {
   local failed=0
-  status_named huntsman-dingo 18865 /api/status || failed=1
+  status_named huntsman-dingo "$DEFAULT_PORT" /api/status || failed=1
   status_named manifest-compare 18866 / || failed=1
   status_named staywatch-engine 8765 /api/status || failed=1
   status_named hse-node 18867 /api/status || failed=1
@@ -190,8 +202,9 @@ stack_status() {
 cmd="${1:-}"
 case "$cmd" in
   start|stop|status|logs)
-    port="${2:-18865}"
+    port="${2:-$DEFAULT_PORT}"
     valid_port "$port" || { echo 'Invalid port (1024-65535)' >&2; exit 2; }
+    port="$((10#$port))"
     ;;
   list)
     for pidfile in "$STATE"/instance-*.pid; do

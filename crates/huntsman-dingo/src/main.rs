@@ -1,16 +1,18 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(test, allow(clippy::unwrap_used))]
+mod investigations;
+
 use std::{
     env,
     io::{Read, Write},
     net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs},
     process::ExitCode,
-    time::Duration,
+    time::{Duration, Instant},
 };
 const STATUS: &str =
     r#"{"name":"huntsman-dingo","version":"0.1.0","status":"ready","mode":"local-only"}"#;
 const UI: &str = include_str!("../web/index.html");
-const DEFAULT_PORT: u16 = 18865;
+const DEFAULT_PORT: u16 = 8080;
 const PROBE_TIMEOUT: Duration = Duration::from_millis(350);
 
 struct LocalTool {
@@ -105,10 +107,48 @@ fn local_tools(core_port: u16) -> String {
     tools.extend(LOCAL_TOOLS.iter().map(loopback_health));
     format!("{{\"tools\":[{}]}}", tools.join(","))
 }
+fn case_request_allowed(request: &str, port: u16) -> bool {
+    let Some((head, _)) = request.split_once("\r\n\r\n") else {
+        return false;
+    };
+    let mut hosts = head.lines().skip(1).filter_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        name.eq_ignore_ascii_case("host").then_some(value.trim())
+    });
+    let expected = format!("127.0.0.1:{port}");
+    hosts.next() == Some(expected.as_str()) && hosts.next().is_none()
+}
+
 fn handle(mut s: TcpStream, port: u16) -> std::io::Result<()> {
-    s.set_read_timeout(Some(Duration::from_secs(3)))?;
+    let timeout = Duration::from_secs(3);
+    s.set_write_timeout(Some(timeout))?;
+    let deadline = Instant::now() + timeout;
     let mut b = [0u8; 8192];
-    let n = s.read(&mut b)?;
+    let mut n = 0;
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(std::io::Error::from(std::io::ErrorKind::TimedOut));
+        }
+        s.set_read_timeout(Some(remaining))?;
+        let read = s.read(&mut b[n..])?;
+        if read == 0 {
+            return Ok(());
+        }
+        let start = n.saturating_sub(3);
+        n += read;
+        if b[start..n].windows(4).any(|part| part == b"\r\n\r\n") {
+            break;
+        }
+        if n == b.len() {
+            return send(
+                &mut s,
+                "431 Request Header Fields Too Large",
+                "text/plain",
+                "Request headers exceed limit",
+            );
+        }
+    }
     let req = String::from_utf8_lossy(&b[..n]);
     match req.lines().next().unwrap_or("") {
         "GET / HTTP/1.1" | "GET / HTTP/1.0" => {
@@ -116,6 +156,30 @@ fn handle(mut s: TcpStream, port: u16) -> std::io::Result<()> {
         }
         "GET /api/status HTTP/1.1" | "GET /api/status HTTP/1.0" => {
             send(&mut s, "200 OK", "application/json", STATUS)
+        }
+        "GET /api/service HTTP/1.1" | "GET /api/service HTTP/1.0" => {
+            let pid = std::process::id().to_string();
+            send(&mut s, "200 OK", "text/plain; charset=utf-8", &pid)
+        }
+        "GET /api/investigations HTTP/1.1" if case_request_allowed(&req, port) => {
+            match investigations::list_json() {
+                Ok(Some(body)) => send(&mut s, "200 OK", "application/json", &body),
+                Ok(None) => send(
+                    &mut s,
+                    "503 Service Unavailable",
+                    "application/json",
+                    r#"{"error":"Local store not configured"}"#,
+                ),
+                Err(error) => {
+                    eprintln!("investigation store: {error}");
+                    send(
+                        &mut s,
+                        "503 Service Unavailable",
+                        "application/json",
+                        r#"{"error":"Local store unavailable"}"#,
+                    )
+                }
+            }
         }
         "GET /api/tools HTTP/1.1" | "GET /api/tools HTTP/1.0" => {
             send(&mut s, "200 OK", "application/json", &local_tools(port))
@@ -170,13 +234,18 @@ fn run(a: &[String]) -> Result<(), String> {
             }
             serve(p).map_err(|e| e.to_string())
         }
+        [c, title] if c == "investigation-create" => {
+            let id = investigations::create(title).map_err(|e| e.to_string())?;
+            println!("{id}");
+            Ok(())
+        }
         [c, h] if c == "resolve" => {
             for ip in resolve(h)? {
                 println!("{ip}")
             }
             Ok(())
         }
-        _ => Err("usage: huntsman-dingo status | serve [port] | resolve <hostname>".into()),
+        _ => Err("usage: huntsman-dingo status | serve [port] | resolve <hostname> | investigation-create <title>".into()),
     }
 }
 fn main() -> ExitCode {
@@ -256,6 +325,14 @@ mod tests {
         assert!(tools.contains("\"url\":\"http://127.0.0.1:19000/\""));
         assert!(!tools.contains("\"url\":\"http://127.0.0.1:18865/\""));
     }
+    #[test]
+    fn investigation_reader_requires_the_expected_loopback_host() {
+        let request = "GET /api/investigations HTTP/1.1\r\nHost: 127.0.0.1:8080\r\n\r\n";
+        assert!(case_request_allowed(request, 8080));
+        assert!(!case_request_allowed(request, 18865));
+        assert!(!case_request_allowed(request.trim_end(), 8080));
+    }
+
     #[test]
     fn health_check_requires_successful_http_response() {
         assert_eq!(http_status(b"HTTP/1.1 200 OK\r\n"), Some(200));
