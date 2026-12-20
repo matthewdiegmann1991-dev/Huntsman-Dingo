@@ -21,6 +21,8 @@ struct Observation {
     breach_date: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     version: Option<Version>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    event: Option<EventMetadata>,
     provider_verified: bool,
     categories: Vec<String>,
     ignored_fields: usize,
@@ -40,6 +42,126 @@ struct Version {
     modified: String,
     confidence: Option<u8>,
     revoked: bool,
+}
+
+
+#[derive(Serialize)]
+struct EventMetadata {
+    schema: String,
+    timestamp: String,
+    severity: Option<i64>,
+    syslog: Option<Transport>,
+}
+
+#[derive(Serialize)]
+struct Transport {
+    priority: u8,
+    timestamp: String,
+}
+
+fn unwrap_log(bytes: &[u8]) -> Result<(&[u8], Option<Transport>), &'static str> {
+    if !bytes.starts_with(b"<") {
+        return Ok((bytes, None));
+    }
+    let text = std::str::from_utf8(bytes).map_err(|_| "non UTF-8 log")?;
+    let mut parts = text.splitn(8, ' ');
+    let digits = parts.next().and_then(|s| s.strip_prefix('<')).and_then(|s| s.strip_suffix(">1")).ok_or("expected RFC5424 v1")?;
+    let priority = digits.parse::<u8>().map_err(|_| "invalid priority")?;
+    if priority > 191 || priority.to_string() != digits {
+        return Err("invalid priority");
+    }
+    let timestamp = parts.next().ok_or("missing timestamp")?;
+    if !utc_ms(timestamp) {
+        return Err("expected UTC milliseconds");
+    }
+    for limit in [255, 48, 128, 32] {
+        let value = parts.next().ok_or("short header")?;
+        if value.is_empty() || value.len() > limit || !value.bytes().all(|b| b.is_ascii_graphic()) {
+            return Err("invalid header");
+        }
+    }
+    if parts.next() != Some("-") {
+        return Err("unsupported structured data");
+    }
+    let body = parts.next().ok_or("missing ECS message")?;
+    Ok((body.trim_start_matches('\u{feff}').as_bytes(), Some(Transport {
+        priority,
+        timestamp: timestamp.into(),
+    })))
+}
+
+type Omitted = std::collections::BTreeMap<String, serde::de::IgnoredAny>;
+
+#[derive(Deserialize)]
+struct EcsEntry {
+    #[serde(rename = "@timestamp")]
+    timestamp: String,
+    ecs: EcsSchema,
+    event: EventFields,
+    #[serde(flatten)]
+    other: Omitted,
+}
+
+#[derive(Deserialize)]
+struct EcsSchema {
+    version: String,
+    #[serde(flatten)]
+    other: Omitted,
+}
+
+#[derive(Deserialize)]
+struct EventFields {
+    kind: String,
+    id: String,
+    category: Vec<String>,
+    severity: Option<i64>,
+    #[serde(flatten)]
+    other: Omitted,
+}
+
+struct Ecs;
+
+impl Adapter for Ecs {
+    const PROVIDER: &'static str = "ecs-alert";
+    fn parse(bytes: &[u8]) -> Result<Observation, &'static str> {
+        let (body, syslog) = unwrap_log(bytes)?;
+        let v: EcsEntry = serde_json::from_slice(body).map_err(|_| "invalid ECS event")?;
+        if !matches!(v.ecs.version.as_str(), "8.11.0" | "8.17.0" | "9.0.0")
+            || v.event.kind != "alert" || !utc_ms(&v.timestamp)
+        {
+            return Err("unsupported ECS version, kind or timestamp");
+        }
+        if v.other.keys().any(|k| k.starts_with("event.") || k.starts_with("ecs.")) {
+            return Err("ambiguous dotted fields");
+        }
+        let id = v.event.id;
+        TypedId::new("event", &id)?;
+        if id.trim() != id {
+            return Err("invalid event ID");
+        }
+        let mut categories = v.event.category;
+        if categories.is_empty() || categories.len() > 16 || categories.iter().any(|c| !matches!(c.as_str(), "authentication" | "iam" | "intrusion_detection" | "malware" | "network" | "file" | "process" | "configuration" | "web")) {
+            return Err("unsupported ECS category");
+        }
+        categories.sort();
+        categories.dedup();
+        Ok(Observation {
+            incident: id,
+            breach_date: String::new(),
+            version: None,
+            event: Some(EventMetadata {
+                schema: v.ecs.version,
+                timestamp: v.timestamp,
+                severity: v.event.severity,
+                syslog,
+            }),
+            provider_verified: false,
+            categories,
+            ignored_fields: v.other.len() + v.event.other.len() + v.ecs.other.len(),
+            parser: "ecs-alert/1",
+            scope: None,
+        })
+    }
 }
 
 struct Stix;
@@ -102,6 +224,7 @@ impl Adapter for Stix {
         Ok(Observation {
             incident: v.id,
             breach_date: String::new(),
+            event: None,
             provider_verified: false,
             categories: vec!["Incident report".into()],
             ignored_fields: v.other.len() + 1,
@@ -125,6 +248,9 @@ fn assessment(
     provider: &str,
     record: &Json,
 ) -> rusqlite::Result<&'static str> {
+    if provider == Ecs::PROVIDER {
+        return Ok("Unverified alert");
+    }
     if provider == "hibp-v3" {
         return Ok(if record["provider_verified"] == true {
             "Reported incident"
@@ -282,6 +408,7 @@ impl Adapter for Hibp {
         Ok(Observation {
             incident: v.name,
             breach_date: v.breach_date,
+            event: None,
             provider_verified: v.is_verified,
             categories: v.data_classes,
             ignored_fields: v.other.len(),
@@ -391,6 +518,7 @@ impl Adapter for Owned {
         Ok(Observation {
             incident: r.incident,
             breach_date: r.date,
+            event: None,
             provider_verified: false,
             categories: vec!["Owned exposure assessment".into()],
             ignored_fields: 0,
@@ -647,9 +775,30 @@ fn atomic_page(db: &Connection, id: i64, bytes: &[u8]) -> rusqlite::Result<Stats
     Ok(stats)
 }
 
-pub fn upload(id: i64, bytes: &[u8]) -> io::Result<String> {
+fn upload_batch(db: &Connection, id: i64, bytes: &[u8], mode: &str) -> rusqlite::Result<Stats> {
+    if mode == "import" {
+        return atomic_page(db, id, bytes);
+    }
+    if bytes.is_empty() || bytes.len() > PAGE_LIMIT {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+    db.execute_batch("PRAGMA foreign_keys=ON;")?;
+    let tx = db.unchecked_transaction()?;
+    let stats = match mode {
+        "ecs" => ingest::<Ecs>(&tx, id, bytes),
+        "owned" => ingest::<Owned>(&tx, id, bytes),
+        "hibp" => ingest::<Hibp>(&tx, id, bytes),
+        "catalogue" => stream::<Hibp>(&tx, id, bytes, true),
+        "stix" => ingest::<Stix>(&tx, id, bytes),
+        _ => Err(rusqlite::Error::InvalidQuery),
+    }?;
+    tx.commit()?;
+    Ok(stats)
+}
+
+pub fn upload(id: i64, bytes: &[u8], mode: &str) -> io::Result<String> {
     with_db(true, |db| {
-        let stats = atomic_page(db, id, bytes)?;
+        let stats = upload_batch(db, id, bytes, mode)?;
         Ok(serde_json::json!(stats).to_string())
     })
 }
@@ -672,6 +821,7 @@ pub fn import(id: &str, mode: &str) -> Result<(), String> {
         };
     }
     let stats = with_db(true, |db| match mode {
+        "incident-import-ecs" => ingest::<Ecs>(db, id, io::stdin().lock()),
         "incident-import-stix" => ingest::<Stix>(db, id, io::stdin().lock()),
         "incident-import-owned" => ingest::<Owned>(db, id, io::stdin().lock()),
         "incident-import-catalogue" => stream::<Hibp>(db, id, io::stdin().lock(), true),
@@ -862,6 +1012,46 @@ mod tests {
                 .get::<_, i64>(0))?,
             1
         );
+        Ok(())
+    }
+
+    #[test]
+    fn ecs_and_syslog_profiles() -> rusqlite::Result<()> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch("CREATE TABLE investigations(id INTEGER PRIMARY KEY); INSERT INTO investigations VALUES(1);")?;
+        let alert = r#"{"@timestamp":"2024-01-01T00:00:00.000Z","ecs":{"version":"8.11.0"},"event":{"id":"E1","kind":"alert","category":["authentication"],"severity":0},"user":{"email":"private@example.invalid"},"message":"SECRET"}"#;
+        let log = format!("<34>1 2024-01-01T00:00:01.000Z host app - - - {alert}");
+        let batch = format!("{alert}\ninvalid\n{log}\n{alert}\n");
+        let stats = upload_batch(&db, 1, batch.as_bytes(), "ecs")?;
+        assert_eq!((stats.inserted, stats.rejected, stats.duplicates), (2, 1, 1));
+        for version in ["8.11.0", "8.17.0", "9.0.0"] {
+            let record = serde_json::json!(Ecs::parse(log.replace("8.11.0", version).as_bytes()).unwrap());
+            assert_eq!(record["event"]["syslog"]["priority"], 34);
+            assert_eq!(record["event"]["severity"], 0);
+            assert_eq!(record["ignored_fields"], 2);
+            assert!(!record.to_string().contains("private"));
+            assert!(!record.to_string().contains("SECRET"));
+            assert_eq!(assessment(&db, 1, Ecs::PROVIDER, &record)?, "Unverified alert");
+        }
+        for bad in [log.replace("<34>", "<192>"), log.replace("8.11.0", "10.0.0"), log.replace("alert", "metric"), log.replace("authentication", "other"), log.replace("E1", "a@b")] {
+            assert!(Ecs::parse(bad.as_bytes()).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn mobile_batch_rollback_and_replay() -> rusqlite::Result<()> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch("CREATE TABLE investigations(id INTEGER PRIMARY KEY); INSERT INTO investigations VALUES(1);")?;
+        let item = r#"{"Name":"Example","BreachDate":"2024-02-29","IsVerified":true,"DataClasses":["Names"]}"#;
+        let invalid = format!("[{item},");
+        assert!(upload_batch(&db, 1, invalid.as_bytes(), "catalogue").is_err());
+        assert_eq!(upload_batch(&db, 1, item.as_bytes(), "hibp")?.inserted, 1);
+        let valid = format!("[{item}]");
+        assert_eq!(upload_batch(&db, 1, valid.as_bytes(), "catalogue")?.duplicates, 1);
+        let owned = b"owned-v1,I1,2024-01-01,Org,Mail,exposed,unknown,open,R1,1";
+        assert_eq!(upload_batch(&db, 1, owned, "owned")?.inserted, 1);
+        assert!(upload_batch(&db, 1, owned, "unknown").is_err());
         Ok(())
     }
 }
