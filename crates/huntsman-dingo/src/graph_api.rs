@@ -456,7 +456,8 @@ mod tests {
         assert!(resp.truncated);
     }
     #[test]
-    fn persisted_graph_excludes_private_scope_and_is_investigation_scoped() -> rusqlite::Result<()> {
+    fn persisted_graph_excludes_private_scope_and_is_investigation_scoped() -> rusqlite::Result<()>
+    {
         let db = rusqlite::Connection::open_in_memory()?;
         db.execute_batch(
             "CREATE TABLE investigations(id INTEGER PRIMARY KEY);
@@ -484,19 +485,18 @@ mod tests {
              VALUES(1,'owned-v1','I1',?1)",
             [record.to_string()],
         )?;
-        let graph = persisted_incident_graph(&db, 1, None, None)?
-            .ok_or(rusqlite::Error::InvalidQuery)?;
+        let graph =
+            persisted_incident_graph(&db, 1, None, None)?.ok_or(rusqlite::Error::InvalidQuery)?;
         assert!(!graph.is_synthetic);
         assert_eq!(graph.nodes.len(), 4);
         assert_eq!(graph.edges.len(), 3);
         let serialized = serialize_graph_json(&graph);
         assert!(!serialized.contains("private-account"));
         assert!(!serialized.contains("private-domain"));
-        let other = persisted_incident_graph(&db, 2, None, None)?
-            .ok_or(rusqlite::Error::InvalidQuery)?;
+        let other =
+            persisted_incident_graph(&db, 2, None, None)?.ok_or(rusqlite::Error::InvalidQuery)?;
         assert!(other.nodes.is_empty());
         assert!(persisted_incident_graph(&db, 3, None, None)?.is_none());
         Ok(())
     }
-
 }
