@@ -229,7 +229,7 @@ fn relationships(record: &serde_json::Value) -> Option<Vec<String>> {
     let mut graph = huntsman_dingo::core::graph::EntityGraph::new();
     for kind in ["organisation", "service", "report"] {
         let target = TypedId::new(kind, scope[kind].as_str()?).ok()?;
-        graph.add_observation(&seed, &target, "reported_for", "", false, false);
+        graph.add_observation(seed.clone(), target, "reported_for", "", false, false);
     }
     Some(graph.expand_bfs(&seed, 1, 4).visited)
 }
