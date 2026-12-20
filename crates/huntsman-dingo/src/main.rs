@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(test, allow(clippy::unwrap_used))]
+mod graph_api;
 mod investigations;
 
 use std::{
@@ -175,6 +176,21 @@ fn handle(mut s: TcpStream, port: u16) -> std::io::Result<()> {
                     )
                 }
             }
+        }
+        line if (line.starts_with("GET /api/graph?")
+            || line == "GET /api/graph HTTP/1.1"
+            || line == "GET /api/graph HTTP/1.0")
+            && case_request_allowed(&req, port) =>
+        {
+            let query = line.split_ascii_whitespace().nth(1).unwrap_or("/api/graph");
+            let raw = query.split_once('?').map_or("", |(_, q)| q);
+            let (code, typ, body) = graph_api::serve_graph_response(raw);
+            let status = match code {
+                200 => "200 OK",
+                403 => "403 Forbidden",
+                _ => "404 Not Found",
+            };
+            send(&mut s, status, typ, &body)
         }
         "GET /api/tools HTTP/1.1" | "GET /api/tools HTTP/1.0" => {
             send(&mut s, "200 OK", "application/json", &local_tools(port))
