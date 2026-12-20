@@ -871,6 +871,8 @@ struct Stats {
     inserted: usize,
     duplicates: usize,
     rejected: usize,
+    rejected_oversize: usize,
+    rejected_schema: usize,
     ignored_fields: usize,
 }
 
@@ -899,6 +901,7 @@ fn stream<A: Adapter>(
     let mut accept = |bytes: &[u8]| -> rusqlite::Result<()> {
         if bytes.len() > LIMIT as usize {
             stats.rejected += 1;
+            stats.rejected_oversize += 1;
             return Ok(());
         }
         let obs = match A::parse(bytes) {
@@ -909,6 +912,7 @@ fn stream<A: Adapter>(
                     stats.inserted + stats.duplicates + stats.rejected + 1
                 );
                 stats.rejected += 1;
+                stats.rejected_schema += 1;
                 return Ok(());
             }
         };
@@ -1123,6 +1127,7 @@ mod tests {
             (s.inserted, s.duplicates, s.rejected, s.ignored_fields),
             (1, 1, 2, 2)
         );
+        assert_eq!((s.rejected_oversize, s.rejected_schema), (1, 1));
         assert_eq!(ingest::<Hibp>(&db, 1, row.as_bytes())?.duplicates, 1);
         assert_eq!(ingest::<Hibp>(&db, 2, row.as_bytes())?.inserted, 1);
         assert!(ingest::<Hibp>(&db, 3, row.as_bytes()).is_err());
