@@ -12,7 +12,11 @@ CREATE TABLE IF NOT EXISTS hd_incident_v1(
  provider TEXT NOT NULL, incident TEXT NOT NULL, observation TEXT NOT NULL,
  acquired INTEGER NOT NULL DEFAULT(unixepoch()),
  UNIQUE(investigation,provider,incident,observation)
-);";
+);
+CREATE INDEX IF NOT EXISTS hd_incident_v1_history
+ ON hd_incident_v1(investigation,provider,incident);
+CREATE INDEX IF NOT EXISTS hd_incident_v1_recent
+ ON hd_incident_v1(seq DESC);";
 
 #[derive(Serialize)]
 struct Observation {
@@ -1359,6 +1363,24 @@ mod tests {
         let owned = b"owned-v1,I1,2024-01-01,Org,Mail,exposed,unknown,open,R1,1";
         assert_eq!(upload_batch(&db, 1, owned, "owned")?.inserted, 1);
         assert!(upload_batch(&db, 1, owned, "unknown").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn incident_indexes_are_idempotent_and_scoped() -> rusqlite::Result<()> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch(
+            "CREATE TABLE investigations(id INTEGER PRIMARY KEY);
+             INSERT INTO investigations VALUES(1);",
+        )?;
+        db.execute_batch(SCHEMA)?;
+        db.execute_batch(SCHEMA)?;
+        let mut stmt = db.prepare("PRAGMA index_list('hd_incident_v1')")?;
+        let names: Vec<String> = stmt
+            .query_map([], |row| row.get(1))?
+            .collect::<rusqlite::Result<_>>()?;
+        assert!(names.iter().any(|name| name == "hd_incident_v1_history"));
+        assert!(names.iter().any(|name| name == "hd_incident_v1_recent"));
         Ok(())
     }
 
