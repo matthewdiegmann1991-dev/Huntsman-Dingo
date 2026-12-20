@@ -247,7 +247,7 @@
           </select></label>
           <input id="page-file" type="file" aria-label="Incident file">
           <button type="button" id="page-submit">Import into case</button>
-          <p id="page-result" role="status"></p>
+          <p id="page-result" style="overflow-wrap:anywhere" role="status"></p>
         </details>
         <p>Latest 50 imports across all cases. Source flags are unconfirmed.</p>
         <label>Data category <input id="incident-category" type="search"></label>
@@ -360,7 +360,7 @@
         const rows = await response.json();
         const filter = document.getElementById('incident-category').value.trim().toLowerCase();
         out.replaceChildren();
-        for (const {investigation, provider, acquired, record, relationships, assessment: finding} of rows) {
+        for (const {investigation, provider, acquired, record, relationships, sources, assessment: finding} of rows) {
           if (!record.categories.some(c => c.toLowerCase().includes(filter))) continue;
           const li = document.createElement('li');
           const source = record.source_event;
@@ -389,6 +389,20 @@
             ...(record.event?.syslog ? ['Syslog ' + record.event.syslog.timestamp, 'Priority ' + record.event.syslog.priority] : []),
             ...(record.version ? ['Modified ' + record.version.modified, 'Source confidence ' + (record.version.confidence ?? 'unknown')] : []),
             ...details, ...assessment, record.parser, record.ignored_fields + ' omitted fields'].join(' · ');
+          if (sources?.length) {
+            const provenance = document.createElement('details');
+            const label = document.createElement('summary');
+            label.textContent = 'Source batches (' + sources.length + ', latest 8)';
+            provenance.append(label);
+            for (const source of sources) {
+              const digest = document.createElement('p');
+              digest.style.overflowWrap = 'anywhere';
+              digest.textContent = source.mode + ' · ' + source.size + ' bytes · offset ' +
+                source.offset + ' · length ' + source.length + ' · SHA-256 ' + source.sha256;
+              provenance.append(digest);
+            }
+            li.append(provenance);
+          }
           out.append(li);
         }
         if (!out.children.length) out.textContent = 'No matching observations';
@@ -415,7 +429,7 @@
         const r = await response.json();
         out.textContent = 'Saved ' + r.inserted + ', duplicates ' + r.duplicates +
           ', rejected ' + r.rejected + ', omitted fields ' + r.ignored_fields +
-          (r.more ? '. More pages available.' : '');
+          (r.more ? '. More pages available.' : '') + ' SHA-256 ' + r.sha256;
         document.getElementById('incident-load').click();
       } catch {
         out.textContent = 'Import could not be confirmed. Check the case, store and file, then reload observations.';

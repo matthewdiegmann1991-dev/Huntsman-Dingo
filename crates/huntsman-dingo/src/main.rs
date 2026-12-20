@@ -367,6 +367,7 @@ fn run(a: &[String]) -> Result<(), String> {
             }
             serve(p).map_err(|e| e.to_string())
         }
+        [c, id, mode, path] if c == "incident-import-file" => incident::file(id, mode, path),
         [c, id] if matches!(c.as_str(), "incident-import-hibp" | "incident-import-owned" | "incident-import-catalogue" | "incident-import-stix" | "incident-import-page" | "incident-import-ecs" | "incident-import-cef" | "incident-import-ocsf") => incident::import(id, c),
         [c, title] if c == "investigation-create" => {
             let id = investigations::create(title).map_err(|e| e.to_string())?;
@@ -379,7 +380,7 @@ fn run(a: &[String]) -> Result<(), String> {
             }
             Ok(())
         }
-        _ => Err("usage: huntsman-dingo status | serve [port] | resolve <hostname> | investigation-create <title> | incident-import-hibp <case-id> | incident-import-owned <case-id> | incident-import-catalogue <case-id> | incident-import-stix <case-id> | incident-import-page <case-id> | incident-import-ecs <case-id> | incident-import-cef <case-id> | incident-import-ocsf <case-id>".into()),
+        _ => Err("usage: huntsman-dingo status | serve [port] | resolve <hostname> | investigation-create <title> | incident-import-hibp <case-id> | incident-import-owned <case-id> | incident-import-catalogue <case-id> | incident-import-stix <case-id> | incident-import-page <case-id> | incident-import-ecs <case-id> | incident-import-file <case-id> <mode> <path> | incident-import-cef <case-id> | incident-import-ocsf <case-id>".into()),
     }
 }
 fn main() -> ExitCode {
