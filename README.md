@@ -65,7 +65,12 @@ alignment flag and rely on the native readelf check for the actual result.
 
 Use a private directory outside the checkout. This keeps the dashboard read-only:
 create a title through the CLI, then display persisted titles in the browser. No
-people, accounts or remote services are searched. This is not a graph backend.
+people, accounts or remote services are searched. The existing /api/graph
+endpoint now derives bounded organisation/service/report relationships from
+persisted incident observations when the opt-in investigation database is
+configured. It does not index owned-account or owned-domain identifiers.
+Synthetic graph fixtures remain available only through explicit opt-in.
+GitHub CI verifies the Rust implementation, not physical Android Chrome use.
 
 ```bash
 umask 077
