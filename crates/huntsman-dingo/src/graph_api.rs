@@ -455,4 +455,48 @@ mod tests {
         assert_eq!(resp.nodes.len(), HARD_MAX_NODES);
         assert!(resp.truncated);
     }
+    #[test]
+    fn persisted_graph_excludes_private_scope_and_is_investigation_scoped() -> rusqlite::Result<()> {
+        let db = rusqlite::Connection::open_in_memory()?;
+        db.execute_batch(
+            "CREATE TABLE investigations(id INTEGER PRIMARY KEY);
+             INSERT INTO investigations VALUES(1),(2);
+             CREATE TABLE hd_incident_v1(
+                 seq INTEGER PRIMARY KEY,
+                 investigation INTEGER NOT NULL,
+                 provider TEXT NOT NULL,
+                 incident TEXT NOT NULL,
+                 observation TEXT NOT NULL
+             );",
+        )?;
+        let record = serde_json::json!({
+            "incident": "I1",
+            "scope": {
+                "organisation": "ExampleOrg",
+                "service": "ExampleService",
+                "report": "R1",
+                "account": "private-account",
+                "domain": "private-domain"
+            }
+        });
+        db.execute(
+            "INSERT INTO hd_incident_v1(investigation,provider,incident,observation)
+             VALUES(1,'owned-v1','I1',?1)",
+            [record.to_string()],
+        )?;
+        let graph = persisted_incident_graph(&db, 1, None, None)?
+            .ok_or(rusqlite::Error::InvalidQuery)?;
+        assert!(!graph.is_synthetic);
+        assert_eq!(graph.nodes.len(), 4);
+        assert_eq!(graph.edges.len(), 3);
+        let serialized = serialize_graph_json(&graph);
+        assert!(!serialized.contains("private-account"));
+        assert!(!serialized.contains("private-domain"));
+        let other = persisted_incident_graph(&db, 2, None, None)?
+            .ok_or(rusqlite::Error::InvalidQuery)?;
+        assert!(other.nodes.is_empty());
+        assert!(persisted_incident_graph(&db, 3, None, None)?.is_none());
+        Ok(())
+    }
+
 }
