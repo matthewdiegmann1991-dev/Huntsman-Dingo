@@ -33,7 +33,18 @@ esac
 [[ "$(rustc -vV)" == *$'\nhost: aarch64-linux-android\n'* ]] ||
   fail 'Rust toolchain must run natively on AArch64 Android.'
 printf '%s CANDIDATE %s Android=%s\n' "$(stamp)" "$1" "$android"
-export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
+# Bound Cargo and libtest independently. If Android restricts /proc access,
+# fall back to the smaller budget used on devices below 4 GiB.
+default_jobs=1
+if { read -r field kib unit < /proc/meminfo; } 2>/dev/null &&
+    [[ $field == MemTotal: && $unit == kB && $kib =~ ^[0-9]{1,12}$ ]] &&
+    (( 10#$kib >= 4194304 )); then
+  default_jobs=2
+fi
+export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$default_jobs}"
+export RUST_TEST_THREADS="${RUST_TEST_THREADS:-$default_jobs}"
+printf '%s CARGO_BUILD_JOBS=%q RUST_TEST_THREADS=%q\n' \
+  "$(stamp)" "$CARGO_BUILD_JOBS" "$RUST_TEST_THREADS" >&2
 step rustc --version
 step cargo --version
 step cargo fmt --all -- --check
