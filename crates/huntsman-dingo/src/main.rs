@@ -306,10 +306,11 @@ fn handle(mut s: TcpStream, port: u16) -> std::io::Result<()> {
         {
             let query = line.split_ascii_whitespace().nth(1).unwrap_or("/api/graph");
             let raw = query.split_once('?').map_or("", |(_, q)| q);
-            let (code, typ, body) = graph_api::serve_graph_response(raw);
+            let (code, typ, body) = graph_api::serve_persisted_graph_response(raw);
             let status = match code {
                 200 => "200 OK",
                 403 => "403 Forbidden",
+                503 => "503 Service Unavailable",
                 _ => "404 Not Found",
             };
             send(&mut s, status, typ, &body)
