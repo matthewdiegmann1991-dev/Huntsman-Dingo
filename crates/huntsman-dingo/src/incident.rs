@@ -43,8 +43,13 @@ struct Breach {
 
 fn valid_date(s: &str) -> bool {
     let b = s.as_bytes();
-    if b.len() != 10 || b[4] != b'-' || b[7] != b'-'
-        || !b.iter().enumerate().all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
+    if b.len() != 10
+        || b[4] != b'-'
+        || b[7] != b'-'
+        || !b
+            .iter()
+            .enumerate()
+            .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
     {
         return false;
     }
@@ -67,9 +72,20 @@ impl Adapter for Hibp {
         if v.name.trim() != v.name || !valid_date(&v.breach_date) {
             return Err("invalid identifier or date");
         }
-        if v.data_classes.is_empty() || v.data_classes.len() > 64
+        if v.data_classes.is_empty()
+            || v.data_classes.len() > 64
             || v.data_classes.iter().any(|c| {
-                !matches!(c.as_str(), "Email addresses" | "Passwords" | "Usernames" | "Names" | "Phone numbers" | "IP addresses" | "Dates of birth" | "Physical addresses")
+                !matches!(
+                    c.as_str(),
+                    "Email addresses"
+                        | "Passwords"
+                        | "Usernames"
+                        | "Names"
+                        | "Phone numbers"
+                        | "IP addresses"
+                        | "Dates of birth"
+                        | "Physical addresses"
+                )
             })
         {
             return Err("unsupported data classes");
@@ -101,13 +117,20 @@ fn ingest<A: Adapter>(
     mut input: impl BufRead,
 ) -> rusqlite::Result<Stats> {
     db.execute_batch("PRAGMA foreign_keys=ON;")?;
-    db.query_row("SELECT id FROM investigations WHERE id=?1", [case_id], |_| Ok(()))?;
+    db.query_row(
+        "SELECT id FROM investigations WHERE id=?1",
+        [case_id],
+        |_| Ok(()),
+    )?;
     db.execute_batch(SCHEMA)?;
     let mut stats = Stats::default();
     let mut bytes = Vec::new();
     loop {
         bytes.clear();
-        let mut n = input.by_ref().take(LIMIT + 1).read_until(b'\n', &mut bytes)
+        let mut n = input
+            .by_ref()
+            .take(LIMIT + 1)
+            .read_until(b'\n', &mut bytes)
             .map_err(|_| rusqlite::Error::InvalidQuery)?;
         if n == 0 {
             break;
@@ -116,7 +139,10 @@ fn ingest<A: Adapter>(
             stats.rejected += 1;
             while n > 0 && !bytes.ends_with(b"\n") {
                 bytes.clear();
-                n = input.by_ref().take(LIMIT).read_until(b'\n', &mut bytes)
+                n = input
+                    .by_ref()
+                    .take(LIMIT)
+                    .read_until(b'\n', &mut bytes)
                     .map_err(|_| rusqlite::Error::InvalidQuery)?;
             }
             continue;
@@ -124,7 +150,10 @@ fn ingest<A: Adapter>(
         let obs = match A::parse(&bytes) {
             Ok(obs) => obs,
             Err(reason) => {
-                eprintln!("line {}: {reason}", stats.inserted + stats.duplicates + stats.rejected + 1);
+                eprintln!(
+                    "line {}: {reason}",
+                    stats.inserted + stats.duplicates + stats.rejected + 1
+                );
                 stats.rejected += 1;
                 continue;
             }
@@ -184,11 +213,15 @@ mod tests {
         let row = r#"{"Name":"Example","BreachDate":"2024-02-29","IsVerified":true,"DataClasses":["Passwords","Names"],"Token":"never-store"}"#;
         let input = format!("{}\n{row}\nbad\n{row}\n", "a".repeat(70000));
         let s = ingest::<Hibp>(&db, 1, input.as_bytes())?;
-        assert_eq!((s.inserted, s.duplicates, s.rejected, s.ignored_fields), (1, 1, 2, 2));
+        assert_eq!(
+            (s.inserted, s.duplicates, s.rejected, s.ignored_fields),
+            (1, 1, 2, 2)
+        );
         assert_eq!(ingest::<Hibp>(&db, 1, row.as_bytes())?.duplicates, 1);
         assert_eq!(ingest::<Hibp>(&db, 2, row.as_bytes())?.inserted, 1);
         assert!(ingest::<Hibp>(&db, 3, row.as_bytes()).is_err());
-        let json: String = db.query_row("SELECT observation FROM hd_incident_v1", [], |r| r.get(0))?;
+        let json: String =
+            db.query_row("SELECT observation FROM hd_incident_v1", [], |r| r.get(0))?;
         assert!(!json.contains("never-store"));
         assert!(!valid_date("2023-02-29"));
         assert!(Hibp::parse(row.replace("Names", "unknown").as_bytes()).is_err());
