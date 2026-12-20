@@ -89,8 +89,7 @@ impl Adapter for Stix {
             return Err("marked content requires dedicated handling");
         }
         let id = v.id.strip_prefix("incident--").ok_or("invalid STIX id")?;
-        if !uuid4(id)
-        {
+        if !uuid4(id) {
             return Err("expected lowercase UUIDv4");
         }
         if !utc_ms(&v.created)
@@ -584,12 +583,12 @@ fn stream<A: Adapter>(
 
 fn uuid4(id: &str) -> bool {
     id.len() == 36
-            && id.bytes().enumerate().all(|(i, b)| match i {
-                8 | 13 | 18 | 23 => b == b'-',
-                14 => b == b'4',
-                19 => matches!(b, b'8' | b'9' | b'a' | b'b'),
-                _ => b.is_ascii_hexdigit() && !b.is_ascii_uppercase(),
-            })
+        && id.bytes().enumerate().all(|(i, b)| match i {
+            8 | 13 | 18 | 23 => b == b'-',
+            14 => b == b'4',
+            19 => matches!(b, b'8' | b'9' | b'a' | b'b'),
+            _ => b.is_ascii_hexdigit() && !b.is_ascii_uppercase(),
+        })
 }
 
 pub const PAGE_LIMIT: usize = 262144;
@@ -659,10 +658,18 @@ pub fn import(id: &str, mode: &str) -> Result<(), String> {
     let id = id.parse::<i64>().map_err(|_| "invalid investigation")?;
     if mode == "incident-import-page" {
         let mut bytes = Vec::new();
-        io::stdin().lock().take(PAGE_LIMIT as u64 + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+        io::stdin()
+            .lock()
+            .take(PAGE_LIMIT as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| e.to_string())?;
         let stats = with_db(true, |db| atomic_page(db, id, &bytes)).map_err(|e| e.to_string())?;
         println!("{}", serde_json::json!(stats));
-        return if stats.rejected == 0 { Ok(()) } else { Err("partial page: rejected objects".into()) };
+        return if stats.rejected == 0 {
+            Ok(())
+        } else {
+            Err("partial page: rejected objects".into())
+        };
     }
     let stats = with_db(true, |db| match mode {
         "incident-import-stix" => ingest::<Stix>(db, id, io::stdin().lock()),
@@ -829,18 +836,32 @@ mod tests {
         let db = Connection::open_in_memory()?;
         db.execute_batch("CREATE TABLE investigations(id INTEGER PRIMARY KEY); INSERT INTO investigations VALUES(1);")?;
         let item = r#"{"type":"incident","spec_version":"2.1","id":"incident--12345678-1234-4123-8123-123456789012","name":"sample","created":"2024-01-01T00:00:00.000Z","modified":"2024-01-02T00:00:00.000Z"}"#;
-        let page = format!(r#"{{"more":true,"next":"never-log","objects":[{item},{{"type":"indicator"}}]}}"#);
+        let page = format!(
+            r#"{{"more":true,"next":"never-log","objects":[{item},{{"type":"indicator"}}]}}"#
+        );
         let stats = atomic_page(&db, 1, page.as_bytes())?;
         assert_eq!((stats.inserted, stats.rejected, stats.more), (1, 1, true));
         assert!(!serde_json::json!(stats).to_string().contains("never-log"));
-        let bundle = format!(r#"{{"type":"bundle","id":"bundle--12345678-1234-4123-8123-123456789012","objects":[{item}]}}"#);
+        let bundle = format!(
+            r#"{{"type":"bundle","id":"bundle--12345678-1234-4123-8123-123456789012","objects":[{item}]}}"#
+        );
         let replay = atomic_page(&db, 1, bundle.as_bytes())?;
         assert_eq!(replay.duplicates, 1);
         assert!(replay.bundle.is_some());
-        for invalid in [page.replace("true", "false"), page.replace("objects", "items"), bundle.replace("bundle--", "bad--"), page.replace("true", "true,\"more\":true"), " ".repeat(PAGE_LIMIT + 1)] {
+        for invalid in [
+            page.replace("true", "false"),
+            page.replace("objects", "items"),
+            bundle.replace("bundle--", "bad--"),
+            page.replace("true", "true,\"more\":true"),
+            " ".repeat(PAGE_LIMIT + 1),
+        ] {
             assert!(atomic_page(&db, 1, invalid.as_bytes()).is_err());
         }
-        assert_eq!(db.query_row("SELECT count(*) FROM hd_incident_v1", [], |r| r.get::<_, i64>(0))?, 1);
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM hd_incident_v1", [], |r| r
+                .get::<_, i64>(0))?,
+            1
+        );
         Ok(())
     }
 }

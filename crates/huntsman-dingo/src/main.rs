@@ -116,7 +116,6 @@ fn case_request_allowed(request: &str, port: u16) -> bool {
     hosts.next() == Some(expected.as_str()) && hosts.next().is_none()
 }
 
-
 fn upload_headers(head: &str, port: u16) -> Option<(i64, usize)> {
     let mut fields = std::collections::HashMap::new();
     for line in head.split("\r\n").skip(1) {
@@ -124,14 +123,19 @@ fn upload_headers(head: &str, port: u16) -> Option<(i64, usize)> {
         if key.is_empty() || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
             return None;
         }
-        if fields.insert(key.to_ascii_lowercase(), value.trim()).is_some() {
+        if fields
+            .insert(key.to_ascii_lowercase(), value.trim())
+            .is_some()
+        {
             return None;
         }
     }
     let host = format!("127.0.0.1:{port}");
-    if *fields.get("host")? != host || *fields.get("origin")? != format!("http://{host}")
+    if *fields.get("host")? != host
+        || *fields.get("origin")? != format!("http://{host}")
         || *fields.get("content-type")? != "application/json"
-        || fields.contains_key("transfer-encoding") || fields.contains_key("content-encoding")
+        || fields.contains_key("transfer-encoding")
+        || fields.contains_key("content-encoding")
     {
         return None;
     }
@@ -140,15 +144,30 @@ fn upload_headers(head: &str, port: u16) -> Option<(i64, usize)> {
     (case > 0 && (1..=incident::PAGE_LIMIT).contains(&len)).then_some((case, len))
 }
 
-fn upload_page(s: &mut TcpStream, port: u16, initial: &[u8], deadline: Instant) -> std::io::Result<()> {
-    let bad = |s: &mut TcpStream| send(s, "400 Bad Request", "application/json", r#"{"error":"Invalid import request or page"}"#);
+fn upload_page(
+    s: &mut TcpStream,
+    port: u16,
+    initial: &[u8],
+    deadline: Instant,
+) -> std::io::Result<()> {
+    let bad = |s: &mut TcpStream| {
+        send(
+            s,
+            "400 Bad Request",
+            "application/json",
+            r#"{"error":"Invalid import request or page"}"#,
+        )
+    };
     let Some(end) = initial.windows(4).position(|w| w == b"\r\n\r\n") else {
         return bad(s);
     };
-    let Some((case, len)) = std::str::from_utf8(&initial[..end]).ok().and_then(|h| upload_headers(h, port)) else {
+    let Some((case, len)) = std::str::from_utf8(&initial[..end])
+        .ok()
+        .and_then(|h| upload_headers(h, port))
+    else {
         return bad(s);
     };
-    let first = &initial[end+4..];
+    let first = &initial[end + 4..];
     if first.len() > len {
         return bad(s);
     }
@@ -178,7 +197,12 @@ fn upload_page(s: &mut TcpStream, port: u16, initial: &[u8], deadline: Instant) 
 fn import_requires_same_origin_and_bounded_length() {
     let head = "POST /api/incidents/import HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nOrigin: http://127.0.0.1:8080\r\nContent-Type: application/json\r\nX-Huntsman-Case: 7\r\nContent-Length: 24";
     assert_eq!(upload_headers(head, 8080), Some((7, 24)));
-    for bad in [head.replace("http://127.0.0.1", "http://other"), head.replace("24", "262145"), format!("{head}\r\nTransfer-Encoding: chunked"), format!("{head}\r\nContent-Length: 24")] {
+    for bad in [
+        head.replace("http://127.0.0.1", "http://other"),
+        head.replace("24", "262145"),
+        format!("{head}\r\nTransfer-Encoding: chunked"),
+        format!("{head}\r\nContent-Length: 24"),
+    ] {
         assert!(upload_headers(&bad, 8080).is_none());
     }
 }
