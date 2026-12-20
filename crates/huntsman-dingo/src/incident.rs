@@ -866,6 +866,10 @@ fn catalogue(
 
 #[derive(Default, Serialize)]
 struct Stats {
+    #[serde(skip)]
+    ids: Vec<i64>,
+    skipped: usize,
+    sha256: Option<String>,
     more: bool,
     bundle: Option<String>,
     inserted: usize,
@@ -919,6 +923,18 @@ fn stream<A: Adapter>(
              VALUES(?1,?2,?3,?4) ON CONFLICT DO NOTHING",
             params![case_id, A::PROVIDER, obs.incident, json],
         )?;
+        if !db.is_autocommit() {
+            let seq = if count == 1 {
+                db.last_insert_rowid()
+            } else {
+                db.query_row(
+                    "SELECT seq FROM hd_incident_v1 WHERE investigation=? AND provider=? AND incident=? AND observation=?",
+                    params![case_id, A::PROVIDER, obs.incident, json],
+                    |r| r.get(0),
+                )?
+            };
+            stats.ids.push(seq);
+        }
         stats.inserted += count;
         stats.duplicates += 1 - count;
         Ok(())
@@ -1013,24 +1029,67 @@ fn page(db: &Connection, id: i64, bytes: &[u8]) -> rusqlite::Result<Stats> {
     Ok(stats)
 }
 
-fn atomic_page(db: &Connection, id: i64, bytes: &[u8]) -> rusqlite::Result<Stats> {
-    db.execute_batch("PRAGMA foreign_keys=ON;")?;
-    let tx = db.unchecked_transaction()?;
-    let stats = page(&tx, id, bytes)?;
-    tx.commit()?;
-    Ok(stats)
+
+const RECEIPTS: &str = "
+CREATE TABLE IF NOT EXISTS hd_import_v1(
+ id INTEGER PRIMARY KEY, investigation INTEGER NOT NULL REFERENCES investigations(id),
+ mode TEXT NOT NULL, sha256 TEXT NOT NULL, size INTEGER NOT NULL,
+ offset INTEGER NOT NULL, length INTEGER NOT NULL, accepted INTEGER NOT NULL,
+ rejected INTEGER NOT NULL, acquired INTEGER NOT NULL DEFAULT(unixepoch()),
+ UNIQUE(investigation,mode,sha256,offset)
+);
+CREATE TABLE IF NOT EXISTS hd_lineage_v1(
+ observation INTEGER NOT NULL REFERENCES hd_incident_v1(seq),
+ receipt INTEGER NOT NULL REFERENCES hd_import_v1(id),
+ PRIMARY KEY(observation,receipt)
+);";
+
+fn fingerprint(bytes: &[u8]) -> String {
+    hex_digest(ring::digest::digest(&ring::digest::SHA256, bytes))
 }
 
-fn upload_batch(db: &Connection, id: i64, bytes: &[u8], mode: &str) -> rusqlite::Result<Stats> {
-    if mode == "import" {
-        return atomic_page(db, id, bytes);
+fn hex_digest(hash: ring::digest::Digest) -> String {
+    use std::fmt::Write;
+    let mut out = String::with_capacity(64);
+    for b in hash.as_ref() {
+        let _ = write!(out, "{b:02x}");
     }
+    out
+}
+
+struct Source<'a> {
+    case_id: i64,
+    mode: &'a str,
+    hash: String,
+    size: usize,
+}
+
+fn commit_batch(db: &Connection, source: &Source<'_>, bytes: &[u8], offset: usize, resume: bool) -> rusqlite::Result<Stats> {
+    let id = source.case_id;
+    let mode = source.mode;
     if bytes.is_empty() || bytes.len() > PAGE_LIMIT {
         return Err(rusqlite::Error::InvalidQuery);
     }
     db.execute_batch("PRAGMA foreign_keys=ON;")?;
     let tx = db.unchecked_transaction()?;
-    let stats = match mode {
+    tx.execute_batch(RECEIPTS)?;
+    if resume {
+        use rusqlite::OptionalExtension;
+        let previous = tx.query_row(
+            "SELECT accepted,rejected FROM hd_import_v1 WHERE investigation=? AND mode=? AND sha256=? AND offset=? AND length=? AND size=?",
+            params![id, mode, source.hash, offset, bytes.len(), source.size],
+            |r| Ok((r.get::<_, usize>(0)?, r.get::<_, usize>(1)?)),
+        ).optional()?;
+        if let Some((accepted, rejected)) = previous {
+            return Ok(Stats {
+                skipped: accepted,
+                rejected,
+                ..Stats::default()
+            });
+        }
+    }
+    let mut stats = match mode {
+        "import" => page(&tx, id, bytes),
         "cef" => ingest::<Cef>(&tx, id, bytes),
         "ocsf" => ingest::<Ocsf>(&tx, id, bytes),
         "ecs" => ingest::<Ecs>(&tx, id, bytes),
@@ -1040,8 +1099,117 @@ fn upload_batch(db: &Connection, id: i64, bytes: &[u8], mode: &str) -> rusqlite:
         "stix" => ingest::<Stix>(&tx, id, bytes),
         _ => Err(rusqlite::Error::InvalidQuery),
     }?;
+    tx.execute(
+        "INSERT INTO hd_import_v1(investigation,mode,sha256,size,offset,length,accepted,rejected)
+         VALUES(?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",
+        params![id, mode, source.hash, source.size, offset, bytes.len(), stats.inserted + stats.duplicates, stats.rejected],
+    )?;
+    let receipt: i64 = tx.query_row(
+        "SELECT id FROM hd_import_v1 WHERE investigation=? AND mode=? AND sha256=? AND offset=?",
+        params![id, mode, source.hash, offset], |r| r.get(0),
+    )?;
+    {
+        let mut link = tx.prepare("INSERT INTO hd_lineage_v1 VALUES(?,?) ON CONFLICT DO NOTHING")?;
+        for seq in stats.ids.drain(..) {
+            link.execute(params![seq, receipt])?;
+        }
+    }
+    stats.sha256 = Some(source.hash.clone());
     tx.commit()?;
     Ok(stats)
+}
+
+fn upload_batch(db: &Connection, id: i64, bytes: &[u8], mode: &str) -> rusqlite::Result<Stats> {
+    let source = Source { case_id: id, mode, hash: fingerprint(bytes), size: bytes.len() };
+    commit_batch(db, &source, bytes, 0, false)
+}
+
+fn atomic_page(db: &Connection, id: i64, bytes: &[u8]) -> rusqlite::Result<Stats> {
+    upload_batch(db, id, bytes, "import")
+}
+
+fn read_manifest(input: &mut impl BufRead) -> io::Result<(String, Vec<(usize, String)>)> {
+    let mut hash = ring::digest::Context::new(&ring::digest::SHA256);
+    let mut parts = Vec::new();
+    let mut bytes = Vec::new();
+    loop {
+        bytes.clear();
+        while bytes.len() < PAGE_LIMIT - LIMIT as usize {
+            let start = bytes.len();
+            let n = input.by_ref().take(LIMIT + 1).read_until(b'\n', &mut bytes)?;
+            if n == 0 {
+                break;
+            }
+            if bytes.len() - start > LIMIT as usize {
+                return Err(io::Error::other("file record exceeds 64 KiB"));
+            }
+        }
+        if bytes.is_empty() {
+            break;
+        }
+        if parts.len() >= 4096 {
+            return Err(io::Error::other("file exceeds 4096 batches"));
+        }
+        hash.update(&bytes);
+        parts.push((bytes.len(), fingerprint(&bytes)));
+    }
+    if parts.is_empty() {
+        return Err(io::Error::other("empty file"));
+    }
+    Ok((hex_digest(hash.finish()), parts))
+}
+
+fn resume_file(
+    db: &Connection,
+    id: i64,
+    mode: &str,
+    input: &mut (impl BufRead + std::io::Seek),
+) -> rusqlite::Result<Stats> {
+    use rusqlite::Error::InvalidQuery;
+    if !matches!(mode, "owned" | "hibp" | "stix" | "cef" | "ecs" | "ocsf") {
+        return Err(InvalidQuery);
+    }
+    input.rewind().map_err(|_| InvalidQuery)?;
+    let (hash, parts) = read_manifest(input).map_err(|_| InvalidQuery)?;
+    let size = parts.iter().map(|p| p.0).sum();
+    let source = Source { case_id: id, mode, hash, size };
+    let mut total = Stats { sha256: Some(source.hash.clone()), ..Stats::default() };
+    let mut offset = 0;
+    let mut bytes = Vec::new();
+    input.rewind().map_err(|_| InvalidQuery)?;
+    for (len, expected) in parts {
+        bytes.resize(len, 0);
+        input.read_exact(&mut bytes).map_err(|_| InvalidQuery)?;
+        if fingerprint(&bytes) != expected {
+            return Err(InvalidQuery);
+        }
+        let stats = commit_batch(db, &source, &bytes, offset, true)?;
+        offset += len;
+        total.inserted += stats.inserted;
+        total.duplicates += stats.duplicates;
+        total.skipped += stats.skipped;
+        total.rejected += stats.rejected;
+        total.ignored_fields += stats.ignored_fields;
+    }
+    if !input.fill_buf().map_err(|_| InvalidQuery)?.is_empty() {
+        return Err(InvalidQuery);
+    }
+    Ok(total)
+}
+
+pub fn file(id: &str, mode: &str, path: &str) -> Result<(), String> {
+    let id = id.parse::<i64>().map_err(|_| "invalid investigation")?;
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    if !file.metadata().map_err(|e| e.to_string())?.is_file() {
+        return Err("regular file required".into());
+    }
+    let mut input = io::BufReader::new(file);
+    let stats = with_db(true, |db| resume_file(db, id, mode, &mut input)).map_err(|e| e.to_string())?;
+    println!("{}", serde_json::json!(stats));
+    if stats.rejected > 0 {
+        return Err("file contains rejected records".into());
+    }
+    Ok(())
 }
 
 pub fn upload(id: i64, bytes: &[u8], mode: &str) -> io::Result<String> {
@@ -1086,10 +1254,27 @@ pub fn import(id: &str, mode: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn sources(db: &Connection, seq: i64) -> rusqlite::Result<Vec<Json>> {
+    let mut stmt = db.prepare_cached(
+        "SELECT sha256,mode,size,offset,length,acquired FROM hd_lineage_v1 JOIN hd_import_v1 ON receipt=id
+         WHERE observation=? ORDER BY receipt DESC LIMIT 8",
+    )?;
+    let rows = stmt.query_map([seq], |row| Ok(serde_json::json!({
+        "sha256": row.get::<_, String>(0)?,
+        "mode": row.get::<_, String>(1)?,
+        "size": row.get::<_, i64>(2)?,
+        "offset": row.get::<_, i64>(3)?,
+        "length": row.get::<_, i64>(4)?,
+        "acquired": row.get::<_, i64>(5)?
+    })))?;
+    rows.collect()
+}
+
 pub fn recent() -> io::Result<String> {
     with_db(false, |db| {
+        let linked = db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='hd_lineage_v1')", [], |r| r.get::<_, bool>(0))?;
         let mut stmt = db.prepare(
-            "SELECT investigation,provider,acquired,observation FROM hd_incident_v1
+            "SELECT investigation,provider,acquired,observation,seq FROM hd_incident_v1
              ORDER BY seq DESC LIMIT 50",
         )?;
         let rows = stmt.query_map([], |r| {
@@ -1099,6 +1284,7 @@ pub fn recent() -> io::Result<String> {
                 "investigation": r.get::<_, i64>(0)?,
                 "provider": r.get::<_, String>(1)?,
                 "acquired": r.get::<_, i64>(2)?,
+                "sources": if linked { sources(db, r.get(4)?)? } else { Vec::new() },
                 "assessment": assessment(db, r.get(0)?, &r.get::<_, String>(1)?, &record)?,
                 "relationships": relationships(&record),
                 "record": record
@@ -1377,6 +1563,47 @@ mod tests {
         ] {
             assert!(Ocsf::parse(bad.as_bytes()).is_err());
         }
+        Ok(())
+    }
+
+    #[test]
+    fn checkpoint_interruption_and_change() -> rusqlite::Result<()> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch("CREATE TABLE investigations(id INTEGER PRIMARY KEY); INSERT INTO investigations VALUES(1),(2);")?;
+        let row = "owned-v1,I1,2024-01-01,Org,Mail,exposed,unknown,open,R1,1";
+        let mut file = io::Cursor::new(format!("{}{}\n", format!("{row}\n").repeat(3600), row.replace("I1","I2")).into_bytes());
+        db.execute_batch(SCHEMA)?;
+        db.execute_batch("CREATE TRIGGER stop_second BEFORE INSERT ON hd_incident_v1 WHEN NEW.incident='I2' BEGIN SELECT RAISE(ABORT,'stop'); END;")?;
+        assert!(resume_file(&db, 1, "owned", &mut file).is_err());
+        assert_eq!(db.query_row("SELECT count(*) FROM hd_import_v1", [], |r| r.get::<_, i64>(0))?, 1);
+        db.execute_batch("DROP TRIGGER stop_second;")?;
+        let stats = resume_file(&db, 1, "owned", &mut file)?;
+        assert!(stats.skipped > 0);
+        assert_eq!(stats.inserted, 1);
+        assert_eq!(stats.skipped + stats.inserted + stats.duplicates, 3601);
+        assert_eq!(resume_file(&db, 1, "owned", &mut file)?.skipped, 3601);
+        assert_eq!(resume_file(&db, 2, "owned", &mut file)?.inserted, 2);
+        file.get_mut().extend_from_slice(b"bad\n");
+        let changed = resume_file(&db, 1, "owned", &mut file)?;
+        assert_ne!(changed.sha256, stats.sha256);
+        assert_eq!((changed.skipped, changed.rejected), (0, 1));
+        assert!(sources(&db, 1)?.len() >= 2);
+        Ok(())
+    }
+
+    #[test]
+    fn document_digest_and_lineage() -> rusqlite::Result<()> {
+        assert_eq!(fingerprint(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        let db = Connection::open_in_memory()?;
+        db.execute_batch("CREATE TABLE investigations(id INTEGER PRIMARY KEY); INSERT INTO investigations VALUES(1);")?;
+        let row = b"owned-v1,I1,2024-01-01,Org,Mail,exposed,unknown,open,R1,1";
+        for _ in 0..2 {
+            upload_batch(&db, 1, row, "owned")?;
+        }
+        let links = sources(&db, 1)?;
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0]["sha256"], fingerprint(row));
+        assert!(read_manifest(&mut vec![b'a'; LIMIT as usize + 1].as_slice()).is_err());
         Ok(())
     }
 }
