@@ -1,5 +1,5 @@
 # Incident evidence compatibility registry
-Registry version: 1 (2026-12-21). Evidence level: SOURCE-INSPECTED, NOT NATIVE-VERIFIED.
+Registry version: 2 (2026-12-21). Evidence level: SOURCE-INSPECTED; Rust CI #42 PASSED ON UBUNTU; NOT NATIVE-VERIFIED.
 
 This registry describes narrow implemented parser profiles in `crates/huntsman-dingo/src/incident.rs`, not blanket provider interoperability. A parser's existence does not establish acceptance against a provider's latest official export, successful device execution, or complete preservation of source fields.
 
@@ -25,11 +25,21 @@ This registry describes narrow implemented parser profiles in `crates/huntsman-d
 
 ## Known architecture constraints
 - The existing incident store is `hd_incident_v1`, linked to investigations. Do not introduce a competing store.
-- Existing graph API currently serves synthetic fixture data by default; in-parser relationship expansion does not prove persisted graph interoperability.
+- The existing `/api/graph` route reads bounded persisted incident relationships when the opt-in investigation SQLite store is configured; explicit `include_synthetic=true` selects the synthetic fixture. The integration passed Ubuntu Rust CI run #42 at commit `a943f95a48240236c09b8446f9e3cf33cf811382`, including its investigation-scoping regression test. This is not evidence of physical Android or Chrome acceptance.
 - `ignored_fields` is a count, not lossless preservation. Do not treat it as complete provenance.
 - Current HTTP import endpoint has a bounded page limit; that does not prove streaming upload for arbitrary large files.
 - Authentication secrets, raw credentials and restricted records must never be indexed in general-purpose incident search.
 - Native release status: UNKNOWN until a physical Termux acceptance receipt is attached.
 
 ## Next implementation acceptance
-Extend the current module incrementally: typed versioned source metadata, digest-backed original-document references, field-level unsupported-data diagnostics, safe incremental import checkpoints, and persisted graph relationships. Preserve existing routes and tests. No new runtime language or cloud dependency.
+Extend the current module incrementally: typed versioned source metadata, digest-backed original-document references, field-level unsupported-data diagnostics, safe incremental import checkpoints, and additional persisted graph relationships. Preserve existing routes and tests. No new runtime language or cloud dependency.
+
+## Validation ledger
+
+| Surface | Evidence | Result | Limit |
+|---|---|---|---|
+| Ubuntu Rust CI | [GitHub Actions run #42](https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/actions/runs/50672572144), commit `a943f95a48240236c09b8446f9e3cf33cf811382` | PASS: fmt, locked metadata, check, clippy, tests, release, source revision | Linux runner; no Android Bionic acceptance |
+| Documentation update | [GitHub Actions run #43](https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/actions/runs/50673063929) | PENDING at time of registry edit | Do not infer result before workflow completion |
+| Physical Termux | No native execution receipt for current main | UNKNOWN | Build, 16 KiB ELF inspection, peak RSS, localhost API, Chrome UI unverified |
+| External provider schemas | No current authoritative provider-version fixture verification attached | UNVERIFIED | No provider promoted to SUPPORTED |
+
