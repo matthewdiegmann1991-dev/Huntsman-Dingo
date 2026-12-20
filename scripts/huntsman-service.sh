@@ -146,8 +146,23 @@ start_core() {
   start_named huntsman-dingo "$port" /api/status serve "$port"
 }
 
+rollback_started() {
+  local name
+  local started=("$@")
+  local i
+  # Reverse startup order; preserve services that were already running.
+  for (( i=${#started[@]}-1; i>=0; i-- )); do
+    name="${started[i]}"
+    if [[ "$name" == huntsman-dingo ]]; then
+      stop_named "$name" "$DEFAULT_PORT" || :
+    else
+      stop_named "$name" || :
+    fi
+  done
+}
+
 stack_start() {
-  local started=() name
+  local started=()
   STARTED_NOW=0
   if ! start_core "$DEFAULT_PORT"; then
     return 1
@@ -155,14 +170,13 @@ stack_start() {
   [[ "$STARTED_NOW" == 1 ]] && started+=(huntsman-dingo)
 
   if ! start_named manifest-compare 18866 / --serve; then
-    for name in "${started[@]}"; do stop_named "$name" "$DEFAULT_PORT" || :; done
+    rollback_started "${started[@]}"
     return 1
   fi
   [[ "$STARTED_NOW" == 1 ]] && started+=(manifest-compare)
 
-
   if ! start_named hse-node 18867 /api/status; then
-    for name in "${started[@]}"; do stop_named "$name" "$DEFAULT_PORT" || :; done
+    rollback_started "${started[@]}"
     return 1
   fi
 }
