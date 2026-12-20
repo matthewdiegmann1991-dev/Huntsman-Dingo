@@ -1173,8 +1173,7 @@ mod tests {
             stats.rejected,
             stats.rejected_oversize + stats.rejected_schema
         );
-        let count: i64 =
-            db.query_row("SELECT COUNT(*) FROM hd_incident_v1", [], |r| r.get(0))?;
+        let count: i64 = db.query_row("SELECT COUNT(*) FROM hd_incident_v1", [], |r| r.get(0))?;
         assert_eq!(count, 1);
         Ok(())
     }
@@ -1393,12 +1392,11 @@ mod tests {
         )?;
         let source = r#"{"Name":"Example","BreachDate":"2024-02-29","IsVerified":true,"DataClasses":["Names"]}"#;
         assert_eq!(upload_batch(&db, 1, source.as_bytes(), "hibp")?.inserted, 1);
-        let (seq, provider, acquired, observation): (i64, String, i64, String) =
-            db.query_row(
-                "SELECT seq,provider,acquired,observation FROM hd_incident_v1",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-            )?;
+        let (seq, provider, acquired, observation): (i64, String, i64, String) = db.query_row(
+            "SELECT seq,provider,acquired,observation FROM hd_incident_v1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )?;
         let parsed: serde_json::Value =
             serde_json::from_str(&observation).map_err(|_| rusqlite::Error::InvalidQuery)?;
         assert!(seq > 0);
@@ -1428,11 +1426,8 @@ mod tests {
         )?;
         let batch = format!("{first}\n{second}\n");
         assert!(upload_batch(&db, 1, batch.as_bytes(), "hibp").is_err());
-        let count: i64 = db.query_row(
-            "SELECT COUNT(*) FROM hd_incident_v1",
-            [],
-            |row| row.get(0),
-        )?;
+        let count: i64 =
+            db.query_row("SELECT COUNT(*) FROM hd_incident_v1", [], |row| row.get(0))?;
         assert_eq!(count, 0, "failed batch must not leave partial evidence");
         db.execute_batch("DROP TRIGGER reject_second_incident;")?;
         let result = upload_batch(&db, 1, batch.as_bytes(), "hibp")?;
