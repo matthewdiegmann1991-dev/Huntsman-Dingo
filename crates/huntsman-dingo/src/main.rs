@@ -186,7 +186,16 @@ fn upload_page(
         }
         offset += count;
     }
-    match incident::upload(case, &bytes) {
+    let mode = match initial.split(|b| *b == b' ').nth(1) {
+        Some(b"/api/incidents/import") => "import",
+        Some(b"/api/incidents/ecs") => "ecs",
+        Some(b"/api/incidents/owned") => "owned",
+        Some(b"/api/incidents/hibp") => "hibp",
+        Some(b"/api/incidents/catalogue") => "catalogue",
+        Some(b"/api/incidents/stix") => "stix",
+        _ => return bad(s),
+    };
+    match incident::upload(case, &bytes, mode) {
         Ok(body) => send(s, "200 OK", "application/json", &body),
         Err(_) => bad(s),
     }
@@ -239,7 +248,12 @@ fn handle(mut s: TcpStream, port: u16) -> std::io::Result<()> {
     }
     let req = String::from_utf8_lossy(&b[..n]);
     match req.lines().next().unwrap_or("") {
-        "POST /api/incidents/import HTTP/1.1" => upload_page(&mut s, port, &b[..n], deadline),
+        "POST /api/incidents/ecs HTTP/1.1"
+        | "POST /api/incidents/owned HTTP/1.1"
+        | "POST /api/incidents/hibp HTTP/1.1"
+        | "POST /api/incidents/catalogue HTTP/1.1"
+        | "POST /api/incidents/stix HTTP/1.1"
+        | "POST /api/incidents/import HTTP/1.1" => upload_page(&mut s, port, &b[..n], deadline),
         "GET / HTTP/1.1" | "GET / HTTP/1.0" => {
             send(&mut s, "200 OK", "text/html; charset=utf-8", UI)
         }
@@ -349,7 +363,7 @@ fn run(a: &[String]) -> Result<(), String> {
             }
             serve(p).map_err(|e| e.to_string())
         }
-        [c, id] if matches!(c.as_str(), "incident-import-hibp" | "incident-import-owned" | "incident-import-catalogue" | "incident-import-stix" | "incident-import-page") => incident::import(id, c),
+        [c, id] if matches!(c.as_str(), "incident-import-hibp" | "incident-import-owned" | "incident-import-catalogue" | "incident-import-stix" | "incident-import-page" | "incident-import-ecs") => incident::import(id, c),
         [c, title] if c == "investigation-create" => {
             let id = investigations::create(title).map_err(|e| e.to_string())?;
             println!("{id}");
@@ -361,7 +375,7 @@ fn run(a: &[String]) -> Result<(), String> {
             }
             Ok(())
         }
-        _ => Err("usage: huntsman-dingo status | serve [port] | resolve <hostname> | investigation-create <title> | incident-import-hibp <case-id> | incident-import-owned <case-id> | incident-import-catalogue <case-id> | incident-import-stix <case-id> | incident-import-page <case-id>".into()),
+        _ => Err("usage: huntsman-dingo status | serve [port] | resolve <hostname> | investigation-create <title> | incident-import-hibp <case-id> | incident-import-owned <case-id> | incident-import-catalogue <case-id> | incident-import-stix <case-id> | incident-import-page <case-id> | incident-import-ecs <case-id>".into()),
     }
 }
 fn main() -> ExitCode {

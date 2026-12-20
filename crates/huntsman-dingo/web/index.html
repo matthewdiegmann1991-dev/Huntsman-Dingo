@@ -232,10 +232,18 @@
       <section class="panel" id="incidents">
         <h2>Incident observations</h2>
         <details>
-          <summary>Import a TAXII page or STIX bundle</summary>
-          <p>Unmarked STIX 2.1 incidents only. Up to 256 KiB. Valid objects are saved even if others are rejected.</p>
+          <summary>Import incident evidence</summary>
+          <p>Up to 256 KiB. Valid objects are saved even if others are rejected.</p>
           <label>Investigation ID <input id="page-case" type="number" min="1" inputmode="numeric"></label>
-          <input id="page-file" type="file" aria-label="Incident JSON file">
+          <label>File format <select id="page-format">
+            <option value="import">TAXII page or STIX bundle</option>
+            <option value="stix">STIX incidents · JSONL</option>
+            <option value="ecs">ECS alerts · JSONL or RFC 5424</option>
+            <option value="owned">Owned v1 · JSONL, CSV or TSV</option>
+            <option value="hibp">HIBP breaches · JSONL</option>
+            <option value="catalogue">HIBP catalogue · JSON array</option>
+          </select></label>
+          <input id="page-file" type="file" aria-label="Incident file">
           <button type="button" id="page-submit">Import into case</button>
           <p id="page-result" role="status"></p>
         </details>
@@ -363,6 +371,9 @@
             'Case ' + investigation, record.categories.join(', '),
             record.provider_verified ? 'Marked verified by source' : 'Unverified',
             'Imported ' + new Date(acquired * 1000).toISOString(),
+            ...(record.event ? ['ECS ' + record.event.schema, 'Observed ' + record.event.timestamp,
+              'Severity ' + (record.event.severity ?? 'unknown')] : []),
+            ...(record.event?.syslog ? ['Syslog ' + record.event.syslog.timestamp, 'Priority ' + record.event.syslog.priority] : []),
             ...(record.version ? ['Modified ' + record.version.modified, 'Source confidence ' + (record.version.confidence ?? 'unknown')] : []),
             ...assessment, record.parser, record.ignored_fields + ' omitted fields'].join(' · ');
           out.append(li);
@@ -384,7 +395,7 @@
       this.disabled = true;
       out.textContent = 'Importing…';
       try {
-        const response = await fetch('/api/incidents/import', {
+        const response = await fetch('/api/incidents/' + document.getElementById('page-format').value, {
           method: 'POST', body: file, headers: {'Content-Type': 'application/json', 'X-Huntsman-Case': id}
         });
         if (!response.ok) throw Error();
