@@ -157,10 +157,7 @@ fn analyse(bytes: &[u8]) -> Result<Value, String> {
             .entry((&row.field, row.observed_unix))
             .or_default()
             .insert(key.clone());
-        root_groups
-            .entry((&row.field, key))
-            .or_default()
-            .insert(i);
+        root_groups.entry((&row.field, key)).or_default().insert(i);
     }
     let mut timeline: Vec<_> = (0..rows.len()).collect();
     timeline.sort_by_key(|&i| rows[i].observed_unix);
@@ -259,7 +256,13 @@ fn save(db: &rusqlite::Connection, case_id: i64, bytes: &[u8]) -> rusqlite::Resu
 }
 
 fn history(db: &rusqlite::Connection, case_id: Option<i64>) -> rusqlite::Result<String> {
-    if !db.table_exists(None, "organisation_audits")? {
+    let exists: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master
+         WHERE type='table' AND name='organisation_audits')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !exists {
         return Ok("[]".into());
     }
     let mut query = db.prepare(
