@@ -259,6 +259,125 @@ pub fn serialize_graph_json(graph: &GraphResponse) -> String {
     out
 }
 
+/// Builds a bounded graph from persisted incident observations only.
+/// Provider labels represent source attribution, not independent corroboration.
+pub fn persisted_incident_graph(
+    db: &rusqlite::Connection,
+    investigation_id: u64,
+    max_nodes: Option<usize>,
+    max_edges: Option<usize>,
+) -> rusqlite::Result<Option<GraphResponse>> {
+    let id = i64::try_from(investigation_id).map_err(|_| rusqlite::Error::InvalidQuery)?;
+    let exists: i64 = db.query_row(
+        "SELECT COUNT(*) FROM investigations WHERE id=?1",
+        [id],
+        |row| row.get(0),
+    )?;
+    if exists == 0 {
+        return Ok(None);
+    }
+    let mut record = InvestigationRecord {
+        id: investigation_id,
+        is_synthetic: false,
+        raw_nodes: Vec::new(),
+        raw_edges: Vec::new(),
+    };
+    let mut nodes = BTreeSet::new();
+    let mut stmt = db.prepare(
+        "SELECT seq,provider,incident,observation FROM hd_incident_v1
+         WHERE investigation=?1 ORDER BY seq DESC LIMIT 256",
+    )?;
+    let rows = stmt.query_map([id], |row| {
+        Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, String>(3)?,
+        ))
+    })?;
+    for item in rows {
+        let (seq, provider, incident, raw) = item?;
+        let parsed: serde_json::Value =
+            serde_json::from_str(&raw).map_err(|_| rusqlite::Error::InvalidQuery)?;
+        let incident_id = format!("incident:{provider}:{incident}");
+        if nodes.insert(incident_id.clone()) {
+            record.raw_nodes.push((
+                incident_id.clone(),
+                "incident".into(),
+                incident,
+                provider.clone(),
+            ));
+        }
+        // Only organisation, service and report references from the
+        // approved owned-scope schema are eligible. Account/domain IDs
+        // and raw provider payloads must not enter the general graph.
+        if let Some(scope) = parsed.get("scope") {
+            for kind in ["organisation", "service", "report"] {
+                let Some(value) = scope.get(kind).and_then(serde_json::Value::as_str) else {
+                    continue;
+                };
+                if value.is_empty() || value == "unknown" {
+                    continue;
+                }
+                let target = format!("{kind}:{value}");
+                if nodes.insert(target.clone()) {
+                    record.raw_nodes.push((
+                        target.clone(),
+                        kind.into(),
+                        value.into(),
+                        provider.clone(),
+                    ));
+                }
+                record.raw_edges.push((
+                    format!("incident-evidence:{seq}:{kind}"),
+                    incident_id.clone(),
+                    target,
+                    "reported_for".into(),
+                    provider.clone(),
+                    provider.clone(),
+                ));
+            }
+        }
+    }
+    let query = GraphQuery {
+        investigation_id,
+        max_nodes,
+        max_edges,
+        include_synthetic: false,
+    };
+    Ok(handle_get_graph(&BTreeMap::from([(investigation_id, record)]), query).ok())
+}
+
+pub fn serve_persisted_graph_response(raw_query: &str) -> (u16, &'static str, String) {
+    let query = parse_graph_query(raw_query);
+    if query.include_synthetic {
+        return serve_graph_response(raw_query);
+    }
+    let result = crate::investigations::with_db(false, |db| {
+        persisted_incident_graph(db, query.investigation_id, query.max_nodes, query.max_edges)
+    });
+    match result {
+        Ok(Some(graph)) => (
+            200,
+            "application/json; charset=utf-8",
+            serialize_graph_json(&graph),
+        ),
+        Ok(None) => (
+            404,
+            "application/json; charset=utf-8",
+            format!(
+                r#"{{"error":"investigation_not_found","investigation_id":{}}}"#,
+                query.investigation_id
+            ),
+        ),
+        Err(_) => (
+            503,
+            "application/json; charset=utf-8",
+            r#"{"error":"incident_graph_unavailable"}"#.into(),
+        ),
+    }
+}
+
 /// Builds `(status_code, content_type, body)` for `GET /api/graph`.
 pub fn serve_graph_response(raw_query: &str) -> (u16, &'static str, String) {
     let store = default_store();
