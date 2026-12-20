@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(test, allow(clippy::unwrap_used))]
 mod graph_api;
+mod incident;
 mod investigations;
 
 use std::{
@@ -157,6 +158,17 @@ fn handle(mut s: TcpStream, port: u16) -> std::io::Result<()> {
             let pid = std::process::id().to_string();
             send(&mut s, "200 OK", "text/plain; charset=utf-8", &pid)
         }
+        "GET /api/incidents HTTP/1.1" if case_request_allowed(&req, port) => {
+            match incident::recent() {
+                Ok(body) => send(&mut s, "200 OK", "application/json", &body),
+                Err(_) => send(
+                    &mut s,
+                    "503 Service Unavailable",
+                    "application/json",
+                    r#"{"error":"Incident store unavailable"}"#,
+                ),
+            }
+        }
         "GET /api/investigations HTTP/1.1" if case_request_allowed(&req, port) => {
             match investigations::list_json() {
                 Ok(Some(body)) => send(&mut s, "200 OK", "application/json", &body),
@@ -245,6 +257,7 @@ fn run(a: &[String]) -> Result<(), String> {
             }
             serve(p).map_err(|e| e.to_string())
         }
+        [c, id] if c == "incident-import-hibp" => incident::import(id),
         [c, title] if c == "investigation-create" => {
             let id = investigations::create(title).map_err(|e| e.to_string())?;
             println!("{id}");
@@ -256,7 +269,7 @@ fn run(a: &[String]) -> Result<(), String> {
             }
             Ok(())
         }
-        _ => Err("usage: huntsman-dingo status | serve [port] | resolve <hostname> | investigation-create <title>".into()),
+        _ => Err("usage: huntsman-dingo status | serve [port] | resolve <hostname> | investigation-create <title> | incident-import-hibp <case-id>".into()),
     }
 }
 fn main() -> ExitCode {
