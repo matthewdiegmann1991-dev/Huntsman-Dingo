@@ -17,7 +17,10 @@ CREATE TABLE IF NOT EXISTS hd_incident_v1(
 #[derive(Serialize)]
 struct Observation {
     incident: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
     breach_date: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    version: Option<Version>,
     provider_verified: bool,
     categories: Vec<String>,
     ignored_fields: usize,
@@ -29,6 +32,171 @@ struct Observation {
 trait Adapter {
     const PROVIDER: &'static str;
     fn parse(bytes: &[u8]) -> Result<Observation, &'static str>;
+}
+
+
+#[derive(Serialize)]
+struct Version {
+    created: String,
+    modified: String,
+    confidence: Option<u8>,
+    revoked: bool,
+}
+
+struct Stix;
+
+fn utc_ms(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 24
+        && s.is_ascii()
+        && valid_date(&s[..10])
+        && b[10] == b'T'
+        && b[13] == b':'
+        && b[16] == b':'
+        && b[19] == b'.'
+        && b[23] == b'Z'
+        && [11, 12, 14, 15, 17, 18, 20, 21, 22].iter().all(|&i| b[i].is_ascii_digit())
+        && &s[11..13] < "24"
+        && &s[14..16] < "60"
+        && &s[17..19] < "60"
+}
+
+impl Adapter for Stix {
+    const PROVIDER: &'static str = "stix-2.1";
+
+    fn parse(bytes: &[u8]) -> Result<Observation, &'static str> {
+        #[derive(Deserialize)]
+        struct Item {
+            r#type: String,
+            spec_version: String,
+            id: String,
+            name: String,
+            created: String,
+            modified: String,
+            confidence: Option<u8>,
+            #[serde(default)]
+            revoked: bool,
+            #[serde(flatten)]
+            other: std::collections::BTreeMap<String, serde::de::IgnoredAny>,
+        }
+        let v: Item = serde_json::from_slice(bytes).map_err(|_| "invalid STIX object")?;
+        if v.r#type != "incident" || v.spec_version != "2.1" || v.name.trim().is_empty() {
+            return Err("unsupported STIX profile");
+        }
+        if v.other.contains_key("object_marking_refs") || v.other.contains_key("granular_markings") {
+            return Err("marked content requires dedicated handling");
+        }
+        let id = v.id.strip_prefix("incident--").ok_or("invalid STIX id")?;
+        if id.len() != 36 || !id.bytes().enumerate().all(|(i, b)| match i {
+            8 | 13 | 18 | 23 => b == b'-',
+            14 => b == b'4',
+            19 => matches!(b, b'8' | b'9' | b'a' | b'b'),
+            _ => b.is_ascii_hexdigit() && !b.is_ascii_uppercase(),
+        }) {
+            return Err("expected lowercase UUIDv4");
+        }
+        if !utc_ms(&v.created) || !utc_ms(&v.modified) || v.modified < v.created
+            || v.confidence.is_some_and(|n| n > 100)
+        {
+            return Err("invalid STIX timestamps or confidence");
+        }
+        Ok(Observation {
+            incident: v.id,
+            breach_date: String::new(),
+            provider_verified: false,
+            categories: vec!["Incident report".into()],
+            ignored_fields: v.other.len() + 1,
+            parser: "stix-2.1/1",
+            scope: None,
+            version: Some(Version {
+                created: v.created,
+                modified: v.modified,
+                confidence: v.confidence,
+                revoked: v.revoked,
+            }),
+        })
+    }
+}
+
+type Json = serde_json::Value;
+
+fn assessment(db: &Connection, case_id: i64, provider: &str, record: &Json) -> rusqlite::Result<&'static str> {
+    if provider == "hibp-v3" {
+        return Ok(if record["provider_verified"] == true { "Reported incident" } else { "Unverified claim" });
+    }
+    let mut stmt = db.prepare_cached(
+        "SELECT observation FROM hd_incident_v1 WHERE investigation=?1 AND provider=?2 AND incident=?3 LIMIT 129",
+    )?;
+    let mut rows = stmt.query(params![case_id, provider, record["incident"].as_str()])?;
+    let mut current = std::collections::BTreeMap::<String, (u64, Vec<Json>)>::new();
+    let mut count = 0;
+    let mut newer = false;
+    let mut conflict = false;
+    while let Some(row) = rows.next()? {
+        count += 1;
+        if count > 128 {
+            return Ok("Unknown (history limit)");
+        }
+        let item: Json = serde_json::from_str(&row.get::<_, String>(0)?)
+            .map_err(|_| rusqlite::Error::InvalidQuery)?;
+        if provider == "stix-2.1" {
+            let a = item["version"]["modified"].as_str();
+            let b = record["version"]["modified"].as_str();
+            newer |= a > b;
+            conflict |= a == b && item["version"] != record["version"];
+            continue;
+        }
+        let scope = &item["scope"];
+        let report = scope["report"].as_str().ok_or(rusqlite::Error::InvalidQuery)?;
+        let revision = scope["revision"].as_u64().ok_or(rusqlite::Error::InvalidQuery)?;
+        let (latest, claims) = current.entry(report.to_owned()).or_default();
+        if revision > *latest {
+            *latest = revision;
+            claims.clear();
+        }
+        if revision == *latest {
+            claims.push(item);
+        }
+    }
+    if provider == "stix-2.1" {
+        return Ok(if newer {
+            "Historical report"
+        } else if conflict {
+            "Conflicting evidence"
+        } else if record["version"]["revoked"] == true {
+            "Revoked report"
+        } else {
+            "Reported incident"
+        });
+    }
+    let scope = &record["scope"];
+    if scope["report"].as_str().and_then(|r| current.get(r)).is_some_and(|(latest, _)| Some(*latest) > scope["revision"].as_u64())
+    {
+        return Ok("Historical exposure");
+    }
+    for (_, claims) in current.values() {
+        for other in claims {
+            let s = &other["scope"];
+            if s["report"] == scope["report"] && s != scope {
+                return Ok("Conflicting evidence");
+            }
+            if s["organisation"] != scope["organisation"] || s["service"] != scope["service"] {
+                continue;
+            }
+            if other["breach_date"] != record["breach_date"] || ["account", "domain", "remediation"].iter().any(|key| {
+                s[*key] != "unknown" && scope[*key] != "unknown" && s[*key] != scope[*key]
+            }) {
+                return Ok("Conflicting evidence");
+            }
+        }
+    }
+    Ok(if scope["remediation"] == "resolved" {
+        "Resolved exposure (reported)"
+    } else if scope["account"] == "exposed" || scope["domain"] == "exposed" {
+        "Reported incident"
+    } else {
+        "Unknown"
+    })
 }
 
 struct Hibp;
@@ -102,6 +270,7 @@ impl Adapter for Hibp {
             ignored_fields: v.other.len(),
             parser: "hibp-v3/1",
             scope: None,
+            version: None,
         })
     }
 }
@@ -210,6 +379,7 @@ impl Adapter for Owned {
             ignored_fields: 0,
             parser: "owned-v1/1",
             scope: Some(r.scope),
+            version: None,
         })
     }
 }
@@ -395,6 +565,7 @@ fn stream<A: Adapter>(
 pub fn import(id: &str, mode: &str) -> Result<(), String> {
     let id = id.parse::<i64>().map_err(|_| "invalid investigation")?;
     let stats = with_db(true, |db| match mode {
+        "incident-import-stix" => ingest::<Stix>(db, id, io::stdin().lock()),
         "incident-import-owned" => ingest::<Owned>(db, id, io::stdin().lock()),
         "incident-import-catalogue" => stream::<Hibp>(db, id, io::stdin().lock(), true),
         "incident-import-hibp" => ingest::<Hibp>(db, id, io::stdin().lock()),
@@ -421,6 +592,7 @@ pub fn recent() -> io::Result<String> {
                 "investigation": r.get::<_, i64>(0)?,
                 "provider": r.get::<_, String>(1)?,
                 "acquired": r.get::<_, i64>(2)?,
+                "assessment": assessment(db, r.get(0)?, &r.get::<_, String>(1)?, &record)?,
                 "relationships": relationships(&record),
                 "record": record
             }))
@@ -496,6 +668,48 @@ mod tests {
         for bad in ["[", "[{},]", "[{}]x", "[{]"] {
             assert!(catalogue(bad.as_bytes(), |_| Ok(())).is_err());
         }
+        Ok(())
+    }
+
+    #[test]
+    fn revision_order_and_conflicts() -> rusqlite::Result<()> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch("CREATE TABLE investigations(id INTEGER PRIMARY KEY); INSERT INTO investigations VALUES(1),(2);")?;
+        let old = "owned-v1,I1,2024-01-01,Org,Mail,exposed,unknown,open,R1,1";
+        let new = old.replace("open,R1,1", "resolved,R1,2");
+        let status = |row: &str| {
+            let item = serde_json::json!(Owned::parse(row.as_bytes()).unwrap());
+            assessment(&db, 1, Owned::PROVIDER, &item)
+        };
+        ingest::<Owned>(&db, 1, new.as_bytes())?;
+        ingest::<Owned>(&db, 1, old.as_bytes())?;
+        ingest::<Owned>(&db, 2, old.as_bytes())?;
+        assert_eq!(status(old)?, "Historical exposure");
+        assert_eq!(status(&new)?, "Resolved exposure (reported)");
+        ingest::<Owned>(&db, 1, old.replace("R1", "R2").as_bytes())?;
+        assert_eq!(status(&new)?, "Conflicting evidence");
+        ingest::<Owned>(&db, 1, new.replace("R1", "R2").as_bytes())?;
+        assert_eq!(status(&new)?, "Resolved exposure (reported)");
+        Ok(())
+    }
+
+    #[test]
+    fn stix_version_and_privacy() -> rusqlite::Result<()> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch("CREATE TABLE investigations(id INTEGER PRIMARY KEY); INSERT INTO investigations VALUES(1);")?;
+        let row = r#"{"type":"incident","spec_version":"2.1","id":"incident--12345678-1234-4123-8123-123456789012","name":"private text","created":"2024-01-01T00:00:00.000Z","modified":"2024-01-02T00:00:00.000Z","confidence":72,"revoked":false}"#;
+        let item = serde_json::json!(Stix::parse(row.as_bytes()).unwrap());
+        assert!(item.get("breach_date").is_none());
+        assert!(!item.to_string().contains("private text"));
+        for invalid in [row.replace("2.1", "2.0"), row.replace("72", "101"), row.replace("01-02", "02-31"), row.replace("confidence", "object_marking_refs")] {
+            assert!(Stix::parse(invalid.as_bytes()).is_err());
+        }
+        let next = row.replace("01-02", "01-03").replace("false", "true");
+        ingest::<Stix>(&db, 1, row.as_bytes())?;
+        ingest::<Stix>(&db, 1, next.as_bytes())?;
+        assert_eq!(assessment(&db, 1, Stix::PROVIDER, &item)?, "Historical report");
+        let revoked = serde_json::json!(Stix::parse(next.as_bytes()).unwrap());
+        assert_eq!(assessment(&db, 1, Stix::PROVIDER, &revoked)?, "Revoked report");
         Ok(())
     }
 }

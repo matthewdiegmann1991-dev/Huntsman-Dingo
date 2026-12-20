@@ -342,7 +342,7 @@
         const rows = await response.json();
         const filter = document.getElementById('incident-category').value.trim().toLowerCase();
         out.replaceChildren();
-        for (const {investigation, provider, acquired, record, relationships} of rows) {
+        for (const {investigation, provider, acquired, record, relationships, assessment: finding} of rows) {
           if (!record.categories.some(c => c.toLowerCase().includes(filter))) continue;
           const li = document.createElement('li');
           const scope = record.scope;
@@ -351,10 +351,11 @@
             'Remediation ' + scope.remediation, 'Revision ' + scope.revision,
             ...(relationships || [])
           ] : [];
-          li.textContent = [record.incident, record.breach_date, provider,
+          li.textContent = [record.incident, finding, record.breach_date || 'Breach date unknown', provider,
             'Case ' + investigation, record.categories.join(', '),
             record.provider_verified ? 'Marked verified by source' : 'Unverified',
             'Imported ' + new Date(acquired * 1000).toISOString(),
+            ...(record.version ? ['Modified ' + record.version.modified, 'Source confidence ' + (record.version.confidence ?? 'unknown')] : []),
             ...assessment, record.parser, record.ignored_fields + ' omitted fields'].join(' · ');
           out.append(li);
         }
