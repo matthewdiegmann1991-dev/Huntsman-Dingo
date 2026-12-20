@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(test, allow(clippy::unwrap_used))]
-mod investigations;
 mod graph_api;
+mod investigations;
 
 use std::{
     env,
@@ -177,7 +177,11 @@ fn handle(mut s: TcpStream, port: u16) -> std::io::Result<()> {
                 }
             }
         }
-        line if (line.starts_with("GET /api/graph?") || line == "GET /api/graph HTTP/1.1" || line == "GET /api/graph HTTP/1.0") && case_request_allowed(&req, port) => {
+        line if (line.starts_with("GET /api/graph?")
+            || line == "GET /api/graph HTTP/1.1"
+            || line == "GET /api/graph HTTP/1.0")
+            && case_request_allowed(&req, port) =>
+        {
             let query = line.split_ascii_whitespace().nth(1).unwrap_or("/api/graph");
             let raw = query.split_once('?').map_or("", |(_, q)| q);
             let (code, typ, body) = graph_api::serve_graph_response(raw);
