@@ -1,4 +1,4 @@
-# Incident compatibility registry v4
+# Incident compatibility registry v5
 
 Only import approved public breach metadata or alias-only owned assessments. The provider label identifies the selected schema. It does not authenticate a file, validate a source claim or establish account or domain exposure.
 
@@ -12,7 +12,9 @@ Only import approved public breach metadata or alias-only owned assessments. The
 | [STIX Incident](https://docs.oasis-open.org/cti/stix/v2.1/os/stix-v2.1-os.html) | 2.1 §4.6 | Stix / 1, id, created, modified, confidence, revoked | stix_version_and_privacy | PARTIALLY SUPPORTED under the synthetic gate | One UTF-8 object per line up to 65536 bytes, lowercase UUIDv4, UTC millisecond timestamps |
 | [TAXII envelope](https://docs.oasis-open.org/cti/taxii/v2.1/os/taxii-v2.1-os.html) | 2.1 | Taxii, objects and more | envelope_replay_and_isolation | PARTIALLY SUPPORTED under synthetic gate | Offline single page, 256 KiB, 64 KiB per object |
 | STIX Bundle | 2.1 | Bundle, type, UUIDv4 id and objects | envelope_replay_and_isolation | PARTIALLY SUPPORTED under synthetic gate | Same limits and incident subset |
-| Syslog, CEF, ECS, OCSF | unknown | none | none | UNKNOWN | No decoder |
+| [Elastic ECS](https://www.elastic.co/docs/reference/ecs/ecs-event) | 8.11.0, 8.17.0, 9.0.0 | Ecs / 1, nested ecs.version, @timestamp, event.id, kind, category and optional severity | ecs_and_syslog_profiles | PARTIALLY SUPPORTED under synthetic gate | UTF-8 alerts, UTC milliseconds, 64 KiB per line |
+| [Syslog](https://www.rfc-editor.org/rfc/rfc5424.html) | RFC 5424 v1 | unwrap_log, priority and timestamp plus ECS message | ecs_and_syslog_profiles | PARTIALLY SUPPORTED under synthetic gate | NILVALUE structured data, UTC milliseconds, ECS payload only |
+| CEF, OCSF | unknown | none | none | UNKNOWN | No decoder |
 
 ## Reproduce
 
@@ -51,9 +53,19 @@ GET /api/incidents adds a derived assessment to each row. For owned assessments 
 
 The dashboard returns 50 rows. Each history lookup reads at most 129 observations through the existing uniqueness index and reports unknown beyond 128. This is a count limit, not a measured Android memory guarantee. Tests include revision_order_and_conflicts and stix_version_and_privacy. The local schema is not a vendor export standard.
 
+## Local event imports
+
+Run incident-import-ecs with an existing investigation ID and stdin, or choose ECS alerts in the dashboard. Use approved exports with opaque event IDs only. Nested JSON is required. No flattened ECS fields. Categories are limited to authentication, iam, intrusion_detection, malware, network, file, process, configuration and web. Version checks are a local allowlist, not certification of entire ECS releases. Messages, user data and transport identifiers are omitted. Omitted field counts refer to JSON keys at the three parsed levels. Source severity is unscaled. Alerts cannot confirm exposure.
+
+Distinct transport metadata produces separate observations of the same event ID. Exact normalised replay is suppressed. No independent corroboration is inferred. Data that differs only in excluded fields can coalesce.
+
+## Mobile batch imports
+
+Choose a matching format for a file up to 256 KiB. The same loopback request checks apply to all six modes. Each upload commits accepted rows together. Malformed array framing rolls back the whole upload. Rejected lines and unsupported objects do not prevent other valid records from committing. Read the result counts. CLI line imports retain per-row commits. See mobile_batch_rollback_and_replay.
+
 ## Import a local page
 
-Open the dashboard at the IPv4 loopback address. Under Incident observations choose Import a TAXII page or STIX bundle, enter an existing investigation ID and select a file. Alternatively run this command with the file on standard input.
+Open the dashboard at the IPv4 loopback address. Under Incident observations choose Import incident evidence and select TAXII page or STIX bundle, enter an existing investigation ID and select a file. Alternatively run this command with the file on standard input.
 
 ```bash
 huntsman-dingo incident-import-page "${CASE_ID:?existing investigation required}"

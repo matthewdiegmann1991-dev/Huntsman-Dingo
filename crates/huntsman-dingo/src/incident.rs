@@ -44,7 +44,6 @@ struct Version {
     revoked: bool,
 }
 
-
 #[derive(Serialize)]
 struct EventMetadata {
     schema: String,
@@ -65,7 +64,11 @@ fn unwrap_log(bytes: &[u8]) -> Result<(&[u8], Option<Transport>), &'static str> 
     }
     let text = std::str::from_utf8(bytes).map_err(|_| "non UTF-8 log")?;
     let mut parts = text.splitn(8, ' ');
-    let digits = parts.next().and_then(|s| s.strip_prefix('<')).and_then(|s| s.strip_suffix(">1")).ok_or("expected RFC5424 v1")?;
+    let digits = parts
+        .next()
+        .and_then(|s| s.strip_prefix('<'))
+        .and_then(|s| s.strip_suffix(">1"))
+        .ok_or("expected RFC5424 v1")?;
     let priority = digits.parse::<u8>().map_err(|_| "invalid priority")?;
     if priority > 191 || priority.to_string() != digits {
         return Err("invalid priority");
@@ -84,10 +87,13 @@ fn unwrap_log(bytes: &[u8]) -> Result<(&[u8], Option<Transport>), &'static str> 
         return Err("unsupported structured data");
     }
     let body = parts.next().ok_or("missing ECS message")?;
-    Ok((body.trim_start_matches('\u{feff}').as_bytes(), Some(Transport {
-        priority,
-        timestamp: timestamp.into(),
-    })))
+    Ok((
+        body.trim_start_matches('\u{feff}').as_bytes(),
+        Some(Transport {
+            priority,
+            timestamp: timestamp.into(),
+        }),
+    ))
 }
 
 type Omitted = std::collections::BTreeMap<String, serde::de::IgnoredAny>;
@@ -127,11 +133,15 @@ impl Adapter for Ecs {
         let (body, syslog) = unwrap_log(bytes)?;
         let v: EcsEntry = serde_json::from_slice(body).map_err(|_| "invalid ECS event")?;
         if !matches!(v.ecs.version.as_str(), "8.11.0" | "8.17.0" | "9.0.0")
-            || v.event.kind != "alert" || !utc_ms(&v.timestamp)
+            || v.event.kind != "alert"
+            || !utc_ms(&v.timestamp)
         {
             return Err("unsupported ECS version, kind or timestamp");
         }
-        if v.other.keys().any(|k| k.starts_with("event.") || k.starts_with("ecs.")) {
+        if v.other
+            .keys()
+            .any(|k| k.starts_with("event.") || k.starts_with("ecs."))
+        {
             return Err("ambiguous dotted fields");
         }
         let id = v.event.id;
@@ -140,7 +150,23 @@ impl Adapter for Ecs {
             return Err("invalid event ID");
         }
         let mut categories = v.event.category;
-        if categories.is_empty() || categories.len() > 16 || categories.iter().any(|c| !matches!(c.as_str(), "authentication" | "iam" | "intrusion_detection" | "malware" | "network" | "file" | "process" | "configuration" | "web")) {
+        if categories.is_empty()
+            || categories.len() > 16
+            || categories.iter().any(|c| {
+                !matches!(
+                    c.as_str(),
+                    "authentication"
+                        | "iam"
+                        | "intrusion_detection"
+                        | "malware"
+                        | "network"
+                        | "file"
+                        | "process"
+                        | "configuration"
+                        | "web"
+                )
+            })
+        {
             return Err("unsupported ECS category");
         }
         categories.sort();
@@ -1023,17 +1049,30 @@ mod tests {
         let log = format!("<34>1 2024-01-01T00:00:01.000Z host app - - - {alert}");
         let batch = format!("{alert}\ninvalid\n{log}\n{alert}\n");
         let stats = upload_batch(&db, 1, batch.as_bytes(), "ecs")?;
-        assert_eq!((stats.inserted, stats.rejected, stats.duplicates), (2, 1, 1));
+        assert_eq!(
+            (stats.inserted, stats.rejected, stats.duplicates),
+            (2, 1, 1)
+        );
         for version in ["8.11.0", "8.17.0", "9.0.0"] {
-            let record = serde_json::json!(Ecs::parse(log.replace("8.11.0", version).as_bytes()).unwrap());
+            let record =
+                serde_json::json!(Ecs::parse(log.replace("8.11.0", version).as_bytes()).unwrap());
             assert_eq!(record["event"]["syslog"]["priority"], 34);
             assert_eq!(record["event"]["severity"], 0);
             assert_eq!(record["ignored_fields"], 2);
             assert!(!record.to_string().contains("private"));
             assert!(!record.to_string().contains("SECRET"));
-            assert_eq!(assessment(&db, 1, Ecs::PROVIDER, &record)?, "Unverified alert");
+            assert_eq!(
+                assessment(&db, 1, Ecs::PROVIDER, &record)?,
+                "Unverified alert"
+            );
         }
-        for bad in [log.replace("<34>", "<192>"), log.replace("8.11.0", "10.0.0"), log.replace("alert", "metric"), log.replace("authentication", "other"), log.replace("E1", "a@b")] {
+        for bad in [
+            log.replace("<34>", "<192>"),
+            log.replace("8.11.0", "10.0.0"),
+            log.replace("alert", "metric"),
+            log.replace("authentication", "other"),
+            log.replace("E1", "a@b"),
+        ] {
             assert!(Ecs::parse(bad.as_bytes()).is_err());
         }
         Ok(())
@@ -1048,7 +1087,10 @@ mod tests {
         assert!(upload_batch(&db, 1, invalid.as_bytes(), "catalogue").is_err());
         assert_eq!(upload_batch(&db, 1, item.as_bytes(), "hibp")?.inserted, 1);
         let valid = format!("[{item}]");
-        assert_eq!(upload_batch(&db, 1, valid.as_bytes(), "catalogue")?.duplicates, 1);
+        assert_eq!(
+            upload_batch(&db, 1, valid.as_bytes(), "catalogue")?.duplicates,
+            1
+        );
         let owned = b"owned-v1,I1,2024-01-01,Org,Mail,exposed,unknown,open,R1,1";
         assert_eq!(upload_batch(&db, 1, owned, "owned")?.inserted, 1);
         assert!(upload_batch(&db, 1, owned, "unknown").is_err());
