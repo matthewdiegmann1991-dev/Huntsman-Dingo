@@ -25,7 +25,7 @@ remote="$(git ls-remote "$repo" refs/heads/main | cut -f1)"
 installed="$(cat "$HOME/.local/state/huntsman-dingo/installed-github-sha")"
 [[ "$installed" == "$remote" ]]
 binary="$HOME/.local/bin/huntsman-dingo"
-for name in huntsman-dingo manifest-compare hse-node staywatch-engine; do
+for name in huntsman-dingo manifest-compare hse-node; do
   [[ -x "$HOME/.local/bin/$name" ]] || { echo "Missing installed binary: $name" >&2; exit 5; }
 done
 receipt="$HOME/.local/state/huntsman-dingo/installed-receipt"
@@ -34,7 +34,7 @@ recorded="$(cat -- "$receipt")"
 observed="$(
   printf '%s\n' "$remote"
   cd "$HOME/.local/bin"
-  sha256sum huntsman-dingo manifest-compare hse-node staywatch-engine huntsman-service
+  sha256sum huntsman-dingo manifest-compare hse-node doctor dingo_ui huntsman-service
 )" || { echo 'Could not hash installed files' >&2; exit 5; }
 [[ "$observed" == "$recorded" ]] || { echo 'Installed files do not match the revision receipt' >&2; exit 5; }
 # Android guide: https://developer.android.com/guide/practices/page-sizes
@@ -58,7 +58,7 @@ check_elf() {
   ((seen > 0)) || return 1
   printf 'ELF_LOAD_ALIGNMENT_PASS file=%s segments=%s minimum_bytes=16384\n' "${file##*/}" "$seen"
 }
-for name in huntsman-dingo manifest-compare hse-node staywatch-engine; do
+for name in huntsman-dingo manifest-compare hse-node doctor dingo_ui; do
   check_elf "$HOME/.local/bin/$name" || { echo "FAIL: $name is not a verified 16 KiB-aligned AArch64 ELF" >&2; exit 6; }
 done
 printf 'DEVICE_PAGE_SIZE_BYTES=%s\n' "$(getconf PAGE_SIZE 2>/dev/null || printf unavailable)"
