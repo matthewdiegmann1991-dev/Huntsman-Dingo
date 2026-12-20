@@ -87,3 +87,27 @@ reads at most the 100 most recent titles; it does not modify the database.
 Leave the environment variable unset to run without this opt-in store. Use the
 literal loopback URL shown above; other hostnames are not accepted by the
 investigation endpoint. Do not use this preview to store sensitive records.
+
+## Compare supplied public organisation records offline
+
+Run from the workspace root. This synthetic example exercises a name change.
+
+```bash
+cargo run --locked -p huntsman-dingo -- organisation-audit <<'JSON'
+{"organisation":"Demo","records":[
+  {"url":"https://demo.example/archive","observed_unix":1704067200,"field":"trading_name","value":"Demo One"},
+  {"url":"https://demo.example/?a=1&b=2","observed_unix":1735689600,"field":"trading_name","value":"Demo Two","parent":0}
+]}
+JSON
+```
+
+Supply one organisation per JSON document (256 KiB maximum, 1–256 records).
+Use public organisation records only. Fields are registered_name, trading_name,
+abn, website or business_status. Times are observation seconds since Unix epoch.
+Each optional parent is the zero-based index of the record that led to this source.
+Missing targets and cycles fail. The output preserves input values and lists
+root indices, chronological indices, repeated exact URL/field/value triples
+and fields with differing values. Different observations can reflect history.
+Discovery links do not establish copying or independence. URLs are labels with
+basic HTTPS checks only. No network access, database writes, ABN validation,
+ownership inference or automatic verification occurs.
