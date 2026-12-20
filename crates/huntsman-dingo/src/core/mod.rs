@@ -6,4 +6,6 @@ pub mod ingest;
 pub mod ledger;
 pub mod recovery;
 pub mod scheduler;
+pub mod search;
+pub mod spatial;
 pub mod transport;
