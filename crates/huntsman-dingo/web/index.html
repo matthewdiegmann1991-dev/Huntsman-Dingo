@@ -238,6 +238,8 @@
           <label>File format <select id="page-format">
             <option value="import">TAXII page or STIX bundle</option>
             <option value="stix">STIX incidents · JSONL</option>
+            <option value="cef">CEF 0 · externalId and rt</option>
+            <option value="ocsf">OCSF 1.3.0 · Incident Finding JSONL</option>
             <option value="ecs">ECS alerts · JSONL or RFC 5424</option>
             <option value="owned">Owned v1 · JSONL, CSV or TSV</option>
             <option value="hibp">HIBP breaches · JSONL</option>
@@ -361,6 +363,17 @@
         for (const {investigation, provider, acquired, record, relationships, assessment: finding} of rows) {
           if (!record.categories.some(c => c.toLowerCase().includes(filter))) continue;
           const li = document.createElement('li');
+          const source = record.source_event;
+          const details = source ? [source.vendor, source.product] : [];
+          if (source?.format === 'Cef') {
+            details.push('Class ' + source.class, 'Severity ' + source.severity,
+              'Received ' + new Date(source.receipt_ms).toISOString());
+          } else if (source?.format === 'Ocsf') {
+            const status = ['Unknown', 'New', 'In progress', 'On hold', 'Resolved', 'Closed'];
+            details.push('Ticket ' + status[source.status_id], 'Severity ' + source.severity_id,
+              'Event ' + new Date(source.time_ms).toISOString(),
+              'Suspected breach ' + (source.suspected ?? 'unknown'), 'Findings ' + source.findings.join(', '));
+          }
           const scope = record.scope;
           const assessment = scope ? [
             'Account ' + scope.account, 'Domain ' + scope.domain,
@@ -375,7 +388,7 @@
               'Severity ' + (record.event.severity ?? 'unknown')] : []),
             ...(record.event?.syslog ? ['Syslog ' + record.event.syslog.timestamp, 'Priority ' + record.event.syslog.priority] : []),
             ...(record.version ? ['Modified ' + record.version.modified, 'Source confidence ' + (record.version.confidence ?? 'unknown')] : []),
-            ...assessment, record.parser, record.ignored_fields + ' omitted fields'].join(' · ');
+            ...details, ...assessment, record.parser, record.ignored_fields + ' omitted fields'].join(' · ');
           out.append(li);
         }
         if (!out.children.length) out.textContent = 'No matching observations';

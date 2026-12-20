@@ -188,6 +188,8 @@ fn upload_page(
     }
     let mode = match initial.split(|b| *b == b' ').nth(1) {
         Some(b"/api/incidents/import") => "import",
+        Some(b"/api/incidents/cef") => "cef",
+        Some(b"/api/incidents/ocsf") => "ocsf",
         Some(b"/api/incidents/ecs") => "ecs",
         Some(b"/api/incidents/owned") => "owned",
         Some(b"/api/incidents/hibp") => "hibp",
@@ -248,7 +250,9 @@ fn handle(mut s: TcpStream, port: u16) -> std::io::Result<()> {
     }
     let req = String::from_utf8_lossy(&b[..n]);
     match req.lines().next().unwrap_or("") {
-        "POST /api/incidents/ecs HTTP/1.1"
+        "POST /api/incidents/cef HTTP/1.1"
+        | "POST /api/incidents/ocsf HTTP/1.1"
+        | "POST /api/incidents/ecs HTTP/1.1"
         | "POST /api/incidents/owned HTTP/1.1"
         | "POST /api/incidents/hibp HTTP/1.1"
         | "POST /api/incidents/catalogue HTTP/1.1"
@@ -363,7 +367,7 @@ fn run(a: &[String]) -> Result<(), String> {
             }
             serve(p).map_err(|e| e.to_string())
         }
-        [c, id] if matches!(c.as_str(), "incident-import-hibp" | "incident-import-owned" | "incident-import-catalogue" | "incident-import-stix" | "incident-import-page" | "incident-import-ecs") => incident::import(id, c),
+        [c, id] if matches!(c.as_str(), "incident-import-hibp" | "incident-import-owned" | "incident-import-catalogue" | "incident-import-stix" | "incident-import-page" | "incident-import-ecs" | "incident-import-cef" | "incident-import-ocsf") => incident::import(id, c),
         [c, title] if c == "investigation-create" => {
             let id = investigations::create(title).map_err(|e| e.to_string())?;
             println!("{id}");
@@ -375,7 +379,7 @@ fn run(a: &[String]) -> Result<(), String> {
             }
             Ok(())
         }
-        _ => Err("usage: huntsman-dingo status | serve [port] | resolve <hostname> | investigation-create <title> | incident-import-hibp <case-id> | incident-import-owned <case-id> | incident-import-catalogue <case-id> | incident-import-stix <case-id> | incident-import-page <case-id> | incident-import-ecs <case-id>".into()),
+        _ => Err("usage: huntsman-dingo status | serve [port] | resolve <hostname> | investigation-create <title> | incident-import-hibp <case-id> | incident-import-owned <case-id> | incident-import-catalogue <case-id> | incident-import-stix <case-id> | incident-import-page <case-id> | incident-import-ecs <case-id> | incident-import-cef <case-id> | incident-import-ocsf <case-id>".into()),
     }
 }
 fn main() -> ExitCode {

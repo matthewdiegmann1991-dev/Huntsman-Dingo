@@ -23,6 +23,8 @@ struct Observation {
     version: Option<Version>,
     #[serde(skip_serializing_if = "Option::is_none")]
     event: Option<EventMetadata>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source_event: Option<SourceEvent>,
     provider_verified: bool,
     categories: Vec<String>,
     ignored_fields: usize,
@@ -181,10 +183,193 @@ impl Adapter for Ecs {
                 severity: v.event.severity,
                 syslog,
             }),
+            source_event: None,
             provider_verified: false,
             categories,
             ignored_fields: v.other.len() + v.event.other.len() + v.ecs.other.len(),
             parser: "ecs-alert/1",
+            scope: None,
+        })
+    }
+}
+
+
+#[derive(Serialize)]
+#[serde(tag = "format")]
+enum SourceEvent {
+    Cef {
+        vendor: String,
+        product: String,
+        release: String,
+        class: String,
+        severity: u8,
+        receipt_ms: i64,
+        syslog: Option<Transport>,
+    },
+    Ocsf {
+        vendor: String,
+        product: String,
+        activity_id: u8,
+        status_id: u8,
+        severity_id: u8,
+        time_ms: i64,
+        suspected: Option<bool>,
+        findings: Vec<String>,
+    },
+}
+
+fn alias(s: &str) -> Result<String, &'static str> {
+    TypedId::new("source", s)?;
+    if s.trim() != s {
+        return Err("invalid source alias");
+    }
+    Ok(s.into())
+}
+
+fn millis(n: i64) -> Result<i64, &'static str> {
+    if !(1_000_000_000_000..=9_999_999_999_999).contains(&n) {
+        return Err("expected 13-digit epoch milliseconds");
+    }
+    Ok(n)
+}
+
+struct Cef;
+
+impl Adapter for Cef {
+    const PROVIDER: &'static str = "cef-0";
+    fn parse(bytes: &[u8]) -> Result<Observation, &'static str> {
+        let (body, syslog) = unwrap_log(bytes)?;
+        let line = std::str::from_utf8(body).map_err(|_| "invalid UTF-8")?.trim_end_matches(['\r','\n']);
+        if line.contains('\\') || line.chars().any(char::is_control) {
+            return Err("unsupported escape or control");
+        }
+        let mut fields = line.split('|');
+        let (Some("CEF:0"), Some(vendor), Some(product), Some(release), Some(class), Some(name), Some(level), Some(ext), None) =
+            (fields.next(), fields.next(), fields.next(), fields.next(), fields.next(), fields.next(), fields.next(), fields.next(), fields.next())
+        else {
+            return Err("invalid CEF header");
+        };
+        let severity = level.parse::<u8>().map_err(|_| "invalid severity")?;
+        if severity > 10 || severity.to_string() != level || name.trim().is_empty() {
+            return Err("invalid CEF name or severity");
+        }
+        let mut incident = None;
+        let mut receipt = None;
+        for pair in ext.split_ascii_whitespace() {
+            match pair.split_once('=') {
+                Some(("externalId", id)) if incident.is_none() => incident = Some(alias(id)?),
+                Some(("rt", t)) if receipt.is_none() && t.len() == 13 => {
+                    receipt = Some(millis(t.parse().map_err(|_| "invalid receipt")?)?);
+                }
+                _ => return Err("unsupported or repeated CEF field"),
+            }
+        }
+        Ok(Observation {
+            incident: incident.ok_or("missing externalId")?,
+            source_event: Some(SourceEvent::Cef {
+                vendor: alias(vendor)?,
+                product: alias(product)?,
+                release: alias(release)?,
+                class: alias(class)?,
+                severity,
+                receipt_ms: receipt.ok_or("missing rt")?,
+                syslog,
+            }),
+            breach_date: String::new(),
+            version: None,
+            event: None,
+            provider_verified: false,
+            categories: vec!["CEF event".into()],
+            ignored_fields: 1,
+            parser: "cef-0/1",
+            scope: None,
+        })
+    }
+}
+
+#[derive(Deserialize)]
+struct Product {
+    vendor_name: String,
+    name: String,
+    #[serde(flatten)]
+    other: Omitted,
+}
+
+#[derive(Deserialize)]
+struct Metadata {
+    version: String,
+    uid: String,
+    product: Product,
+    #[serde(flatten)]
+    other: Omitted,
+}
+
+#[derive(Deserialize)]
+struct Finding {
+    uid: String,
+    title: String,
+    #[serde(flatten)]
+    other: Omitted,
+}
+
+#[derive(Deserialize)]
+struct IncidentFinding {
+    metadata: Metadata,
+    category_uid: u32,
+    class_uid: u32,
+    type_uid: u32,
+    time: i64,
+    activity_id: u8,
+    status_id: u8,
+    severity_id: u8,
+    is_suspected_breach: Option<bool>,
+    finding_info_list: Vec<Finding>,
+    #[serde(flatten)]
+    other: Omitted,
+}
+
+struct Ocsf;
+
+impl Adapter for Ocsf {
+    const PROVIDER: &'static str = "ocsf-1.3.0";
+    fn parse(bytes: &[u8]) -> Result<Observation, &'static str> {
+        let v: IncidentFinding = serde_json::from_slice(bytes).map_err(|_| "invalid Incident Finding")?;
+        if v.metadata.version != "1.3.0" || v.category_uid != 2 || v.class_uid != 2005
+            || !(1..=3).contains(&v.activity_id) || v.type_uid != 200500 + u32::from(v.activity_id)
+            || !(1..=5).contains(&v.status_id) || v.severity_id > 6
+            || !(1..=32).contains(&v.finding_info_list.len()) {
+            return Err("unsupported OCSF profile");
+        }
+        let product = v.metadata.product;
+        let mut ignored = v.other.len() + v.metadata.other.len() + product.other.len();
+        let mut findings = Vec::new();
+        for item in v.finding_info_list {
+            if item.title.trim().is_empty() {
+                return Err("empty finding title");
+            }
+            ignored += 1 + item.other.len();
+            findings.push(alias(&item.uid)?);
+        }
+        findings.sort();
+        Ok(Observation {
+            incident: alias(&v.metadata.uid)?,
+            source_event: Some(SourceEvent::Ocsf {
+                vendor: alias(&product.vendor_name)?,
+                product: alias(&product.name)?,
+                activity_id: v.activity_id,
+                status_id: v.status_id,
+                severity_id: v.severity_id,
+                time_ms: millis(v.time)?,
+                suspected: v.is_suspected_breach,
+                findings,
+            }),
+            breach_date: String::new(),
+            version: None,
+            event: None,
+            provider_verified: false,
+            categories: vec!["Incident finding".into()],
+            ignored_fields: ignored,
+            parser: "ocsf-1.3.0/1",
             scope: None,
         })
     }
@@ -251,6 +436,7 @@ impl Adapter for Stix {
             incident: v.id,
             breach_date: String::new(),
             event: None,
+            source_event: None,
             provider_verified: false,
             categories: vec!["Incident report".into()],
             ignored_fields: v.other.len() + 1,
@@ -274,6 +460,12 @@ fn assessment(
     provider: &str,
     record: &Json,
 ) -> rusqlite::Result<&'static str> {
+    if provider == Cef::PROVIDER {
+        return Ok("Unverified event");
+    }
+    if provider == Ocsf::PROVIDER {
+        return Ok("Reported incident");
+    }
     if provider == Ecs::PROVIDER {
         return Ok("Unverified alert");
     }
@@ -435,6 +627,7 @@ impl Adapter for Hibp {
             incident: v.name,
             breach_date: v.breach_date,
             event: None,
+            source_event: None,
             provider_verified: v.is_verified,
             categories: v.data_classes,
             ignored_fields: v.other.len(),
@@ -545,6 +738,7 @@ impl Adapter for Owned {
             incident: r.incident,
             breach_date: r.date,
             event: None,
+            source_event: None,
             provider_verified: false,
             categories: vec!["Owned exposure assessment".into()],
             ignored_fields: 0,
@@ -811,6 +1005,8 @@ fn upload_batch(db: &Connection, id: i64, bytes: &[u8], mode: &str) -> rusqlite:
     db.execute_batch("PRAGMA foreign_keys=ON;")?;
     let tx = db.unchecked_transaction()?;
     let stats = match mode {
+        "cef" => ingest::<Cef>(&tx, id, bytes),
+        "ocsf" => ingest::<Ocsf>(&tx, id, bytes),
         "ecs" => ingest::<Ecs>(&tx, id, bytes),
         "owned" => ingest::<Owned>(&tx, id, bytes),
         "hibp" => ingest::<Hibp>(&tx, id, bytes),
@@ -847,6 +1043,8 @@ pub fn import(id: &str, mode: &str) -> Result<(), String> {
         };
     }
     let stats = with_db(true, |db| match mode {
+        "incident-import-cef" => ingest::<Cef>(db, id, io::stdin().lock()),
+        "incident-import-ocsf" => ingest::<Ocsf>(db, id, io::stdin().lock()),
         "incident-import-ecs" => ingest::<Ecs>(db, id, io::stdin().lock()),
         "incident-import-stix" => ingest::<Stix>(db, id, io::stdin().lock()),
         "incident-import-owned" => ingest::<Owned>(db, id, io::stdin().lock()),
@@ -1094,6 +1292,46 @@ mod tests {
         let owned = b"owned-v1,I1,2024-01-01,Org,Mail,exposed,unknown,open,R1,1";
         assert_eq!(upload_batch(&db, 1, owned, "owned")?.inserted, 1);
         assert!(upload_batch(&db, 1, owned, "unknown").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn cef_receipt_and_replay() -> rusqlite::Result<()> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch("CREATE TABLE investigations(id INTEGER PRIMARY KEY); INSERT INTO investigations VALUES(1);")?;
+        let row = "CEF:0|Example|Agent|1.0|42|Private title|7|externalId=A1 rt=1704067200000";
+        let other = row.replace("externalId=A1 rt=1704067200000", "rt=1704067200000 externalId=A1");
+        let batch = format!("{row}\n{other}\n{row} externalId=B1\n");
+        let stats = upload_batch(&db, 1, batch.as_bytes(), "cef")?;
+        assert_eq!((stats.inserted, stats.duplicates, stats.rejected), (1, 1, 1));
+        let log = format!("<34>1 2024-01-01T00:00:01.000Z host app - - - {row}");
+        let item = serde_json::json!(Cef::parse(log.as_bytes()).unwrap());
+        assert_eq!(item["source_event"]["receipt_ms"], 1704067200000_i64);
+        assert_eq!(item["source_event"]["syslog"]["priority"], 34);
+        assert!(!item.to_string().contains("Private"));
+        assert!(item.get("breach_date").is_none());
+        for bad in [row.replace("|7|", "|11|"), row.replace("A1", "a@b"), row.replace("CEF:0", "CEF:1"), format!("{row} msg=secret")] {
+            assert!(Cef::parse(bad.as_bytes()).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn ocsf_incident_profile() -> rusqlite::Result<()> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch("CREATE TABLE investigations(id INTEGER PRIMARY KEY); INSERT INTO investigations VALUES(1);")?;
+        let row = r#"{"metadata":{"version":"1.3.0","uid":"I1","product":{"vendor_name":"Example","name":"Agent"}},"category_uid":2,"class_uid":2005,"type_uid":200503,"activity_id":3,"status_id":5,"severity_id":4,"time":1704067200000,"is_suspected_breach":true,"finding_info_list":[{"uid":"F1","title":"private"}],"comment":"secret"}"#;
+        let stats = upload_batch(&db, 1, row.as_bytes(), "ocsf")?;
+        assert_eq!((stats.inserted, stats.ignored_fields), (1, 2));
+        let item = serde_json::json!(Ocsf::parse(row.as_bytes()).unwrap());
+        assert_eq!(item["source_event"]["suspected"], true);
+        assert_eq!(item["source_event"]["findings"][0], "F1");
+        assert_eq!(assessment(&db, 1, Ocsf::PROVIDER, &item)?, "Reported incident");
+        assert!(!item.to_string().contains("private"));
+        assert!(!item.to_string().contains("secret"));
+        for bad in [row.replace("200503", "200501"), row.replace("1.3.0", "1.4.0"), row.replace("F1", "a@b"), row.replace("private", "")] {
+            assert!(Ocsf::parse(bad.as_bytes()).is_err());
+        }
         Ok(())
     }
 }
