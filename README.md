@@ -137,3 +137,12 @@ summaries for the latest 20 revisions using current rules. Stored times are
 Unix seconds, distinct from observation times. Open Investigations → Organisation
 evidence to view the latest 20 across cases via GET /api/organisation-audits.
 The local dashboard omits raw URLs and values. No external collection occurs.
+
+Parent references may also be supplied as a parents array of zero-based
+indices. The union with parent is limited to 16 distinct references per row.
+all_roots_by_index lists every upstream root. root_by_index is null when
+multiple roots apply. The single-root removal check groups exact root URLs
+and drops every dependent row when a root is removed. It also requires two
+different observation URLs. URL aliases and syndicated sources may still
+overlap. Treat this as a sensitivity test, never as identity verification.
+An optional published_unix later than observed_unix raises a date warning.

@@ -9,6 +9,10 @@ use std::io::{self, Read};
 struct Record {
     url: String,
     parent: Option<usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    parents: Vec<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    published_unix: Option<u64>,
     observed_unix: u64,
     field: String,
     value: String,
@@ -62,30 +66,42 @@ fn abn(input: &str) -> Option<String> {
     ((total - 10) % 89 == 0).then_some(digits)
 }
 
-fn lineage(rows: &[Record]) -> Result<Vec<usize>, String> {
-    let mut roots = vec![usize::MAX; rows.len()];
-    let mut active = vec![false; rows.len()];
-    for i in 0..rows.len() {
-        let mut path = Vec::new();
-        let mut index = i;
-        let root = loop {
-            let row = rows.get(index).ok_or("missing parent record")?;
-            if roots[index] != usize::MAX {
-                break roots[index];
-            }
-            if active[index] {
-                return Err(format!("parent cycle at {index}"));
-            }
-            active[index] = true;
-            path.push(index);
-            match row.parent {
-                Some(next) => index = next,
-                None => break index,
-            }
-        };
-        for node in path {
-            roots[node] = root;
+fn all_roots(rows: &[Record]) -> Result<Vec<BTreeSet<usize>>, String> {
+    let mut pending = vec![0; rows.len()];
+    let mut children = vec![Vec::new(); rows.len()];
+    let mut roots = vec![BTreeSet::new(); rows.len()];
+    let mut ready = Vec::new();
+    for (i, row) in rows.iter().enumerate() {
+        if row.parents.len() > 16 {
+            return Err("at most 16 parent references".into());
         }
+        let mut parents: BTreeSet<_> = row.parents.iter().copied().collect();
+        parents.extend(row.parent);
+        if parents.len() > 16 {
+            return Err("at most 16 parents per record".into());
+        }
+        pending[i] = parents.len();
+        if parents.is_empty() {
+            roots[i].insert(i);
+            ready.push(i);
+        }
+        for parent in parents {
+            let links = children.get_mut(parent).ok_or("missing parent record")?;
+            links.push(i);
+        }
+    }
+    while let Some(i) = ready.pop() {
+        let inherited = roots[i].clone();
+        for &next in &children[i] {
+            roots[next].extend(&inherited);
+            pending[next] -= 1;
+            if pending[next] == 0 {
+                ready.push(next);
+            }
+        }
+    }
+    if pending.iter().any(|&n| n != 0) {
+        return Err("parent cycle".into());
     }
     Ok(roots)
 }
@@ -99,7 +115,12 @@ fn analyse(bytes: &[u8]) -> Result<Value, String> {
     {
         return Err("expected one named organisation and 1..256 records".into());
     }
-    let roots = lineage(rows)?;
+    let ancestry = all_roots(rows)?;
+    let roots: Vec<_> = ancestry
+        .iter()
+        .map(|set| set.first().filter(|_| set.len() == 1).copied())
+        .collect();
+    let mut date_warnings = Vec::new();
     let mut invalid_abns = Vec::new();
     let mut grouped = BTreeMap::<(&str, u64), BTreeSet<String>>::new();
     let mut root_groups = BTreeMap::<(&str, String), BTreeSet<usize>>::new();
@@ -116,6 +137,9 @@ fn analyse(bytes: &[u8]) -> Result<Value, String> {
             )
         {
             return Err(format!("invalid organisation record {i}"));
+        }
+        if row.published_unix.is_some_and(|t| t > row.observed_unix) {
+            date_warnings.push(i);
         }
         if !claims.insert((&row.url, &row.field, &row.value)) {
             duplicates.push(i);
@@ -136,7 +160,7 @@ fn analyse(bytes: &[u8]) -> Result<Value, String> {
         root_groups
             .entry((&row.field, key))
             .or_default()
-            .insert(roots[i]);
+            .insert(i);
     }
     let mut timeline: Vec<_> = (0..rows.len()).collect();
     timeline.sort_by_key(|&i| rows[i].observed_unix);
@@ -152,8 +176,20 @@ fn analyse(bytes: &[u8]) -> Result<Value, String> {
     let support: Vec<_> = root_groups
         .iter()
         .map(|((field, key), sources)| {
-            json!({"field":field, "comparison_value":key, "root_indices":sources,
-                "survives_single_root_removal": sources.len() > 1})
+            let mut indices = BTreeSet::new();
+            let mut urls = BTreeSet::new();
+            let mut hits = BTreeMap::new();
+            for &i in sources {
+                urls.insert(&rows[i].url);
+                indices.extend(ancestry[i].iter().copied());
+                let paths: BTreeSet<_> = ancestry[i].iter().map(|&r| &rows[r].url).collect();
+                for url in paths {
+                    *hits.entry(url).or_insert(0usize) += 1;
+                }
+            }
+            let survives = urls.len() > 1 && hits.values().all(|&n| n < sources.len());
+            json!({"field":field, "comparison_value":key, "root_indices":indices,
+                "survives_single_root_removal": survives})
         })
         .collect();
     Ok(json!({
@@ -162,6 +198,8 @@ fn analyse(bytes: &[u8]) -> Result<Value, String> {
         "claim_support": support,
         "input": report,
         "root_by_index": roots,
+        "all_roots_by_index": ancestry,
+        "publication_after_observation": date_warnings,
         "timeline": timeline,
         "repeated_claims": duplicates,
         "fields_with_multiple_values": differences,
@@ -272,6 +310,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn multi_source_dependencies() {
+        let mut data = json!({"organisation":"Demo","records":[
+            {"url":"https://a.example","field":"website","observed_unix":1,"value":"A"},
+            {"url":"https://a.example","field":"website","observed_unix":2,"value":"A"},
+            {"url":"https://c.example","parents":[0,1],"field":"website","observed_unix":2,
+             "value":"A","published_unix":3}
+        ]});
+        let result = analyse(data.to_string().as_bytes()).unwrap();
+        let claim = &result["claim_support"][0];
+        assert_eq!(claim["survives_single_root_removal"], false);
+        assert_eq!(result["all_roots_by_index"][2], json!([0, 1]));
+        assert_eq!(result["publication_after_observation"], json!([2]));
+        data["records"][1]["parents"] = json!([2]);
+        assert!(analyse(data.to_string().as_bytes()).is_err());
+    }
+
+    #[test]
     fn checksums_and_labels() {
         assert_eq!(abn("51 824 753 556").as_deref(), Some("51824753556"));
         assert_eq!(abn("51 824 753 557"), None);
@@ -300,6 +355,8 @@ mod tests {
         assert_eq!(report["fields_with_multiple_values"], json!([]));
         assert_eq!(report["claim_support"][0]["root_indices"], json!([0, 1]));
         assert_eq!(history(&db, Some(2))?, "[]");
+        let support = &report["claim_support"][0];
+        assert_eq!(support["survives_single_root_removal"], true);
         let changed = data.replace("51824753556", "51824753557");
         assert_eq!(save(&db, 1, changed.as_bytes())?, 2);
         let result: Value = serde_json::from_str(&history(&db, Some(1))?).unwrap();
