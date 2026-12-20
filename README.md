@@ -2,6 +2,24 @@
 
 This repository is a source-preserving Rust workspace optimized for unrooted Android Termux AArch64. `huntsman-dingo` is the consolidated local entrypoint and web dashboard; specialized engines remain separate processes to keep memory use and failure domains isolated on Termux.
 
+## Install directly from GitHub on Termux (Android AArch64)
+
+Run this single command in an unrooted Termux session:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/matthewdiegmann1991-dev/Huntsman-Dingo/main/scripts/bootstrap-termux.sh | bash
+```
+
+The bootstrap installs Termux dependencies, clones or fast-forwards a clean canonical checkout, builds and installs the locked Rust workspace, and runs the native installation verifier. The first installation compiles from source and may take time; it is not a precompiled binary download. Existing local modifications and divergent history are preserved and block automatic updates. The command is available only after this bootstrap is merged into `main`.
+
+After successful verification:
+
+```bash
+$HOME/.local/bin/huntsman-service start
+```
+
+Open http://127.0.0.1:8080/ in the phone browser. The bootstrap does not claim successful installation unless its native checks pass.
+
 ## Members
 
 - `crates/huntsman-dingo` — consolidated CLI, local HTTP entrypoint, service discovery and mobile dashboard.
