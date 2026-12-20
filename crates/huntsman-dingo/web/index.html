@@ -229,6 +229,14 @@
       <footer>
         The dashboard displays only data returned by the connected local API. Other tools run independently and are not shown as connected.
       </footer>
+      <section class="panel" id="incidents">
+        <h2>Incident observations</h2>
+        <p>Latest 50 imports across all cases. Source flags are unconfirmed.</p>
+        <label>Data category <input id="incident-category" type="search"></label>
+        <button id="incident-load" type="button">Load and filter</button>
+        <ul id="incident-list"></ul>
+        <a href="/api/incidents" download="incidents.json">Export latest 50 as JSON</a>
+      </section>
     </main>
   </div>
   <script>
@@ -324,6 +332,31 @@
         status.textContent = error.message || 'Local store unavailable';
       }
     }
+
+    document.getElementById('incident-load').onclick = async () => {
+      const out = document.getElementById('incident-list');
+      out.textContent = 'Loading…';
+      try {
+        const response = await fetch('/api/incidents');
+        if (!response.ok) throw Error();
+        const rows = await response.json();
+        const filter = document.getElementById('incident-category').value.trim().toLowerCase();
+        out.replaceChildren();
+        for (const {investigation, provider, acquired, record} of rows) {
+          if (!record.categories.some(c => c.toLowerCase().includes(filter))) continue;
+          const li = document.createElement('li');
+          li.textContent = [record.incident, record.breach_date, provider,
+            'Case ' + investigation, record.categories.join(', '),
+            record.provider_verified ? 'Marked verified by source' : 'Unverified',
+            'Imported ' + new Date(acquired * 1000).toISOString(),
+            record.parser, record.ignored_fields + ' omitted fields'].join(' · ');
+          out.append(li);
+        }
+        if (!out.children.length) out.textContent = 'No matching observations';
+      } catch {
+        out.textContent = 'Incident store unavailable. Import a report first.';
+      }
+    };
 
     async function refreshDashboard() {
       await Promise.all([refreshStatus(), refreshTools(), refreshInvestigations()]);

@@ -11,7 +11,7 @@ pub(crate) struct Investigation {
     title: String,
 }
 
-fn with_db<T>(
+pub(crate) fn with_db<T>(
     write: bool,
     action: impl FnOnce(&Connection) -> rusqlite::Result<T>,
 ) -> io::Result<T> {
