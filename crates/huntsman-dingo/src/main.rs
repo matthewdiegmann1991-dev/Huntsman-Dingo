@@ -269,6 +269,17 @@ fn handle(mut s: TcpStream, port: u16) -> std::io::Result<()> {
             let pid = std::process::id().to_string();
             send(&mut s, "200 OK", "text/plain; charset=utf-8", &pid)
         }
+        "GET /api/organisation-audits HTTP/1.1" if case_request_allowed(&req, port) => {
+            match organisation::recent(None) {
+                Ok(body) => send(&mut s, "200 OK", "application/json", &body),
+                Err(_) => send(
+                    &mut s,
+                    "503 Service Unavailable",
+                    "application/json",
+                    r#"{"error":"Audit history unavailable"}"#,
+                ),
+            }
+        }
         "GET /api/incidents HTTP/1.1" if case_request_allowed(&req, port) => {
             match incident::recent() {
                 Ok(body) => send(&mut s, "200 OK", "application/json", &body),
@@ -357,7 +368,15 @@ fn resolve(h: &str) -> Result<Vec<String>, String> {
 }
 fn run(a: &[String]) -> Result<(), String> {
     match a {
-        [c] if c == "organisation-audit" => organisation::run(),
+        [c] if c == "organisation-audit" => organisation::run(None),
+        [c, id] if c == "organisation-audit" => organisation::run(Some(id)),
+        [c, id] if c == "organisation-history" => {
+            let case = id.parse::<i64>().map_err(|_| "invalid case")?;
+            let body = organisation::recent(Some(case)).map_err(|e| e.to_string())?;
+            println!("{body}");
+            Ok(())
+        }
+        [c, id, rev] if c == "organisation-export" => organisation::export(id, rev),
         [c] if c == "status" => {
             println!("{STATUS}");
             Ok(())
@@ -382,7 +401,7 @@ fn run(a: &[String]) -> Result<(), String> {
             }
             Ok(())
         }
-        _ => Err("usage: huntsman-dingo status | organisation-audit | serve [port] | resolve <hostname> | investigation-create <title> | incident-import-hibp <case-id> | incident-import-owned <case-id> | incident-import-catalogue <case-id> | incident-import-stix <case-id> | incident-import-page <case-id> | incident-import-ecs <case-id> | incident-import-cef <case-id> | incident-import-ocsf <case-id>".into()),
+        _ => Err("usage: huntsman-dingo status | organisation-audit [case-id] | organisation-history <case-id> | organisation-export <case-id> <revision> | serve [port] | resolve <hostname> | investigation-create <title> | incident-import-hibp <case-id> | incident-import-owned <case-id> | incident-import-catalogue <case-id> | incident-import-stix <case-id> | incident-import-page <case-id> | incident-import-ecs <case-id> | incident-import-cef <case-id> | incident-import-ocsf <case-id>".into()),
     }
 }
 fn main() -> ExitCode {

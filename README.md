@@ -109,5 +109,31 @@ Missing targets and cycles fail. The output preserves input values and lists
 root indices, chronological indices, repeated exact URL/field/value triples
 and fields with differing values. Different observations can reflect history.
 Discovery links do not establish copying or independence. URLs are labels with
-basic HTTPS checks only. No network access, database writes, ABN validation,
-ownership inference or automatic verification occurs.
+bounded ASCII dotted-host HTTPS checks only. Keep original URLs, including
+their parameters. Submit public data only. Limit organisation names to 256
+bytes and URL and value strings to 4096 bytes each. An ABN comparison removes
+ASCII spaces and applies the [ABR checksum](https://abr.business.gov.au/Help/AbnFormat).
+Invalid values remain visible. The checksum cannot establish registration.
+Name and status comparisons collapse whitespace. Different values observed
+in the same second are listed separately. A root is a discovery path, never
+proof of independent confirmation.
+
+### Save and revisit a case
+
+Without a case ID the audit reads stdin and writes JSON only. With the private
+HUNTSMAN_INVESTIGATIONS_DB configured, use an existing case ID. For example,
+on a new database with case 1 and the above example saved as demo.json:
+
+```bash
+./target/release/huntsman-dingo organisation-audit 1 < demo.json
+./target/release/huntsman-dingo organisation-history 1
+./target/release/huntsman-dingo organisation-export 1 1
+```
+
+Each upload is a complete snapshot. Repeating the last exact input reuses its
+revision. A changed input appends a revision. Use the returned revision in
+the export command to retrieve the original bytes. History recalculates audit
+summaries for the latest 20 revisions using current rules. Stored times are
+Unix seconds, distinct from observation times. Open Investigations → Organisation
+evidence to view the latest 20 across cases via GET /api/organisation-audits.
+The local dashboard omits raw URLs and values. No external collection occurs.
