@@ -127,35 +127,37 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn persists_a_case_after_reopening_the_database_read_only() {
+    fn persists_a_case_after_reopening_the_database_read_only()
+    -> Result<(), Box<dyn std::error::Error>> {
         use std::{os::unix::fs::DirBuilderExt, time::SystemTime};
 
         let nonce = SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
+            .duration_since(std::time::UNIX_EPOCH)?
             .as_nanos();
         let dir = env::temp_dir().join(format!("dingo-cases-{}-{nonce}", std::process::id()));
-        fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        fs::DirBuilder::new().mode(0o700).create(&dir)?;
         let path = dir.join("cases.sqlite3");
-        let id = with_path(&path, true, |db| insert(db, "Synthetic restart fixture")).unwrap();
-        let rows = with_path(&path, false, recent).unwrap();
-        fs::remove_dir_all(dir).unwrap();
+        let id = with_path(&path, true, |db| insert(db, "Synthetic restart fixture"))?;
+        let rows = with_path(&path, false, recent)?;
+        fs::remove_dir_all(dir)?;
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].id, id);
         assert_eq!(rows[0].title, "Synthetic restart fixture");
+        Ok(())
     }
 
     #[test]
-    fn returns_at_most_the_latest_100_cases() {
-        let first = Connection::open_in_memory().unwrap();
+    fn returns_at_most_the_latest_100_cases() -> Result<(), Box<dyn std::error::Error>> {
+        let first = Connection::open_in_memory()?;
         assert!(recent(&first).is_err());
-        assert_eq!(insert(&first, "Synthetic case").unwrap(), 1);
+        assert_eq!(insert(&first, "Synthetic case")?, 1);
         for _ in 0..100 {
-            insert(&first, "Fixture").unwrap();
+            insert(&first, "Fixture")?;
         }
-        let cases = recent(&first).unwrap();
+        let cases = recent(&first)?;
         assert_eq!(cases.len(), 100);
         assert_eq!(cases[0].id, 101);
         assert_eq!(cases[99].id, 2);
+        Ok(())
     }
 }
