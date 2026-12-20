@@ -3,6 +3,7 @@
 mod graph_api;
 mod incident;
 mod investigations;
+mod organisation;
 
 use std::{
     env,
@@ -356,6 +357,7 @@ fn resolve(h: &str) -> Result<Vec<String>, String> {
 }
 fn run(a: &[String]) -> Result<(), String> {
     match a {
+        [c] if c == "organisation-audit" => organisation::run(),
         [c] if c == "status" => {
             println!("{STATUS}");
             Ok(())
@@ -380,7 +382,7 @@ fn run(a: &[String]) -> Result<(), String> {
             }
             Ok(())
         }
-        _ => Err("usage: huntsman-dingo status | serve [port] | resolve <hostname> | investigation-create <title> | incident-import-hibp <case-id> | incident-import-owned <case-id> | incident-import-catalogue <case-id> | incident-import-stix <case-id> | incident-import-page <case-id> | incident-import-ecs <case-id> | incident-import-cef <case-id> | incident-import-ocsf <case-id>".into()),
+        _ => Err("usage: huntsman-dingo status | organisation-audit | serve [port] | resolve <hostname> | investigation-create <title> | incident-import-hibp <case-id> | incident-import-owned <case-id> | incident-import-catalogue <case-id> | incident-import-stix <case-id> | incident-import-page <case-id> | incident-import-ecs <case-id> | incident-import-cef <case-id> | incident-import-ocsf <case-id>".into()),
     }
 }
 fn main() -> ExitCode {
