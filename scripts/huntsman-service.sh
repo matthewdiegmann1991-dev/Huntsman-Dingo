@@ -162,7 +162,16 @@ stack_start() {
 
 
   if ! start_named hse-node 18867 /api/status; then
-    for name in "${started[@]}"; do stop_named "$name" "$DEFAULT_PORT" || :; done
+    # Roll back only services started by this invocation, in reverse order.
+    # Named services use their own pidfiles, not the dashboard port.
+    for (( i=${#started[@]}-1; i>=0; i-- )); do
+      name="${started[i]}"
+      if [[ "$name" == huntsman-dingo ]]; then
+        stop_named "$name" "$DEFAULT_PORT" || :
+      else
+        stop_named "$name" || :
+      fi
+    done
     return 1
   fi
 }
