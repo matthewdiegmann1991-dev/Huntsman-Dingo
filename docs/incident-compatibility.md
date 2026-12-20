@@ -1,4 +1,4 @@
-# Incident compatibility registry v6
+# Incident compatibility registry v7
 
 Only import approved public breach metadata or alias-only owned assessments. The provider label identifies the selected schema. It does not authenticate a file, validate a source claim or establish account or domain exposure.
 
@@ -30,7 +30,7 @@ JSON
 
 Repeat for one duplicate. Review the Incidents panel or GET /api/incidents on loopback. The export covers the latest 50 observations across all cases, before any browser filter. Unknown top-level fields are counted and omitted. Keep originals separately. Never supply private data in Name. No general search indexing.
 
-A rejected line produces a failing exit after subsequent lines are processed. Previously committed rows survive interruptions. Replay the same input from the start. Uniqueness includes parser version and omitted field count. Changes append observations. No automatic conflict resolution, source independence inference or byte-offset resume. Acquisition time represents local insertion.
+A rejected line produces a failing exit after subsequent lines are processed. Previously committed rows survive interruptions. Replay the same input from the start. Uniqueness includes parser version and omitted field count. Changes append observations. No automatic conflict resolution, source independence inference or checkpointing for ordinary line-based stdin. Acquisition time represents local insertion.
 
 ## Catalogue and owned evidence
 
@@ -80,9 +80,25 @@ Open the dashboard at the IPv4 loopback address. Under Incident observations cho
 huntsman-dingo incident-import-page "${CASE_ID:?existing investigation required}"
 ```
 
-The profile requires a nonempty objects array, rejects unknown envelope keys and uses content instead of extensions. The dashboard sends one same-origin POST with an explicit case header. No remote TAXII requests occur. More pages must be supplied individually. The opaque next token is discarded. Bundle ID is returned in the receipt only. Source objects are normalised by the existing STIX parser and share deduplication with JSONL. No original document or digest is stored.
+The profile requires a nonempty objects array, rejects unknown envelope keys and uses content instead of extensions. The dashboard sends one same-origin POST with an explicit case header. No remote TAXII requests occur. More pages must be supplied individually. The opaque next token is discarded. Bundle ID is returned in the receipt only. Source objects are normalised by the existing STIX parser and share deduplication with JSONL. The original document stays outside the database. SHA-256 receipts are stored.
 
 Malformed framing or a database error rolls back the page. Unsupported objects count as rejections and accepted siblings commit together. Check the counts even after a successful HTTP response. CLI exits unsuccessfully on partial acceptance. Replaying a page is safe after an interrupted response. Test with cargo test --locked -p huntsman-dingo envelope_replay_and_isolation.
+
+## Source receipts and recovery
+
+All dashboard modes, the CLI page importer and the explicit file command store SHA-256 over exact input bytes using ring 0.17.14. Batch receipts, links to accepted observations (including duplicates), and observations commit together in the existing investigations database. The dashboard and JSON export show at most eight recent batch links per observation. These links do not prove authenticity or independence. Previously imported observations have no source links until replay. Keep original documents separately.
+
+For a regular file of line-oriented records, choose owned, hibp, stix, ecs, cef or ocsf. For example, with CASE_ID and REPORT set, run
+
+```bash
+huntsman-dingo incident-import-file "${CASE_ID:?}" owned "${REPORT:?}"
+```
+
+Repeat the command after interruption. The first pass hashes the document and up to 4096 batches. Each batch ends on a line boundary at about 192–256 KiB. Records exceeding 65536 bytes including line endings fail preflight. The second pass verifies each batch before writing. Unchanged committed batches skip parsing and insertion, but still incur read and hashing cost. A changed document receives a separate identity. Recovery is scoped to case, mode, document and offset. File version v1 fixes these boundaries and parser semantics. Bump the file mode version if they change.
+
+Skipped counts previously accepted records, including duplicate input rows. Rejections persist on replay. Omitted-field counts describe newly parsed batches only. If a source changes while being read, earlier verified batches can remain committed. Use stable files and preserve originals. No byte-offset checkpointing for arrays, envelopes or streaming stdin. Repeated uploads share a receipt and retain its first acquisition time.
+
+Regression tests document_digest_and_lineage and checkpoint_interruption_and_change cover known SHA-256 output, rollback, replay, changed input and case separation.
 
 ## Maintenance
 

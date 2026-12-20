@@ -1029,7 +1029,6 @@ fn page(db: &Connection, id: i64, bytes: &[u8]) -> rusqlite::Result<Stats> {
     Ok(stats)
 }
 
-
 const RECEIPTS: &str = "
 CREATE TABLE IF NOT EXISTS hd_import_v1(
  id INTEGER PRIMARY KEY, investigation INTEGER NOT NULL REFERENCES investigations(id),
@@ -1064,9 +1063,19 @@ struct Source<'a> {
     size: usize,
 }
 
-fn commit_batch(db: &Connection, source: &Source<'_>, bytes: &[u8], offset: usize, resume: bool) -> rusqlite::Result<Stats> {
+fn commit_batch(
+    db: &Connection,
+    source: &Source<'_>,
+    bytes: &[u8],
+    offset: usize,
+    resume: bool,
+) -> rusqlite::Result<Stats> {
     let id = source.case_id;
-    let mode = source.mode;
+    let mode = if resume {
+        format!("file-v1/{}", source.mode)
+    } else {
+        source.mode.to_owned()
+    };
     if bytes.is_empty() || bytes.len() > PAGE_LIMIT {
         return Err(rusqlite::Error::InvalidQuery);
     }
@@ -1088,7 +1097,7 @@ fn commit_batch(db: &Connection, source: &Source<'_>, bytes: &[u8], offset: usiz
             });
         }
     }
-    let mut stats = match mode {
+    let mut stats = match source.mode {
         "import" => page(&tx, id, bytes),
         "cef" => ingest::<Cef>(&tx, id, bytes),
         "ocsf" => ingest::<Ocsf>(&tx, id, bytes),
@@ -1102,14 +1111,25 @@ fn commit_batch(db: &Connection, source: &Source<'_>, bytes: &[u8], offset: usiz
     tx.execute(
         "INSERT INTO hd_import_v1(investigation,mode,sha256,size,offset,length,accepted,rejected)
          VALUES(?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",
-        params![id, mode, source.hash, source.size, offset, bytes.len(), stats.inserted + stats.duplicates, stats.rejected],
+        params![
+            id,
+            mode,
+            source.hash,
+            source.size,
+            offset,
+            bytes.len(),
+            stats.inserted + stats.duplicates,
+            stats.rejected
+        ],
     )?;
     let receipt: i64 = tx.query_row(
         "SELECT id FROM hd_import_v1 WHERE investigation=? AND mode=? AND sha256=? AND offset=?",
-        params![id, mode, source.hash, offset], |r| r.get(0),
+        params![id, mode, source.hash, offset],
+        |r| r.get(0),
     )?;
     {
-        let mut link = tx.prepare("INSERT INTO hd_lineage_v1 VALUES(?,?) ON CONFLICT DO NOTHING")?;
+        let mut link =
+            tx.prepare("INSERT INTO hd_lineage_v1 VALUES(?,?) ON CONFLICT DO NOTHING")?;
         for seq in stats.ids.drain(..) {
             link.execute(params![seq, receipt])?;
         }
@@ -1120,7 +1140,12 @@ fn commit_batch(db: &Connection, source: &Source<'_>, bytes: &[u8], offset: usiz
 }
 
 fn upload_batch(db: &Connection, id: i64, bytes: &[u8], mode: &str) -> rusqlite::Result<Stats> {
-    let source = Source { case_id: id, mode, hash: fingerprint(bytes), size: bytes.len() };
+    let source = Source {
+        case_id: id,
+        mode,
+        hash: fingerprint(bytes),
+        size: bytes.len(),
+    };
     commit_batch(db, &source, bytes, 0, false)
 }
 
@@ -1128,7 +1153,9 @@ fn atomic_page(db: &Connection, id: i64, bytes: &[u8]) -> rusqlite::Result<Stats
     upload_batch(db, id, bytes, "import")
 }
 
-fn read_manifest(input: &mut impl BufRead) -> io::Result<(String, Vec<(usize, String)>)> {
+type Manifest = (String, Vec<(usize, String)>);
+
+fn read_manifest(input: &mut impl BufRead) -> io::Result<Manifest> {
     let mut hash = ring::digest::Context::new(&ring::digest::SHA256);
     let mut parts = Vec::new();
     let mut bytes = Vec::new();
@@ -1136,7 +1163,10 @@ fn read_manifest(input: &mut impl BufRead) -> io::Result<(String, Vec<(usize, St
         bytes.clear();
         while bytes.len() < PAGE_LIMIT - LIMIT as usize {
             let start = bytes.len();
-            let n = input.by_ref().take(LIMIT + 1).read_until(b'\n', &mut bytes)?;
+            let n = input
+                .by_ref()
+                .take(LIMIT + 1)
+                .read_until(b'\n', &mut bytes)?;
             if n == 0 {
                 break;
             }
@@ -1172,8 +1202,16 @@ fn resume_file(
     input.rewind().map_err(|_| InvalidQuery)?;
     let (hash, parts) = read_manifest(input).map_err(|_| InvalidQuery)?;
     let size = parts.iter().map(|p| p.0).sum();
-    let source = Source { case_id: id, mode, hash, size };
-    let mut total = Stats { sha256: Some(source.hash.clone()), ..Stats::default() };
+    let source = Source {
+        case_id: id,
+        mode,
+        hash,
+        size,
+    };
+    let mut total = Stats {
+        sha256: Some(source.hash.clone()),
+        ..Stats::default()
+    };
     let mut offset = 0;
     let mut bytes = Vec::new();
     input.rewind().map_err(|_| InvalidQuery)?;
@@ -1204,7 +1242,8 @@ pub fn file(id: &str, mode: &str, path: &str) -> Result<(), String> {
         return Err("regular file required".into());
     }
     let mut input = io::BufReader::new(file);
-    let stats = with_db(true, |db| resume_file(db, id, mode, &mut input)).map_err(|e| e.to_string())?;
+    let stats =
+        with_db(true, |db| resume_file(db, id, mode, &mut input)).map_err(|e| e.to_string())?;
     println!("{}", serde_json::json!(stats));
     if stats.rejected > 0 {
         return Err("file contains rejected records".into());
@@ -1259,14 +1298,16 @@ fn sources(db: &Connection, seq: i64) -> rusqlite::Result<Vec<Json>> {
         "SELECT sha256,mode,size,offset,length,acquired FROM hd_lineage_v1 JOIN hd_import_v1 ON receipt=id
          WHERE observation=? ORDER BY receipt DESC LIMIT 8",
     )?;
-    let rows = stmt.query_map([seq], |row| Ok(serde_json::json!({
-        "sha256": row.get::<_, String>(0)?,
-        "mode": row.get::<_, String>(1)?,
-        "size": row.get::<_, i64>(2)?,
-        "offset": row.get::<_, i64>(3)?,
-        "length": row.get::<_, i64>(4)?,
-        "acquired": row.get::<_, i64>(5)?
-    })))?;
+    let rows = stmt.query_map([seq], |row| {
+        Ok(serde_json::json!({
+            "sha256": row.get::<_, String>(0)?,
+            "mode": row.get::<_, String>(1)?,
+            "size": row.get::<_, i64>(2)?,
+            "offset": row.get::<_, i64>(3)?,
+            "length": row.get::<_, i64>(4)?,
+            "acquired": row.get::<_, i64>(5)?
+        }))
+    })?;
     rows.collect()
 }
 
@@ -1571,11 +1612,22 @@ mod tests {
         let db = Connection::open_in_memory()?;
         db.execute_batch("CREATE TABLE investigations(id INTEGER PRIMARY KEY); INSERT INTO investigations VALUES(1),(2);")?;
         let row = "owned-v1,I1,2024-01-01,Org,Mail,exposed,unknown,open,R1,1";
-        let mut file = io::Cursor::new(format!("{}{}\n", format!("{row}\n").repeat(3600), row.replace("I1","I2")).into_bytes());
+        let mut file = io::Cursor::new(
+            format!(
+                "{}{}\n",
+                format!("{row}\n").repeat(3600),
+                row.replace("I1", "I2")
+            )
+            .into_bytes(),
+        );
         db.execute_batch(SCHEMA)?;
         db.execute_batch("CREATE TRIGGER stop_second BEFORE INSERT ON hd_incident_v1 WHEN NEW.incident='I2' BEGIN SELECT RAISE(ABORT,'stop'); END;")?;
         assert!(resume_file(&db, 1, "owned", &mut file).is_err());
-        assert_eq!(db.query_row("SELECT count(*) FROM hd_import_v1", [], |r| r.get::<_, i64>(0))?, 1);
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM hd_import_v1", [], |r| r
+                .get::<_, i64>(0))?,
+            1
+        );
         db.execute_batch("DROP TRIGGER stop_second;")?;
         let stats = resume_file(&db, 1, "owned", &mut file)?;
         assert!(stats.skipped > 0);
@@ -1593,7 +1645,10 @@ mod tests {
 
     #[test]
     fn document_digest_and_lineage() -> rusqlite::Result<()> {
-        assert_eq!(fingerprint(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        assert_eq!(
+            fingerprint(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
         let db = Connection::open_in_memory()?;
         db.execute_batch("CREATE TABLE investigations(id INTEGER PRIMARY KEY); INSERT INTO investigations VALUES(1);")?;
         let row = b"owned-v1,I1,2024-01-01,Org,Mail,exposed,unknown,open,R1,1";
