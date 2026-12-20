@@ -215,26 +215,26 @@ mod tests {
         assert!(UI.contains("id=\"tool-list\" aria-live=\"polite\""));
     }
     #[test]
-    fn responses_disable_caching_and_restrict_content() {
-        let server = TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = server.local_addr().unwrap();
-        let client = std::thread::spawn(move || {
-            let mut socket = TcpStream::connect(address).unwrap();
-            socket
-                .write_all(b"GET /api/status HTTP/1.1\r\nHost: localhost\r\n\r\n")
-                .unwrap();
-            socket.shutdown(std::net::Shutdown::Write).unwrap();
+    fn responses_disable_caching_and_restrict_content() -> Result<(), Box<dyn std::error::Error>> {
+        let server = TcpListener::bind("127.0.0.1:0")?;
+        let address = server.local_addr()?;
+        let client = std::thread::spawn(move || -> std::io::Result<Vec<u8>> {
+            let mut socket = TcpStream::connect(address)?;
+            socket.write_all(b"GET /api/status HTTP/1.1\r\nHost: localhost\r\n\r\n")?;
+            socket.shutdown(std::net::Shutdown::Write)?;
             let mut response = Vec::new();
-            socket.read_to_end(&mut response).unwrap();
-            response
+            socket.read_to_end(&mut response)?;
+            Ok(response)
         });
-        handle(server.accept().unwrap().0, DEFAULT_PORT).unwrap();
-        let response = client.join().unwrap();
+        let (stream, _) = server.accept()?;
+        handle(stream, DEFAULT_PORT)?;
+        let response = client.join().map_err(|_| "client thread panicked")??;
         let headers = String::from_utf8_lossy(&response);
         assert!(headers.contains("Cache-Control: no-store"));
         assert!(headers.contains("X-Content-Type-Options: nosniff"));
         assert!(headers.contains("connect-src 'self'"));
         assert!(headers.contains("frame-ancestors 'none'"));
+        Ok(())
     }
     #[test]
     fn tool_discovery_lists_consolidated_loopback_services() {
