@@ -1139,7 +1139,12 @@ mod tests {
         let json = serde_json::to_value(&parsed).expect("serialize CEF observation");
         assert_eq!(json["source_event"]["name"], "Synthetic incident notice");
         assert_eq!(json["ignored_fields"], 0);
-        assert!(Cef::parse(b"CEF:0|Vendor|Product|1|Class|bad\\\\name|5|externalId=example-1 rt=1700000000000").is_err());
+        assert!(
+            Cef::parse(
+                b"CEF:0|Vendor|Product|1|Class|bad\\\\name|5|externalId=example-1 rt=1700000000000"
+            )
+            .is_err()
+        );
     }
 
     #[test]
