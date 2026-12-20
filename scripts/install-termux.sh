@@ -56,7 +56,7 @@ if [[ "$mode" == staging ]]; then
 fi
 dest="$install_home/.local/bin"
 mkdir -p "$dest"
-files=(huntsman-dingo manifest-compare hse-node staywatch-engine huntsman-service)
+files=(huntsman-dingo manifest-compare hse-node doctor dingo_ui huntsman-service)
 for name in "${files[@]}"; do
   src="target/release/$name"
   [[ "$name" != huntsman-service ]] || src=scripts/huntsman-service.sh
