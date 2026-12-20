@@ -34,7 +34,6 @@ trait Adapter {
     fn parse(bytes: &[u8]) -> Result<Observation, &'static str>;
 }
 
-
 #[derive(Serialize)]
 struct Version {
     created: String,
@@ -55,7 +54,9 @@ fn utc_ms(s: &str) -> bool {
         && b[16] == b':'
         && b[19] == b'.'
         && b[23] == b'Z'
-        && [11, 12, 14, 15, 17, 18, 20, 21, 22].iter().all(|&i| b[i].is_ascii_digit())
+        && [11, 12, 14, 15, 17, 18, 20, 21, 22]
+            .iter()
+            .all(|&i| b[i].is_ascii_digit())
         && &s[11..13] < "24"
         && &s[14..16] < "60"
         && &s[17..19] < "60"
@@ -83,19 +84,24 @@ impl Adapter for Stix {
         if v.r#type != "incident" || v.spec_version != "2.1" || v.name.trim().is_empty() {
             return Err("unsupported STIX profile");
         }
-        if v.other.contains_key("object_marking_refs") || v.other.contains_key("granular_markings") {
+        if v.other.contains_key("object_marking_refs") || v.other.contains_key("granular_markings")
+        {
             return Err("marked content requires dedicated handling");
         }
         let id = v.id.strip_prefix("incident--").ok_or("invalid STIX id")?;
-        if id.len() != 36 || !id.bytes().enumerate().all(|(i, b)| match i {
-            8 | 13 | 18 | 23 => b == b'-',
-            14 => b == b'4',
-            19 => matches!(b, b'8' | b'9' | b'a' | b'b'),
-            _ => b.is_ascii_hexdigit() && !b.is_ascii_uppercase(),
-        }) {
+        if id.len() != 36
+            || !id.bytes().enumerate().all(|(i, b)| match i {
+                8 | 13 | 18 | 23 => b == b'-',
+                14 => b == b'4',
+                19 => matches!(b, b'8' | b'9' | b'a' | b'b'),
+                _ => b.is_ascii_hexdigit() && !b.is_ascii_uppercase(),
+            })
+        {
             return Err("expected lowercase UUIDv4");
         }
-        if !utc_ms(&v.created) || !utc_ms(&v.modified) || v.modified < v.created
+        if !utc_ms(&v.created)
+            || !utc_ms(&v.modified)
+            || v.modified < v.created
             || v.confidence.is_some_and(|n| n > 100)
         {
             return Err("invalid STIX timestamps or confidence");
@@ -120,9 +126,18 @@ impl Adapter for Stix {
 
 type Json = serde_json::Value;
 
-fn assessment(db: &Connection, case_id: i64, provider: &str, record: &Json) -> rusqlite::Result<&'static str> {
+fn assessment(
+    db: &Connection,
+    case_id: i64,
+    provider: &str,
+    record: &Json,
+) -> rusqlite::Result<&'static str> {
     if provider == "hibp-v3" {
-        return Ok(if record["provider_verified"] == true { "Reported incident" } else { "Unverified claim" });
+        return Ok(if record["provider_verified"] == true {
+            "Reported incident"
+        } else {
+            "Unverified claim"
+        });
     }
     let mut stmt = db.prepare_cached(
         "SELECT observation FROM hd_incident_v1 WHERE investigation=?1 AND provider=?2 AND incident=?3 LIMIT 129",
@@ -147,8 +162,12 @@ fn assessment(db: &Connection, case_id: i64, provider: &str, record: &Json) -> r
             continue;
         }
         let scope = &item["scope"];
-        let report = scope["report"].as_str().ok_or(rusqlite::Error::InvalidQuery)?;
-        let revision = scope["revision"].as_u64().ok_or(rusqlite::Error::InvalidQuery)?;
+        let report = scope["report"]
+            .as_str()
+            .ok_or(rusqlite::Error::InvalidQuery)?;
+        let revision = scope["revision"]
+            .as_u64()
+            .ok_or(rusqlite::Error::InvalidQuery)?;
         let (latest, claims) = current.entry(report.to_owned()).or_default();
         if revision > *latest {
             *latest = revision;
@@ -170,7 +189,10 @@ fn assessment(db: &Connection, case_id: i64, provider: &str, record: &Json) -> r
         });
     }
     let scope = &record["scope"];
-    if scope["report"].as_str().and_then(|r| current.get(r)).is_some_and(|(latest, _)| Some(*latest) > scope["revision"].as_u64())
+    if scope["report"]
+        .as_str()
+        .and_then(|r| current.get(r))
+        .is_some_and(|(latest, _)| Some(*latest) > scope["revision"].as_u64())
     {
         return Ok("Historical exposure");
     }
@@ -183,9 +205,11 @@ fn assessment(db: &Connection, case_id: i64, provider: &str, record: &Json) -> r
             if s["organisation"] != scope["organisation"] || s["service"] != scope["service"] {
                 continue;
             }
-            if other["breach_date"] != record["breach_date"] || ["account", "domain", "remediation"].iter().any(|key| {
-                s[*key] != "unknown" && scope[*key] != "unknown" && s[*key] != scope[*key]
-            }) {
+            if other["breach_date"] != record["breach_date"]
+                || ["account", "domain", "remediation"].iter().any(|key| {
+                    s[*key] != "unknown" && scope[*key] != "unknown" && s[*key] != scope[*key]
+                })
+            {
                 return Ok("Conflicting evidence");
             }
         }
@@ -701,15 +725,26 @@ mod tests {
         let item = serde_json::json!(Stix::parse(row.as_bytes()).unwrap());
         assert!(item.get("breach_date").is_none());
         assert!(!item.to_string().contains("private text"));
-        for invalid in [row.replace("2.1", "2.0"), row.replace("72", "101"), row.replace("01-02", "02-31"), row.replace("confidence", "object_marking_refs")] {
+        for invalid in [
+            row.replace("2.1", "2.0"),
+            row.replace("72", "101"),
+            row.replace("01-02", "02-31"),
+            row.replace("confidence", "object_marking_refs"),
+        ] {
             assert!(Stix::parse(invalid.as_bytes()).is_err());
         }
         let next = row.replace("01-02", "01-03").replace("false", "true");
         ingest::<Stix>(&db, 1, row.as_bytes())?;
         ingest::<Stix>(&db, 1, next.as_bytes())?;
-        assert_eq!(assessment(&db, 1, Stix::PROVIDER, &item)?, "Historical report");
+        assert_eq!(
+            assessment(&db, 1, Stix::PROVIDER, &item)?,
+            "Historical report"
+        );
         let revoked = serde_json::json!(Stix::parse(next.as_bytes()).unwrap());
-        assert_eq!(assessment(&db, 1, Stix::PROVIDER, &revoked)?, "Revoked report");
+        assert_eq!(
+            assessment(&db, 1, Stix::PROVIDER, &revoked)?,
+            "Revoked report"
+        );
         Ok(())
     }
 }
