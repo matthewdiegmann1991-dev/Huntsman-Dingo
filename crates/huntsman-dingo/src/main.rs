@@ -116,6 +116,97 @@ fn case_request_allowed(request: &str, port: u16) -> bool {
     hosts.next() == Some(expected.as_str()) && hosts.next().is_none()
 }
 
+fn upload_headers(head: &str, port: u16) -> Option<(i64, usize)> {
+    let mut fields = std::collections::HashMap::new();
+    for line in head.split("\r\n").skip(1) {
+        let (key, value) = line.split_once(':')?;
+        if key.is_empty() || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+            return None;
+        }
+        if fields
+            .insert(key.to_ascii_lowercase(), value.trim())
+            .is_some()
+        {
+            return None;
+        }
+    }
+    let host = format!("127.0.0.1:{port}");
+    if *fields.get("host")? != host
+        || *fields.get("origin")? != format!("http://{host}")
+        || *fields.get("content-type")? != "application/json"
+        || fields.contains_key("transfer-encoding")
+        || fields.contains_key("content-encoding")
+    {
+        return None;
+    }
+    let case = fields.get("x-huntsman-case")?.parse::<i64>().ok()?;
+    let len = fields.get("content-length")?.parse::<usize>().ok()?;
+    (case > 0 && (1..=incident::PAGE_LIMIT).contains(&len)).then_some((case, len))
+}
+
+fn upload_page(
+    s: &mut TcpStream,
+    port: u16,
+    initial: &[u8],
+    deadline: Instant,
+) -> std::io::Result<()> {
+    let bad = |s: &mut TcpStream| {
+        send(
+            s,
+            "400 Bad Request",
+            "application/json",
+            r#"{"error":"Invalid import request or page"}"#,
+        )
+    };
+    let Some(end) = initial.windows(4).position(|w| w == b"\r\n\r\n") else {
+        return bad(s);
+    };
+    let Some((case, len)) = std::str::from_utf8(&initial[..end])
+        .ok()
+        .and_then(|h| upload_headers(h, port))
+    else {
+        return bad(s);
+    };
+    let first = &initial[end + 4..];
+    if first.len() > len {
+        return bad(s);
+    }
+    let mut bytes = vec![0; len];
+    bytes[..first.len()].copy_from_slice(first);
+    let mut offset = first.len();
+    while offset < len {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return bad(s);
+        }
+        s.set_read_timeout(Some(remaining))?;
+        let count = s.read(&mut bytes[offset..])?;
+        if count == 0 {
+            return bad(s);
+        }
+        offset += count;
+    }
+    match incident::upload(case, &bytes) {
+        Ok(body) => send(s, "200 OK", "application/json", &body),
+        Err(_) => bad(s),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn import_requires_same_origin_and_bounded_length() {
+    let head = "POST /api/incidents/import HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nOrigin: http://127.0.0.1:8080\r\nContent-Type: application/json\r\nX-Huntsman-Case: 7\r\nContent-Length: 24";
+    assert_eq!(upload_headers(head, 8080), Some((7, 24)));
+    for bad in [
+        head.replace("http://127.0.0.1", "http://other"),
+        head.replace("24", "262145"),
+        format!("{head}\r\nTransfer-Encoding: chunked"),
+        format!("{head}\r\nContent-Length: 24"),
+    ] {
+        assert!(upload_headers(&bad, 8080).is_none());
+    }
+}
+
 fn handle(mut s: TcpStream, port: u16) -> std::io::Result<()> {
     let timeout = Duration::from_secs(3);
     s.set_write_timeout(Some(timeout))?;
@@ -148,6 +239,7 @@ fn handle(mut s: TcpStream, port: u16) -> std::io::Result<()> {
     }
     let req = String::from_utf8_lossy(&b[..n]);
     match req.lines().next().unwrap_or("") {
+        "POST /api/incidents/import HTTP/1.1" => upload_page(&mut s, port, &b[..n], deadline),
         "GET / HTTP/1.1" | "GET / HTTP/1.0" => {
             send(&mut s, "200 OK", "text/html; charset=utf-8", UI)
         }
@@ -257,7 +349,7 @@ fn run(a: &[String]) -> Result<(), String> {
             }
             serve(p).map_err(|e| e.to_string())
         }
-        [c, id] if matches!(c.as_str(), "incident-import-hibp" | "incident-import-owned" | "incident-import-catalogue" | "incident-import-stix") => incident::import(id, c),
+        [c, id] if matches!(c.as_str(), "incident-import-hibp" | "incident-import-owned" | "incident-import-catalogue" | "incident-import-stix" | "incident-import-page") => incident::import(id, c),
         [c, title] if c == "investigation-create" => {
             let id = investigations::create(title).map_err(|e| e.to_string())?;
             println!("{id}");
@@ -269,7 +361,7 @@ fn run(a: &[String]) -> Result<(), String> {
             }
             Ok(())
         }
-        _ => Err("usage: huntsman-dingo status | serve [port] | resolve <hostname> | investigation-create <title> | incident-import-hibp <case-id> | incident-import-owned <case-id> | incident-import-catalogue <case-id> | incident-import-stix <case-id>".into()),
+        _ => Err("usage: huntsman-dingo status | serve [port] | resolve <hostname> | investigation-create <title> | incident-import-hibp <case-id> | incident-import-owned <case-id> | incident-import-catalogue <case-id> | incident-import-stix <case-id> | incident-import-page <case-id>".into()),
     }
 }
 fn main() -> ExitCode {

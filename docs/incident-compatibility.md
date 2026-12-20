@@ -1,4 +1,4 @@
-# Incident compatibility registry v3
+# Incident compatibility registry v4
 
 Only import approved public breach metadata or alias-only owned assessments. The provider label identifies the selected schema. It does not authenticate a file, validate a source claim or establish account or domain exposure.
 
@@ -10,7 +10,9 @@ Only import approved public breach metadata or alias-only owned assessments. The
 | Nested JSONL, CSV, TSV | local owned-v1 | Owned / 1, fields below | owned_formats_share_identity | PARTIALLY SUPPORTED on passing synthetic gate | 65536 bytes per line. Headerless, no quoting, no multiline fields. |
 | XML, YAML, text, email, HTML, PDF, spreadsheets, SQLite imports | unknown | none | none | UNKNOWN | No decoder |
 | [STIX Incident](https://docs.oasis-open.org/cti/stix/v2.1/os/stix-v2.1-os.html) | 2.1 §4.6 | Stix / 1, id, created, modified, confidence, revoked | stix_version_and_privacy | PARTIALLY SUPPORTED under the synthetic gate | One UTF-8 object per line up to 65536 bytes, lowercase UUIDv4, UTC millisecond timestamps |
-| Syslog, TAXII envelopes, CEF, ECS, OCSF | unknown | none | none | UNKNOWN | No decoder |
+| [TAXII envelope](https://docs.oasis-open.org/cti/taxii/v2.1/os/taxii-v2.1-os.html) | 2.1 | Taxii, objects and more | envelope_replay_and_isolation | PARTIALLY SUPPORTED under synthetic gate | Offline single page, 256 KiB, 64 KiB per object |
+| STIX Bundle | 2.1 | Bundle, type, UUIDv4 id and objects | envelope_replay_and_isolation | PARTIALLY SUPPORTED under synthetic gate | Same limits and incident subset |
+| Syslog, CEF, ECS, OCSF | unknown | none | none | UNKNOWN | No decoder |
 
 ## Reproduce
 
@@ -43,11 +45,23 @@ Relationships are one-hop projections per observation, computed at read time. A 
 
 ## Report history
 
-Use incident-import-stix with the case ID and JSONL on stdin. Only unmarked Incident objects are accepted. The required name is validated then omitted and counted, along with unknown properties. Free text, extensions and references are not retained. Changes to omitted fields may normalise identically. No bundle or TAXII parsing. STIX modified orders report versions. Revocation does not establish remediation. Source confidence never establishes independent confirmation.
+Use incident-import-stix with the case ID and JSONL on stdin. Only unmarked Incident objects are accepted. The required name is validated then omitted and counted, along with unknown properties. Free text, extensions and references are not retained. Changes to omitted fields may normalise identically. For containers use the page importer below. STIX modified orders report versions. Revocation does not establish remediation. Source confidence never establishes independent confirmation.
 
 GET /api/incidents adds a derived assessment to each row. For owned assessments the greatest numeric revision per report within each case, provider and incident supersedes earlier entries, regardless of import order. Divergent current revisions of the same report, inconsistent dates or opposing explicit statuses in the same service and organisation flag conflicts. Unknown statuses do not contradict a known status. A later correction triggers recomputation on read. Original observations remain available in SQLite.
 
 The dashboard returns 50 rows. Each history lookup reads at most 129 observations through the existing uniqueness index and reports unknown beyond 128. This is a count limit, not a measured Android memory guarantee. Tests include revision_order_and_conflicts and stix_version_and_privacy. The local schema is not a vendor export standard.
+
+## Import a local page
+
+Open the dashboard at the IPv4 loopback address. Under Incident observations choose Import a TAXII page or STIX bundle, enter an existing investigation ID and select a file. Alternatively run this command with the file on standard input.
+
+```bash
+huntsman-dingo incident-import-page "${CASE_ID:?existing investigation required}"
+```
+
+The profile requires a nonempty objects array, rejects unknown envelope keys and uses content instead of extensions. The dashboard sends one same-origin POST with an explicit case header. No remote TAXII requests occur. More pages must be supplied individually. The opaque next token is discarded. Bundle ID is returned in the receipt only. Source objects are normalised by the existing STIX parser and share deduplication with JSONL. No original document or digest is stored.
+
+Malformed framing or a database error rolls back the page. Unsupported objects count as rejections and accepted siblings commit together. Check the counts even after a successful HTTP response. CLI exits unsuccessfully on partial acceptance. Replaying a page is safe after an interrupted response. Test with cargo test --locked -p huntsman-dingo envelope_replay_and_isolation.
 
 ## Maintenance
 
