@@ -1140,6 +1140,32 @@ mod tests {
     }
 
     #[test]
+    fn oversized_record_recovers_at_next_line() -> rusqlite::Result<()> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch(
+            "CREATE TABLE investigations(id INTEGER PRIMARY KEY);
+             INSERT INTO investigations VALUES(1);",
+        )?;
+        let valid = r#"{"Name":"Example","BreachDate":"2024-02-29","IsVerified":true,"DataClasses":["Passwords"]}"#;
+        let oversized = "x".repeat(LIMIT as usize * 3 + 17);
+        let input = format!("{oversized}\n{valid}\ninvalid-json\n{valid}\n");
+        let stats = ingest::<Hibp>(&db, 1, input.as_bytes())?;
+        assert_eq!(stats.inserted, 1);
+        assert_eq!(stats.duplicates, 1);
+        assert_eq!(stats.rejected, 2);
+        assert_eq!(stats.rejected_oversize, 1);
+        assert_eq!(stats.rejected_schema, 1);
+        assert_eq!(
+            stats.rejected,
+            stats.rejected_oversize + stats.rejected_schema
+        );
+        let count: i64 =
+            db.query_row("SELECT COUNT(*) FROM hd_incident_v1", [], |r| r.get(0))?;
+        assert_eq!(count, 1);
+        Ok(())
+    }
+
+    #[test]
     fn owned_formats_share_identity() -> rusqlite::Result<()> {
         let db = Connection::open_in_memory()?;
         db.execute_batch("CREATE TABLE investigations(id INTEGER PRIMARY KEY); INSERT INTO investigations VALUES(1);")?;
