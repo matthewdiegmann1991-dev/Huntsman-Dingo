@@ -1072,15 +1072,21 @@ pub fn import(id: &str, mode: &str) -> Result<(), String> {
             Err("partial page: rejected objects".into())
         };
     }
-    let stats = with_db(true, |db| match mode {
-        "incident-import-cef" => ingest::<Cef>(db, id, io::stdin().lock()),
-        "incident-import-ocsf" => ingest::<Ocsf>(db, id, io::stdin().lock()),
-        "incident-import-ecs" => ingest::<Ecs>(db, id, io::stdin().lock()),
-        "incident-import-stix" => ingest::<Stix>(db, id, io::stdin().lock()),
-        "incident-import-owned" => ingest::<Owned>(db, id, io::stdin().lock()),
-        "incident-import-catalogue" => stream::<Hibp>(db, id, io::stdin().lock(), true),
-        "incident-import-hibp" => ingest::<Hibp>(db, id, io::stdin().lock()),
-        _ => Err(rusqlite::Error::InvalidQuery),
+    let stats = with_db(true, |db| {
+        db.execute_batch("PRAGMA foreign_keys=ON;")?;
+        let tx = db.unchecked_transaction()?;
+        let stats = match mode {
+            "incident-import-cef" => ingest::<Cef>(&tx, id, io::stdin().lock()),
+            "incident-import-ocsf" => ingest::<Ocsf>(&tx, id, io::stdin().lock()),
+            "incident-import-ecs" => ingest::<Ecs>(&tx, id, io::stdin().lock()),
+            "incident-import-stix" => ingest::<Stix>(&tx, id, io::stdin().lock()),
+            "incident-import-owned" => ingest::<Owned>(&tx, id, io::stdin().lock()),
+            "incident-import-catalogue" => stream::<Hibp>(&tx, id, io::stdin().lock(), true),
+            "incident-import-hibp" => ingest::<Hibp>(&tx, id, io::stdin().lock()),
+            _ => Err(rusqlite::Error::InvalidQuery),
+        }?;
+        tx.commit()?;
+        Ok(stats)
     })
     .map_err(|e| e.to_string())?;
     println!("{}", serde_json::json!(stats));
