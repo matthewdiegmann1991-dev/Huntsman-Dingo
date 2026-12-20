@@ -1099,17 +1099,21 @@ pub fn import(id: &str, mode: &str) -> Result<(), String> {
 pub fn recent() -> io::Result<String> {
     with_db(false, |db| {
         let mut stmt = db.prepare(
-            "SELECT investigation,provider,acquired,observation FROM hd_incident_v1
+            "SELECT seq,investigation,provider,acquired,observation FROM hd_incident_v1
              ORDER BY seq DESC LIMIT 50",
         )?;
         let rows = stmt.query_map([], |r| {
-            let record: serde_json::Value = serde_json::from_str(&r.get::<_, String>(3)?)
+            let record: serde_json::Value = serde_json::from_str(&r.get::<_, String>(4)?)
                 .map_err(|_| rusqlite::Error::InvalidQuery)?;
+            let investigation: i64 = r.get(1)?;
+            let provider: String = r.get(2)?;
             Ok(serde_json::json!({
-                "investigation": r.get::<_, i64>(0)?,
-                "provider": r.get::<_, String>(1)?,
-                "acquired": r.get::<_, i64>(2)?,
-                "assessment": assessment(db, r.get(0)?, &r.get::<_, String>(1)?, &record)?,
+                "seq": r.get::<_, i64>(0)?,
+                "investigation": investigation,
+                "provider": provider,
+                "acquired": r.get::<_, i64>(3)?,
+                "parser": record.get("parser"),
+                "assessment": assessment(db, investigation, &provider, &record)?,
                 "relationships": relationships(&record),
                 "record": record
             }))
