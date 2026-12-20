@@ -193,7 +193,6 @@ impl Adapter for Ecs {
     }
 }
 
-
 #[derive(Serialize)]
 #[serde(tag = "format")]
 enum SourceEvent {
@@ -239,13 +238,34 @@ impl Adapter for Cef {
     const PROVIDER: &'static str = "cef-0";
     fn parse(bytes: &[u8]) -> Result<Observation, &'static str> {
         let (body, syslog) = unwrap_log(bytes)?;
-        let line = std::str::from_utf8(body).map_err(|_| "invalid UTF-8")?.trim_end_matches(['\r','\n']);
+        let line = std::str::from_utf8(body)
+            .map_err(|_| "invalid UTF-8")?
+            .trim_end_matches(['\r', '\n']);
         if line.contains('\\') || line.chars().any(char::is_control) {
             return Err("unsupported escape or control");
         }
         let mut fields = line.split('|');
-        let (Some("CEF:0"), Some(vendor), Some(product), Some(release), Some(class), Some(name), Some(level), Some(ext), None) =
-            (fields.next(), fields.next(), fields.next(), fields.next(), fields.next(), fields.next(), fields.next(), fields.next(), fields.next())
+        let (
+            Some("CEF:0"),
+            Some(vendor),
+            Some(product),
+            Some(release),
+            Some(class),
+            Some(name),
+            Some(level),
+            Some(ext),
+            None,
+        ) = (
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+        )
         else {
             return Err("invalid CEF header");
         };
@@ -333,11 +353,17 @@ struct Ocsf;
 impl Adapter for Ocsf {
     const PROVIDER: &'static str = "ocsf-1.3.0";
     fn parse(bytes: &[u8]) -> Result<Observation, &'static str> {
-        let v: IncidentFinding = serde_json::from_slice(bytes).map_err(|_| "invalid Incident Finding")?;
-        if v.metadata.version != "1.3.0" || v.category_uid != 2 || v.class_uid != 2005
-            || !(1..=3).contains(&v.activity_id) || v.type_uid != 200500 + u32::from(v.activity_id)
-            || !(1..=5).contains(&v.status_id) || v.severity_id > 6
-            || !(1..=32).contains(&v.finding_info_list.len()) {
+        let v: IncidentFinding =
+            serde_json::from_slice(bytes).map_err(|_| "invalid Incident Finding")?;
+        if v.metadata.version != "1.3.0"
+            || v.category_uid != 2
+            || v.class_uid != 2005
+            || !(1..=3).contains(&v.activity_id)
+            || v.type_uid != 200500 + u32::from(v.activity_id)
+            || !(1..=5).contains(&v.status_id)
+            || v.severity_id > 6
+            || !(1..=32).contains(&v.finding_info_list.len())
+        {
             return Err("unsupported OCSF profile");
         }
         let product = v.metadata.product;
@@ -1300,17 +1326,28 @@ mod tests {
         let db = Connection::open_in_memory()?;
         db.execute_batch("CREATE TABLE investigations(id INTEGER PRIMARY KEY); INSERT INTO investigations VALUES(1);")?;
         let row = "CEF:0|Example|Agent|1.0|42|Private title|7|externalId=A1 rt=1704067200000";
-        let other = row.replace("externalId=A1 rt=1704067200000", "rt=1704067200000 externalId=A1");
+        let other = row.replace(
+            "externalId=A1 rt=1704067200000",
+            "rt=1704067200000 externalId=A1",
+        );
         let batch = format!("{row}\n{other}\n{row} externalId=B1\n");
         let stats = upload_batch(&db, 1, batch.as_bytes(), "cef")?;
-        assert_eq!((stats.inserted, stats.duplicates, stats.rejected), (1, 1, 1));
+        assert_eq!(
+            (stats.inserted, stats.duplicates, stats.rejected),
+            (1, 1, 1)
+        );
         let log = format!("<34>1 2024-01-01T00:00:01.000Z host app - - - {row}");
         let item = serde_json::json!(Cef::parse(log.as_bytes()).unwrap());
         assert_eq!(item["source_event"]["receipt_ms"], 1704067200000_i64);
         assert_eq!(item["source_event"]["syslog"]["priority"], 34);
         assert!(!item.to_string().contains("Private"));
         assert!(item.get("breach_date").is_none());
-        for bad in [row.replace("|7|", "|11|"), row.replace("A1", "a@b"), row.replace("CEF:0", "CEF:1"), format!("{row} msg=secret")] {
+        for bad in [
+            row.replace("|7|", "|11|"),
+            row.replace("A1", "a@b"),
+            row.replace("CEF:0", "CEF:1"),
+            format!("{row} msg=secret"),
+        ] {
             assert!(Cef::parse(bad.as_bytes()).is_err());
         }
         Ok(())
@@ -1326,10 +1363,18 @@ mod tests {
         let item = serde_json::json!(Ocsf::parse(row.as_bytes()).unwrap());
         assert_eq!(item["source_event"]["suspected"], true);
         assert_eq!(item["source_event"]["findings"][0], "F1");
-        assert_eq!(assessment(&db, 1, Ocsf::PROVIDER, &item)?, "Reported incident");
+        assert_eq!(
+            assessment(&db, 1, Ocsf::PROVIDER, &item)?,
+            "Reported incident"
+        );
         assert!(!item.to_string().contains("private"));
         assert!(!item.to_string().contains("secret"));
-        for bad in [row.replace("200503", "200501"), row.replace("1.3.0", "1.4.0"), row.replace("F1", "a@b"), row.replace("private", "")] {
+        for bad in [
+            row.replace("200503", "200501"),
+            row.replace("1.3.0", "1.4.0"),
+            row.replace("F1", "a@b"),
+            row.replace("private", ""),
+        ] {
             assert!(Ocsf::parse(bad.as_bytes()).is_err());
         }
         Ok(())
