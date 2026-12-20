@@ -3,7 +3,7 @@
 set -euo pipefail
 
 fail() { printf 'BLOCKED: %s\n' "$*" >&2; exit 2; }
-stamp() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+stamp() { TZ=Australia/Brisbane date +%Y-%m-%dT%H:%M:%S%z; }
 step() {
   local rc
   { printf '%s RUN' "$(stamp)"; printf ' %q' "$@"; printf '\n'; } >&2
@@ -15,7 +15,7 @@ step() {
 [[ $# == 1 && $1 =~ ^[0-9a-f]{40}$ ]] || fail 'Pass the exact 40-character candidate commit SHA.'
 [[ "$(uname -m)" == aarch64 && "${PREFIX:-}" == /data/data/com.termux/files/usr && "$EUID" != 0 ]] ||
   fail 'Run in the rootless Android AArch64 Termux app.'
-for tool in git cargo rustc clang getprop date; do
+for tool in git cargo rustc clang getprop date sha256sum; do
   command -v "$tool" >/dev/null || fail "Missing prerequisite: $tool"
 done
 android="$(getprop ro.build.version.release)"
@@ -33,6 +33,7 @@ esac
 [[ "$(rustc -vV)" == *$'\nhost: aarch64-linux-android\n'* ]] ||
   fail 'Rust toolchain must run natively on AArch64 Android.'
 printf '%s CANDIDATE %s Android=%s\n' "$(stamp)" "$1" "$android"
+printf 'TOOLCHAIN=%s\n' "$(rustc -vV | tr '\n' ' ')"
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
 step rustc --version
 step cargo --version
@@ -42,6 +43,12 @@ step cargo check --locked --workspace --all-targets
 step cargo clippy --locked --workspace --all-targets -- -D warnings
 step cargo test --locked --workspace
 step cargo build --locked --workspace --release
+# Bind the candidate receipt to the exact native release executables.
+for binary in huntsman-dingo manifest-compare hse-node; do
+  file="target/release/$binary"
+  [[ -f "$file" && -x "$file" ]] || fail "Missing release executable: $file"
+  step sha256sum "$file"
+done
 [[ "$(git rev-parse --verify HEAD)" == "$1" && -z "$(git status --porcelain)" ]] ||
   fail 'Checkout changed during the gate; do not accept these results.'
 printf '%s CANDIDATE_CARGO_PASS=%s (browser, installed runtime and memory not tested)\n' "$(stamp)" "$1"
