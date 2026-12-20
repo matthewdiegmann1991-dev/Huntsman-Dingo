@@ -1363,6 +1363,32 @@ mod tests {
     }
 
     #[test]
+    fn incident_api_exposes_persisted_parser_provenance() -> rusqlite::Result<()> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch(
+            "CREATE TABLE investigations(id INTEGER PRIMARY KEY);
+             INSERT INTO investigations VALUES(1);",
+        )?;
+        let source = r#"{"Name":"Example","BreachDate":"2024-02-29","IsVerified":true,"DataClasses":["Names"]}"#;
+        assert_eq!(upload_batch(&db, 1, source.as_bytes(), "hibp")?.inserted, 1);
+        let (seq, provider, acquired, observation): (i64, String, i64, String) =
+            db.query_row(
+                "SELECT seq,provider,acquired,observation FROM hd_incident_v1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )?;
+        let parsed: serde_json::Value =
+            serde_json::from_str(&observation).map_err(|_| rusqlite::Error::InvalidQuery)?;
+        assert!(seq > 0);
+        assert!(acquired > 0);
+        assert_eq!(provider, Hibp::PROVIDER);
+        assert_eq!(parsed["parser"], "hibp-v3/1");
+        assert_eq!(parsed["incident"], "Example");
+        assert_eq!(parsed["ignored_fields"], 0);
+        Ok(())
+    }
+
+    #[test]
     fn transactional_import_rolls_back_on_database_failure() -> rusqlite::Result<()> {
         let db = Connection::open_in_memory()?;
         db.execute_batch(
