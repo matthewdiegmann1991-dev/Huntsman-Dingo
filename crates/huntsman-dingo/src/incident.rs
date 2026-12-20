@@ -1359,6 +1359,36 @@ mod tests {
     }
 
     #[test]
+    fn transactional_import_rolls_back_on_database_failure() -> rusqlite::Result<()> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch(
+            "CREATE TABLE investigations(id INTEGER PRIMARY KEY);
+             INSERT INTO investigations VALUES(1);",
+        )?;
+        let first = r#"{"Name":"First","BreachDate":"2024-02-29","IsVerified":true,"DataClasses":["Names"]}"#;
+        let second = r#"{"Name":"Second","BreachDate":"2024-02-29","IsVerified":true,"DataClasses":["Names"]}"#;
+        db.execute_batch(SCHEMA)?;
+        db.execute_batch(
+            "CREATE TRIGGER reject_second_incident
+             BEFORE INSERT ON hd_incident_v1
+             WHEN NEW.incident = 'Second'
+             BEGIN SELECT RAISE(ABORT, 'simulated storage failure'); END;",
+        )?;
+        let batch = format!("{first}\n{second}\n");
+        assert!(upload_batch(&db, 1, batch.as_bytes(), "hibp").is_err());
+        let count: i64 = db.query_row(
+            "SELECT COUNT(*) FROM hd_incident_v1",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(count, 0, "failed batch must not leave partial evidence");
+        db.execute_batch("DROP TRIGGER reject_second_incident;")?;
+        let result = upload_batch(&db, 1, batch.as_bytes(), "hibp")?;
+        assert_eq!((result.inserted, result.rejected), (2, 0));
+        Ok(())
+    }
+
+    #[test]
     fn cef_receipt_and_replay() -> rusqlite::Result<()> {
         let db = Connection::open_in_memory()?;
         db.execute_batch("CREATE TABLE investigations(id INTEGER PRIMARY KEY); INSERT INTO investigations VALUES(1);")?;
