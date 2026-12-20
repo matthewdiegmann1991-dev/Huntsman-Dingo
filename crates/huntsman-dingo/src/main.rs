@@ -19,16 +19,11 @@ struct LocalTool {
     path: &'static str,
 }
 
-const LOCAL_TOOLS: [LocalTool; 3] = [
+const LOCAL_TOOLS: [LocalTool; 2] = [
     LocalTool {
         name: "Manifest Compare",
         port: 18866,
         path: "/",
-    },
-    LocalTool {
-        name: "Staywatch",
-        port: 8765,
-        path: "/api/status",
     },
     LocalTool {
         name: "HSE Node",
@@ -247,7 +242,6 @@ mod tests {
         assert!(tools.contains("HUNTSMAN-Dingo"));
         assert!(tools.contains("Manifest Compare"));
         assert!(tools.contains("127.0.0.1:18866"));
-        assert!(tools.contains("127.0.0.1:8765"));
         assert!(tools.contains("127.0.0.1:18867"));
     }
     #[test]

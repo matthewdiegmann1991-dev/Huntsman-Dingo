@@ -10,11 +10,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-const SERVICES: [(&str, u16); 4] = [
+const SERVICES: [(&str, u16); 3] = [
     ("huntsman-dingo", 18865),
     ("manifest-compare", 18866),
     ("hse-node", 18867),
-    ("staywatch-engine", 8765),
 ];
 
 fn escape_json(input: &str) -> String {

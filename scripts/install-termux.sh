@@ -20,7 +20,7 @@ cd "$root"
 CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}" cargo test --workspace --locked
 CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}" cargo build --workspace --locked --release
 mkdir -p "$HOME/.local/bin"
-for name in huntsman-dingo manifest-compare hse-node staywatch-engine; do
+for name in huntsman-dingo manifest-compare hse-node; do
   install -m 700 "target/release/$name" "$HOME/.local/bin/$name"
   [[ -x "$HOME/.local/bin/$name" ]] || { echo "Missing installed binary: $name" >&2; exit 5; }
 done

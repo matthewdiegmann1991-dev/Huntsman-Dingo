@@ -148,20 +148,6 @@ stack_start() {
   fi
   [[ "$STARTED_NOW" == 1 ]] && started+=(manifest-compare)
 
-  local staywatch
-  staywatch="$(binary_for staywatch-engine)" || {
-    for name in "${started[@]}"; do stop_named "$name" 18865 || :; done
-    return 1
-  }
-  if ! "$staywatch" init; then
-    for name in "${started[@]}"; do stop_named "$name" 18865 || :; done
-    return 1
-  fi
-  if ! start_named staywatch-engine 8765 /api/status serve; then
-    for name in "${started[@]}"; do stop_named "$name" 18865 || :; done
-    return 1
-  fi
-  [[ "$STARTED_NOW" == 1 ]] && started+=(staywatch-engine)
 
   if ! start_named hse-node 18867 /api/status; then
     for name in "${started[@]}"; do stop_named "$name" 18865 || :; done
@@ -172,7 +158,6 @@ stack_start() {
 stack_stop() {
   local failed=0
   stop_named hse-node || failed=1
-  stop_named staywatch-engine || failed=1
   stop_named manifest-compare || failed=1
   stop_named huntsman-dingo 18865 || failed=1
   return "$failed"
@@ -182,7 +167,6 @@ stack_status() {
   local failed=0
   status_named huntsman-dingo 18865 /api/status || failed=1
   status_named manifest-compare 18866 / || failed=1
-  status_named staywatch-engine 8765 /api/status || failed=1
   status_named hse-node 18867 /api/status || failed=1
   return "$failed"
 }
@@ -204,7 +188,7 @@ case "$cmd" in
         echo "huntsman-dingo STOPPED port=$port"
       fi
     done
-    for name in manifest-compare staywatch-engine hse-node; do
+    for name in manifest-compare hse-node; do
       pidfile="$(pidfile_for "$name")"
       if alive "$name" "$pidfile"; then
         echo "$name RUNNING pid=$(cat "$pidfile")"

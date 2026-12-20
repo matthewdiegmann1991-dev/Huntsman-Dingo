@@ -15,7 +15,7 @@ remote="$(git ls-remote "$repo" refs/heads/main | cut -f1)"
 installed="$(cat "$HOME/.local/state/huntsman-dingo/installed-github-sha")"
 [[ "$installed" == "$remote" ]]
 binary="$HOME/.local/bin/huntsman-dingo"
-for name in huntsman-dingo manifest-compare hse-node staywatch-engine; do
+for name in huntsman-dingo manifest-compare hse-node; do
   [[ -x "$HOME/.local/bin/$name" ]] || { echo "Missing installed binary: $name" >&2; exit 5; }
 done
 [[ -x "$binary" ]]
