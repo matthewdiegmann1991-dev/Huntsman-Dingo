@@ -231,6 +231,14 @@
       </footer>
       <section class="panel" id="incidents">
         <h2>Incident observations</h2>
+        <details>
+          <summary>Import a TAXII page or STIX bundle</summary>
+          <p>Unmarked STIX 2.1 incidents only. Up to 256 KiB. Valid objects are saved even if others are rejected.</p>
+          <label>Investigation ID <input id="page-case" type="number" min="1" inputmode="numeric"></label>
+          <input id="page-file" type="file" aria-label="Incident JSON file">
+          <button type="button" id="page-submit">Import into case</button>
+          <p id="page-result" role="status"></p>
+        </details>
         <p>Latest 50 imports across all cases. Source flags are unconfirmed.</p>
         <label>Data category <input id="incident-category" type="search"></label>
         <button id="incident-load" type="button">Load and filter</button>
@@ -362,6 +370,33 @@
         if (!out.children.length) out.textContent = 'No matching observations';
       } catch {
         out.textContent = 'Incident store unavailable. Import a report first.';
+      }
+    };
+
+    document.getElementById('page-submit').onclick = async function () {
+      const file = document.getElementById('page-file').files[0];
+      const id = document.getElementById('page-case').value;
+      const out = document.getElementById('page-result');
+      if (!/^[1-9][0-9]*$/.test(id) || !file || !file.size || file.size > 262144) {
+        out.textContent = 'Enter a case ID and select a nonempty file up to 256 KiB.';
+        return;
+      }
+      this.disabled = true;
+      out.textContent = 'Importing…';
+      try {
+        const response = await fetch('/api/incidents/import', {
+          method: 'POST', body: file, headers: {'Content-Type': 'application/json', 'X-Huntsman-Case': id}
+        });
+        if (!response.ok) throw Error();
+        const r = await response.json();
+        out.textContent = 'Saved ' + r.inserted + ', duplicates ' + r.duplicates +
+          ', rejected ' + r.rejected + ', omitted fields ' + r.ignored_fields +
+          (r.more ? '. More pages available.' : '');
+        document.getElementById('incident-load').click();
+      } catch {
+        out.textContent = 'Import could not be confirmed. Check the case, store and file, then reload observations.';
+      } finally {
+        this.disabled = false;
       }
     };
 
