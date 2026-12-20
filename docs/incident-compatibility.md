@@ -1,4 +1,4 @@
-# Incident compatibility registry v5
+# Incident compatibility registry v6
 
 Only import approved public breach metadata or alias-only owned assessments. The provider label identifies the selected schema. It does not authenticate a file, validate a source claim or establish account or domain exposure.
 
@@ -14,7 +14,8 @@ Only import approved public breach metadata or alias-only owned assessments. The
 | STIX Bundle | 2.1 | Bundle, type, UUIDv4 id and objects | envelope_replay_and_isolation | PARTIALLY SUPPORTED under synthetic gate | Same limits and incident subset |
 | [Elastic ECS](https://www.elastic.co/docs/reference/ecs/ecs-event) | 8.11.0, 8.17.0, 9.0.0 | Ecs / 1, nested ecs.version, @timestamp, event.id, kind, category and optional severity | ecs_and_syslog_profiles | PARTIALLY SUPPORTED under synthetic gate | UTF-8 alerts, UTC milliseconds, 64 KiB per line |
 | [Syslog](https://www.rfc-editor.org/rfc/rfc5424.html) | RFC 5424 v1 | unwrap_log, priority and timestamp plus ECS message | ecs_and_syslog_profiles | PARTIALLY SUPPORTED under synthetic gate | NILVALUE structured data, UTC milliseconds, ECS payload only |
-| CEF, OCSF | unknown | none | none | UNKNOWN | No decoder |
+| [CEF](https://learn.microsoft.com/en-us/azure/sentinel/cef-name-mapping) | 0 | Cef / 1, vendor, product, release, class, severity, externalId and rt | cef_receipt_and_replay | PARTIALLY SUPPORTED under synthetic gate | 64 KiB per line. Restricted header and two extension fields only |
+| [OCSF Incident Finding](https://github.com/ocsf/ocsf-schema/blob/v1.3.0/events/findings/incident_finding.json) | 1.3.0 | Ocsf / 1, metadata.uid, product, time, activity, status, severity, suspected breach flag and finding IDs | ocsf_incident_profile | PARTIALLY SUPPORTED under synthetic gate | 64 KiB per line, 1–32 findings |
 
 ## Reproduce
 
@@ -59,9 +60,17 @@ Run incident-import-ecs with an existing investigation ID and stdin, or choose E
 
 Distinct transport metadata produces separate observations of the same event ID. Exact normalised replay is suppressed. No independent corroboration is inferred. Data that differs only in excluded fields can coalesce.
 
+## CEF and OCSF profiles
+
+Select CEF or OCSF on the dashboard, or use incident-import-cef or incident-import-ocsf followed by an existing investigation ID. Supply one UTF-8 record per line. Use approved exports with opaque IDs. Vendor and product names must be simple aliases accepted by TypedId. Both profiles require 13-digit Unix milliseconds. No general search indexing.
+
+CEF accepts bare CEF:0 or the restricted RFC 5424 wrapper above. Use numeric severity 0–10 and exactly externalId and rt in either order. Escapes, additional extension keys and repeated keys are rejected. Event name is validated and omitted. Receipt time does not establish occurrence time.
+
+OCSF accepts nested JSON class 2005, category 2, activity 1–3 with matching type UID, status 1–5 and severity 0–6. This local profile requires metadata.uid and product name plus vendor_name. Finding titles are required but omitted. The metadata UID identifies the event. No linkage between separate events is inferred. Closure describes a ticket only. Omitted field counts cover titles and unknown keys at parsed levels.
+
 ## Mobile batch imports
 
-Choose a matching format for a file up to 256 KiB. The same loopback request checks apply to all six modes. Each upload commits accepted rows together. Malformed array framing rolls back the whole upload. Rejected lines and unsupported objects do not prevent other valid records from committing. Read the result counts. CLI line imports retain per-row commits. See mobile_batch_rollback_and_replay.
+Choose a matching format for a file up to 256 KiB. The same loopback request checks apply to all eight modes. Each upload commits accepted rows together. Malformed array framing rolls back the whole upload. Rejected lines and unsupported objects do not prevent other valid records from committing. Read the result counts. CLI line imports retain per-row commits. See mobile_batch_rollback_and_replay.
 
 ## Import a local page
 
