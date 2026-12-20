@@ -1,216 +1,290 @@
 #![forbid(unsafe_code)]
 
+use huntsman_dingo::core::runtime::{
+    MIN_FREE_DISK_KB, MetaReport, PortReport, RSS_CEILING_KB, check_self_elf, escape_json,
+    inspect_dir_metadata, inspect_keys_metadata, json_opt_bool, json_opt_u64,
+    probe_default_loopback_ports, read_free_disk_kb, read_self_memory_kb, rss_within_ceiling,
+    unix_timestamp_utc,
+};
 use std::env;
-use std::fs::{self, OpenOptions};
-use std::io::{Read, Write};
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
-#[cfg(unix)]
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-const SERVICES: [(&str, u16); 3] = [
-    ("huntsman-dingo", 18865),
-    ("manifest-compare", 18866),
-    ("hse-node", 18867),
-];
+const LOOPBACK_TIMEOUT_MS: u64 = 250;
 
-fn escape_json(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    for ch in input.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if c.is_control() => {
-                out.push_str(&format!("\\u{:04x}", c as u32));
-            }
-            c => out.push(c),
-        }
-    }
-    out
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RepoReport {
+    path: String,
+    head_short: String,
+    branch: String,
+    dirty: Option<bool>,
 }
 
-fn json_line(check: &str, status: &str, detail: &str) -> String {
-    let ts = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    format!(
-        "{{\"ts_utc\":{},\"check\":\"{}\",\"status\":\"{}\",\"detail\":\"{}\"}}",
-        ts,
-        escape_json(check),
-        escape_json(status),
-        escape_json(detail)
-    )
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DiagnosticReport {
+    timestamp_utc: u64,
+    arch: String,
+    os: String,
+    rustc_version: String,
+    cargo_version: String,
+    repo: RepoReport,
+    elf_ok: bool,
+    vm_rss_kb: Option<u64>,
+    vm_hwm_kb: Option<u64>,
+    rss_ceiling_kb: u64,
+    rss_ok: bool,
+    disk_free_kb: Option<u64>,
+    disk_min_kb: u64,
+    disk_ok: bool,
+    state_dir: MetaReport,
+    keys_file: MetaReport,
+    ports: Vec<PortReport>,
+    overall_ok: bool,
 }
 
-fn run_capture(program: &str, args: &[&str]) -> Option<String> {
-    let output = Command::new(program).args(args).output().ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    if text.is_empty() { None } else { Some(text) }
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CliOptions {
+    bundle: bool,
+    strict: bool,
+    help: bool,
+    repo_dir: PathBuf,
+    state_dir: Option<PathBuf>,
 }
 
-fn sha256_file(path: &Path) -> (&'static str, String) {
-    let Some(s) = path.to_str() else {
-        return ("UNKNOWN", "non-utf8 executable path".to_string());
+fn parse_args<I>(args: I) -> Result<CliOptions, String>
+where
+    I: IntoIterator<Item = String>,
+{
+    let mut opts = CliOptions {
+        bundle: false,
+        strict: false,
+        help: false,
+        repo_dir: PathBuf::from("."),
+        state_dir: None,
     };
-    match run_capture("sha256sum", &[s]) {
-        Some(out) => {
-            let digest = out.split_whitespace().next().unwrap_or("").to_string();
-            if digest.len() == 64 {
-                ("PASS", digest)
-            } else {
-                ("UNKNOWN", format!("unexpected sha256sum output: {out}"))
+    let mut iter = args.into_iter();
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--bundle" => opts.bundle = true,
+            "--strict" => opts.strict = true,
+            "--help" | "-h" => opts.help = true,
+            "--repo" => {
+                let val = iter
+                    .next()
+                    .ok_or_else(|| "--repo requires a directory path".to_string())?;
+                opts.repo_dir = PathBuf::from(val);
             }
-        }
-        None => ("UNKNOWN", "sha256sum unavailable or failed".to_string()),
-    }
-}
-
-fn parse_rss_kb(status_text: &str) -> Option<u64> {
-    for line in status_text.lines() {
-        if let Some(rest) = line.strip_prefix("VmRSS:") {
-            return rest.split_whitespace().next()?.parse::<u64>().ok();
+            "--state-dir" => {
+                let val = iter
+                    .next()
+                    .ok_or_else(|| "--state-dir requires a directory path".to_string())?;
+                opts.state_dir = Some(PathBuf::from(val));
+            }
+            other => return Err(format!("unknown argument: {other}")),
         }
     }
-    None
+    Ok(opts)
 }
 
-fn probe_loopback_http(port: u16) -> (&'static str, String) {
-    let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port);
-    let timeout = Duration::from_millis(400);
-    let mut stream = match TcpStream::connect_timeout(&addr, timeout) {
-        Ok(s) => s,
-        Err(e) => return ("FAIL", format!("127.0.0.1:{port} unreachable ({e})")),
-    };
-    let _ = stream.set_read_timeout(Some(timeout));
-    let _ = stream.set_write_timeout(Some(timeout));
-    let req = format!("GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
-    if let Err(e) = stream.write_all(req.as_bytes()) {
-        return ("FAIL", format!("127.0.0.1:{port} write failed ({e})"));
-    }
-    let mut buf = [0_u8; 256];
-    match stream.read(&mut buf) {
-        Ok(n) if n > 0 => {
-            let first = String::from_utf8_lossy(&buf[..n])
+fn run_single_line_cmd(program: &str, args: &[&str]) -> String {
+    match Command::new(program).args(args).output() {
+        Ok(out) if out.status.success() => {
+            let line = String::from_utf8_lossy(&out.stdout)
                 .lines()
                 .next()
                 .unwrap_or("")
+                .trim()
                 .to_string();
-            ("PASS", format!("127.0.0.1:{port} responded: {first}"))
+            if line.is_empty() {
+                "unknown".to_string()
+            } else {
+                line
+            }
         }
-        Ok(_) => ("FAIL", format!("127.0.0.1:{port} empty response")),
-        Err(e) => ("FAIL", format!("127.0.0.1:{port} read failed ({e})")),
+        _ => "unknown".to_string(),
     }
 }
 
-fn default_bundle_path() -> PathBuf {
-    let ts = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let base = env::var_os("HOME")
+fn run_git_cmd(repo_dir: &Path, args: &[&str]) -> Option<String> {
+    let out = Command::new("git")
+        .arg("--no-pager")
+        .arg("-C")
+        .arg(repo_dir)
+        .args(args)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&out.stdout).to_string())
+}
+
+fn inspect_repo(repo_dir: &Path) -> RepoReport {
+    let head_short = run_git_cmd(repo_dir, &["rev-parse", "--short", "HEAD"])
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "unknown".to_string());
+    let branch = run_git_cmd(repo_dir, &["rev-parse", "--abbrev-ref", "HEAD"])
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "unknown".to_string());
+    let dirty = run_git_cmd(repo_dir, &["status", "--porcelain"]).map(|s| !s.trim().is_empty());
+    RepoReport {
+        path: repo_dir.to_string_lossy().to_string(),
+        head_short,
+        branch,
+        dirty,
+    }
+}
+
+fn format_bundle_json(report: &DiagnosticReport) -> String {
+    let ports_json: Vec<String> = report
+        .ports
+        .iter()
+        .map(|p| format!("{{\"port\":{},\"open\":{}}}", p.port, p.open))
+        .collect();
+    format!(
+        "{{\"timestamp_utc\":{},\"arch\":\"{}\",\"os\":\"{}\",\"rustc\":\"{}\",\"cargo\":\"{}\",\"repo\":{{\"path\":\"{}\",\"branch\":\"{}\",\"head\":\"{}\",\"dirty\":{}}},\"elf_ok\":{},\"vm_rss_kb\":{},\"vm_hwm_kb\":{},\"rss_ceiling_kb\":{},\"rss_ok\":{},\"disk_free_kb\":{},\"disk_min_kb\":{},\"disk_ok\":{},\"state_dir\":{{\"status\":\"{}\",\"mode\":\"{}\",\"ok\":{}}},\"keys_file\":{{\"status\":\"{}\",\"mode\":\"{}\",\"ok\":{}}},\"ports\":[{}],\"overall_ok\":{}}}",
+        report.timestamp_utc,
+        escape_json(&report.arch),
+        escape_json(&report.os),
+        escape_json(&report.rustc_version),
+        escape_json(&report.cargo_version),
+        escape_json(&report.repo.path),
+        escape_json(&report.repo.branch),
+        escape_json(&report.repo.head_short),
+        json_opt_bool(report.repo.dirty),
+        report.elf_ok,
+        json_opt_u64(report.vm_rss_kb),
+        json_opt_u64(report.vm_hwm_kb),
+        report.rss_ceiling_kb,
+        report.rss_ok,
+        json_opt_u64(report.disk_free_kb),
+        report.disk_min_kb,
+        report.disk_ok,
+        escape_json(&report.state_dir.status),
+        escape_json(&report.state_dir.mode_octal),
+        report.state_dir.ok,
+        escape_json(&report.keys_file.status),
+        escape_json(&report.keys_file.mode_octal),
+        report.keys_file.ok,
+        ports_json.join(","),
+        report.overall_ok,
+    )
+}
+
+fn build_report(opts: &CliOptions) -> DiagnosticReport {
+    let home = env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
-    base.join(".local")
-        .join("state")
-        .join("huntsman-dingo")
-        .join("doctor")
-        .join(format!("doctor-{ts}.jsonl"))
+    let state_path = opts
+        .state_dir
+        .clone()
+        .unwrap_or_else(|| home.join(".local").join("state").join("huntsman-dingo"));
+    let keys_path = home.join(".huntsman").join("keys.json");
+
+    let (vm_rss_kb, vm_hwm_kb) = read_self_memory_kb();
+    let rss_ok = vm_rss_kb.is_some_and(rss_within_ceiling);
+    let disk_free_kb = read_free_disk_kb(&home);
+    let disk_ok = disk_free_kb.is_some_and(|kb| kb >= MIN_FREE_DISK_KB);
+    let elf_ok = check_self_elf();
+    let state_dir = inspect_dir_metadata(&state_path);
+    let keys_file = inspect_keys_metadata(&keys_path);
+    let ports = probe_default_loopback_ports(LOOPBACK_TIMEOUT_MS);
+    let repo = inspect_repo(&opts.repo_dir);
+    let overall_ok = elf_ok && rss_ok && disk_ok && state_dir.ok && keys_file.ok;
+
+    DiagnosticReport {
+        timestamp_utc: unix_timestamp_utc(),
+        arch: env::consts::ARCH.to_string(),
+        os: env::consts::OS.to_string(),
+        rustc_version: run_single_line_cmd("rustc", &["--version"]),
+        cargo_version: run_single_line_cmd("cargo", &["--version"]),
+        repo,
+        elf_ok,
+        vm_rss_kb,
+        vm_hwm_kb,
+        rss_ceiling_kb: RSS_CEILING_KB,
+        rss_ok,
+        disk_free_kb,
+        disk_min_kb: MIN_FREE_DISK_KB,
+        disk_ok,
+        state_dir,
+        keys_file,
+        ports,
+        overall_ok,
+    }
 }
 
-fn write_private_file(path: &Path, content: &str) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
+fn print_human(report: &DiagnosticReport) {
+    println!(
+        "arch={} os={} overall_ok={}",
+        report.arch, report.os, report.overall_ok
+    );
+    println!("rustc={}", report.rustc_version);
+    println!("cargo={}", report.cargo_version);
+    println!(
+        "repo={} branch={} head={} dirty={}",
+        report.repo.path,
+        report.repo.branch,
+        report.repo.head_short,
+        json_opt_bool(report.repo.dirty)
+    );
+    println!(
+        "elf_ok={} vm_rss_kb={} vm_hwm_kb={} rss_ceiling_kb={} rss_ok={}",
+        report.elf_ok,
+        json_opt_u64(report.vm_rss_kb),
+        json_opt_u64(report.vm_hwm_kb),
+        report.rss_ceiling_kb,
+        report.rss_ok
+    );
+    println!(
+        "disk_free_kb={} disk_min_kb={} disk_ok={}",
+        json_opt_u64(report.disk_free_kb),
+        report.disk_min_kb,
+        report.disk_ok
+    );
+    println!(
+        "state_dir={}:{} ok={}",
+        report.state_dir.status, report.state_dir.mode_octal, report.state_dir.ok
+    );
+    println!(
+        "keys_file={}:{} ok={}",
+        report.keys_file.status, report.keys_file.mode_octal, report.keys_file.ok
+    );
+    for p in &report.ports {
+        println!(
+            "loopback:{}={}",
+            p.port,
+            if p.open { "open" } else { "closed" }
+        );
     }
-    let mut opts = OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        opts.mode(0o600);
-    }
-    let mut file = opts.open(path)?;
-    file.write_all(content.as_bytes())?;
-    file.sync_all()
 }
 
 fn main() -> ExitCode {
-    let args: Vec<String> = env::args().skip(1).collect();
-    if args.iter().any(|a| a == "--help" || a == "-h") {
-        println!("huntsman-dingo doctor [--bundle [PATH]]");
+    let opts = match parse_args(env::args().skip(1)) {
+        Ok(o) => o,
+        Err(msg) => {
+            eprintln!("doctor error: {msg}");
+            eprintln!("usage: doctor [--bundle] [--strict] [--repo <path>] [--state-dir <path>]");
+            return ExitCode::from(2);
+        }
+    };
+    if opts.help {
+        println!("usage: doctor [--bundle] [--strict] [--repo <path>] [--state-dir <path>]");
         return ExitCode::SUCCESS;
     }
-
-    let mut lines = Vec::new();
-    lines.push(json_line("version", "PASS", env!("CARGO_PKG_VERSION")));
-    lines.push(json_line("arch", "PASS", env::consts::ARCH));
-    lines.push(json_line("os", "PASS", env::consts::OS));
-
-    let prefix = env::var("PREFIX").unwrap_or_else(|_| "unset".to_string());
-    let termux_status = if prefix == "/data/data/com.termux/files/usr" {
-        "PASS"
+    let report = build_report(&opts);
+    if opts.bundle {
+        println!("{}", format_bundle_json(&report));
     } else {
-        "UNKNOWN"
-    };
-    lines.push(json_line("termux_prefix", termux_status, &prefix));
-
-    for prop in [
-        "ro.product.model",
-        "ro.build.version.release",
-        "ro.build.version.sdk",
-    ] {
-        match run_capture("getprop", &[prop]) {
-            Some(v) => lines.push(json_line(prop, "PASS", &v)),
-            None => lines.push(json_line(prop, "UNKNOWN", "getprop unavailable")),
-        }
+        print_human(&report);
     }
-
-    match env::current_exe() {
-        Ok(exe) => {
-            let (st, digest) = sha256_file(&exe);
-            lines.push(json_line("binary_sha256", st, &digest));
-        }
-        Err(e) => lines.push(json_line("binary_sha256", "UNKNOWN", &e.to_string())),
+    if opts.strict && !report.overall_ok {
+        ExitCode::from(1)
+    } else {
+        ExitCode::SUCCESS
     }
-
-    match fs::read_to_string("/proc/self/status") {
-        Ok(text) => match parse_rss_kb(&text) {
-            Some(kb) => lines.push(json_line("self_rss_kb", "PASS", &kb.to_string())),
-            None => lines.push(json_line("self_rss_kb", "UNKNOWN", "VmRSS not found")),
-        },
-        Err(e) => lines.push(json_line("self_rss_kb", "UNKNOWN", &e.to_string())),
-    }
-
-    for (name, port) in SERVICES {
-        let (st, detail) = probe_loopback_http(port);
-        lines.push(json_line(&format!("service:{name}"), st, &detail));
-    }
-
-    let body = format!("{}\n", lines.join("\n"));
-    print!("{body}");
-
-    if let Some(pos) = args.iter().position(|a| a == "--bundle") {
-        let target = args
-            .get(pos + 1)
-            .map(PathBuf::from)
-            .unwrap_or_else(default_bundle_path);
-        match write_private_file(&target, &body) {
-            Ok(()) => eprintln!("BUNDLE={}", target.display()),
-            Err(e) => {
-                eprintln!("FAIL: could not write bundle {}: {e}", target.display());
-                return ExitCode::FAILURE;
-            }
-        }
-    }
-
-    ExitCode::SUCCESS
 }
 
 #[cfg(test)]
@@ -218,28 +292,63 @@ mod tests {
     use super::*;
 
     #[test]
-    fn json_escaping_handles_quotes_and_controls() {
-        assert_eq!(escape_json("a\"b\\c\n\t"), "a\\\"b\\\\c\\n\\t");
+    fn parses_cli_flags_and_rejects_invalid_args() {
+        let ok = parse_args(vec![
+            "--bundle".to_string(),
+            "--strict".to_string(),
+            "--repo".to_string(),
+            "/tmp/repo".to_string(),
+            "--state-dir".to_string(),
+            "/tmp/state".to_string(),
+        ]);
+        assert!(ok.is_ok());
+        assert!(parse_args(vec!["--repo".to_string()]).is_err());
+        assert!(parse_args(vec!["--nope".to_string()]).is_err());
     }
 
     #[test]
-    fn parses_vm_rss_kb_line() {
-        let sample = "Name:\tdoctor\nVmRSS:\t   4096 kB\nThreads:\t1\n";
-        assert_eq!(parse_rss_kb(sample), Some(4096));
-        assert_eq!(parse_rss_kb("Name:\tdoctor\n"), None);
-    }
-
-    #[test]
-    fn json_line_contains_required_fields() {
-        let line = json_line("arch", "PASS", "aarch64");
-        assert!(line.contains("\"check\":\"arch\""));
-        assert!(line.contains("\"status\":\"PASS\""));
-        assert!(line.contains("\"detail\":\"aarch64\""));
-    }
-
-    #[test]
-    fn loopback_probe_reports_fail_on_closed_port() {
-        let (status, _) = probe_loopback_http(1);
-        assert_eq!(status, "FAIL");
+    fn bundle_json_excludes_legacy_port_and_includes_sections() {
+        let report = DiagnosticReport {
+            timestamp_utc: 1_797_740_000,
+            arch: "aarch64".to_string(),
+            os: "android".to_string(),
+            rustc_version: "rustc 1.100.1".to_string(),
+            cargo_version: "cargo 1.100.1".to_string(),
+            repo: RepoReport {
+                path: "/tmp/wt".to_string(),
+                head_short: "afd6cb2b2".to_string(),
+                branch: "refactor/core".to_string(),
+                dirty: Some(false),
+            },
+            elf_ok: true,
+            vm_rss_kb: Some(4012),
+            vm_hwm_kb: Some(4200),
+            rss_ceiling_kb: RSS_CEILING_KB,
+            rss_ok: true,
+            disk_free_kb: Some(57_000_000),
+            disk_min_kb: MIN_FREE_DISK_KB,
+            disk_ok: true,
+            state_dir: MetaReport {
+                status: "strict".to_string(),
+                mode_octal: "0700".to_string(),
+                ok: true,
+            },
+            keys_file: MetaReport {
+                status: "strict".to_string(),
+                mode_octal: "0600".to_string(),
+                ok: true,
+            },
+            ports: vec![PortReport {
+                port: 18865,
+                open: false,
+            }],
+            overall_ok: true,
+        };
+        let out = format_bundle_json(&report);
+        assert!(out.contains("\"overall_ok\":true"));
+        assert!(
+            out.contains("\"keys_file\":{\"status\":\"strict\",\"mode\":\"0600\",\"ok\":true}")
+        );
+        assert!(!out.contains("8765"));
     }
 }
