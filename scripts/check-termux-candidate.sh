@@ -33,7 +33,9 @@ esac
 [[ "$(rustc -vV)" == *$'\nhost: aarch64-linux-android\n'* ]] ||
   fail 'Rust toolchain must run natively on AArch64 Android.'
 printf '%s CANDIDATE %s Android=%s\n' "$(stamp)" "$1" "$android"
-printf 'TOOLCHAIN=%s\n' "$(rustc -vV | tr '\n' ' ')"
+printf 'TOOLCHAIN_BEGIN\n'
+rustc -vV
+printf 'TOOLCHAIN_END\n'
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
 step rustc --version
 step cargo --version
