@@ -940,14 +940,22 @@ fn stream<A: Adapter>(
         bytes.clear();
         let mut n = input
             .by_ref()
-            .take(LIMIT + 1)
+            .take(LIMIT + 2)
             .read_until(b'\n', &mut bytes)
             .map_err(|_| rusqlite::Error::InvalidQuery)?;
         if n == 0 {
             break;
         }
-        if n as u64 > LIMIT {
+        if bytes.ends_with(b"\n") {
+            bytes.pop();
+            if bytes.ends_with(b"\r") {
+                bytes.pop();
+            }
             accept(&bytes)?;
+            continue;
+        }
+        accept(&bytes)?;
+        if n as u64 > LIMIT {
             while n > 0 && !bytes.ends_with(b"\n") {
                 bytes.clear();
                 n = input
@@ -956,9 +964,7 @@ fn stream<A: Adapter>(
                     .read_until(b'\n', &mut bytes)
                     .map_err(|_| rusqlite::Error::InvalidQuery)?;
             }
-            continue;
         }
-        accept(&bytes)?;
     }
     Ok(stats)
 }
@@ -1185,6 +1191,24 @@ mod tests {
         );
         let count: i64 = db.query_row("SELECT COUNT(*) FROM hd_incident_v1", [], |r| r.get(0))?;
         assert_eq!(count, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn line_payload_limit_excludes_framing() -> rusqlite::Result<()> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch(
+            "CREATE TABLE investigations(id INTEGER PRIMARY KEY);
+             INSERT INTO investigations VALUES(1);",
+        )?;
+        let valid = r#"{"Name":"Example","BreachDate":"2024-02-29","IsVerified":true,"DataClasses":["Passwords"]}"#;
+        let exact = format!("{valid}{}", " ".repeat(LIMIT as usize - valid.len()));
+        let input = format!("{exact}\n{exact}\r\n{exact} \r\n{exact}");
+        let stats = ingest::<Hibp>(&db, 1, input.as_bytes())?;
+        assert_eq!((stats.inserted, stats.duplicates), (1, 2));
+        assert_eq!(stats.rejected, 1);
+        assert_eq!(stats.rejected_oversize, 1);
+        assert_eq!(stats.rejected_schema, 0);
         Ok(())
     }
 
