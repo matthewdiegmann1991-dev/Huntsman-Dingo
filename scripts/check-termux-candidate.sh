@@ -36,7 +36,19 @@ printf '%s CANDIDATE %s Android=%s\n' "$(stamp)" "$1" "$android"
 printf 'TOOLCHAIN_BEGIN\n'
 rustc -vV
 printf 'TOOLCHAIN_END\n'
-export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
+# Bound both Cargo and libtest to available memory. Preserve explicit overrides.
+default_jobs=1
+if [[ -r /proc/meminfo ]]; then
+  read -r field kib unit < /proc/meminfo || true
+  if [[ "${field:-}" == MemTotal: && "${unit:-}" == kB && "${kib:-}" =~ ^[0-9]{1,12}$ ]] &&
+     (( 10#$kib >= 4194304 )); then
+    default_jobs=2
+  fi
+fi
+export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$default_jobs}"
+export RUST_TEST_THREADS="${RUST_TEST_THREADS:-$default_jobs}"
+printf '%s CARGO_BUILD_JOBS=%q RUST_TEST_THREADS=%q\n' \
+  "$(stamp)" "$CARGO_BUILD_JOBS" "$RUST_TEST_THREADS" >&2
 step rustc --version
 step cargo --version
 step cargo fmt --all -- --check
