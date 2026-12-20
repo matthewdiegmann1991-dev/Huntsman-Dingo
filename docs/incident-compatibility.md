@@ -1,4 +1,4 @@
-# Incident compatibility registry v2
+# Incident compatibility registry v3
 
 Only import approved public breach metadata or alias-only owned assessments. The provider label identifies the selected schema. It does not authenticate a file, validate a source claim or establish account or domain exposure.
 
@@ -9,7 +9,8 @@ Only import approved public breach metadata or alias-only owned assessments. The
 | HIBP catalogue JSON | v3 | catalogue + Hibp / 1, same fields | catalogue_boundaries | PARTIALLY SUPPORTED on passing synthetic gate | 65536 bytes per item, 96 nesting levels. Structural errors stop the stream. |
 | Nested JSONL, CSV, TSV | local owned-v1 | Owned / 1, fields below | owned_formats_share_identity | PARTIALLY SUPPORTED on passing synthetic gate | 65536 bytes per line. Headerless, no quoting, no multiline fields. |
 | XML, YAML, text, email, HTML, PDF, spreadsheets, SQLite imports | unknown | none | none | UNKNOWN | No decoder |
-| Syslog, STIX, TAXII envelopes, CEF, ECS, OCSF | unknown | none | none | UNKNOWN | No decoder |
+| [STIX Incident](https://docs.oasis-open.org/cti/stix/v2.1/os/stix-v2.1-os.html) | 2.1 §4.6 | Stix / 1, id, created, modified, confidence, revoked | stix_version_and_privacy | PARTIALLY SUPPORTED under the synthetic gate | One UTF-8 object per line up to 65536 bytes, lowercase UUIDv4, UTC millisecond timestamps |
+| Syslog, TAXII envelopes, CEF, ECS, OCSF | unknown | none | none | UNKNOWN | No decoder |
 
 ## Reproduce
 
@@ -38,7 +39,15 @@ printf '%s\n' 'owned-v1,I1,2024-01-01,Org,Mail,exposed,unknown,open,R1,1' |
 cargo test --locked -p huntsman-dingo incident::tests
 ```
 
-Relationships are one-hop projections per observation, computed at read time. A resolved revision does not erase a prior exposure. No ownership verification, cross-report corroboration or automatic selection of the latest revision occurs. The local schema is not a vendor export standard.
+Relationships are one-hop projections per observation, computed at read time. A resolved revision does not erase a prior exposure. No ownership verification or independent corroboration occurs.
+
+## Report history
+
+Use incident-import-stix with the case ID and JSONL on stdin. Only unmarked Incident objects are accepted. The required name is validated then omitted and counted, along with unknown properties. Free text, extensions and references are not retained. Changes to omitted fields may normalise identically. No bundle or TAXII parsing. STIX modified orders report versions. Revocation does not establish remediation. Source confidence never establishes independent confirmation.
+
+GET /api/incidents adds a derived assessment to each row. For owned assessments the greatest numeric revision per report within each case, provider and incident supersedes earlier entries, regardless of import order. Divergent current revisions of the same report, inconsistent dates or opposing explicit statuses in the same service and organisation flag conflicts. Unknown statuses do not contradict a known status. A later correction triggers recomputation on read. Original observations remain available in SQLite.
+
+The dashboard returns 50 rows. Each history lookup reads at most 129 observations through the existing uniqueness index and reports unknown beyond 128. This is a count limit, not a measured Android memory guarantee. Tests include revision_order_and_conflicts and stix_version_and_privacy. The local schema is not a vendor export standard.
 
 ## Maintenance
 
