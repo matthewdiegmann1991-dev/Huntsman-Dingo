@@ -106,7 +106,6 @@ impl Adapter for Hibp {
     }
 }
 
-
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Exposure {
@@ -149,14 +148,20 @@ impl Adapter for Owned {
             date: String,
             scope: Scope,
         }
-        let text = std::str::from_utf8(bytes).map_err(|_| "invalid UTF-8")?.trim_end_matches(['\r', '\n']);
+        let text = std::str::from_utf8(bytes)
+            .map_err(|_| "invalid UTF-8")?
+            .trim_end_matches(['\r', '\n']);
         let r = if text.trim_start().starts_with('{') {
             serde_json::from_str::<Report>(text).map_err(|_| "invalid owned JSON")?
         } else {
             if text.contains(['"', '\r', '\n']) {
                 return Err("unsupported quoting");
             }
-            let sep = if text.starts_with("owned-v1\t") { '\t' } else { ',' };
+            let sep = if text.starts_with("owned-v1\t") {
+                '\t'
+            } else {
+                ','
+            };
             let mut fields = text.split(sep);
             let mut next = || fields.next().ok_or("missing column");
             let report = Report {
@@ -186,7 +191,12 @@ impl Adapter for Owned {
         if r.schema != "owned-v1" || !valid_date(&r.date) || r.scope.revision == 0 {
             return Err("invalid schema, date or revision");
         }
-        for id in [&r.incident, &r.scope.organisation, &r.scope.service, &r.scope.report] {
+        for id in [
+            &r.incident,
+            &r.scope.organisation,
+            &r.scope.service,
+            &r.scope.report,
+        ] {
             TypedId::new("alias", id)?;
             if id.trim() != id {
                 return Err("invalid alias");
@@ -390,7 +400,7 @@ pub fn import(id: &str, mode: &str) -> Result<(), String> {
         "incident-import-hibp" => ingest::<Hibp>(db, id, io::stdin().lock()),
         _ => Err(rusqlite::Error::InvalidQuery),
     })
-        .map_err(|e| e.to_string())?;
+    .map_err(|e| e.to_string())?;
     println!("{}", serde_json::json!(stats));
     if stats.rejected > 0 {
         return Err("partial import: rejected records".into());
@@ -453,9 +463,16 @@ mod tests {
         let json = r#"{"schema":"owned-v1","incident":"I1","date":"2024-01-01","scope":{"organisation":"Org","service":"Mail","account":"exposed","domain":"unknown","remediation":"open","report":"R1","revision":1}}"#;
         let input = format!("{row}\n{}\n{json}\n{row},extra\n", row.replace(',', "\t"));
         let stats = ingest::<Owned>(&db, 1, input.as_bytes())?;
-        assert_eq!((stats.inserted, stats.duplicates, stats.rejected), (1, 2, 1));
+        assert_eq!(
+            (stats.inserted, stats.duplicates, stats.rejected),
+            (1, 2, 1)
+        );
         let record = serde_json::json!(Owned::parse(json.as_bytes()).unwrap());
-        assert!(relationships(&record).unwrap().contains(&"service:Mail".to_owned()));
+        assert!(
+            relationships(&record)
+                .unwrap()
+                .contains(&"service:Mail".to_owned())
+        );
         assert!(Owned::parse(row.replace("Org", "a@b").as_bytes()).is_err());
         Ok(())
     }
@@ -466,8 +483,16 @@ mod tests {
         db.execute_batch("CREATE TABLE investigations(id INTEGER PRIMARY KEY); INSERT INTO investigations VALUES(1);")?;
         let item = r#"{"Name":"Example","BreachDate":"2024-02-29","IsVerified":true,"DataClasses":["Names"],"Extra":[{"x":"],\""}]}"#;
         let input = format!("[\n{item}, null, \"{}\", {item}\n]", "x".repeat(70000));
-        let stats = stream::<Hibp>(&db, 1, io::BufReader::with_capacity(3, input.as_bytes()), true)?;
-        assert_eq!((stats.inserted, stats.duplicates, stats.rejected), (1, 1, 2));
+        let stats = stream::<Hibp>(
+            &db,
+            1,
+            io::BufReader::with_capacity(3, input.as_bytes()),
+            true,
+        )?;
+        assert_eq!(
+            (stats.inserted, stats.duplicates, stats.rejected),
+            (1, 1, 2)
+        );
         for bad in ["[", "[{},]", "[{}]x", "[{]"] {
             assert!(catalogue(bad.as_bytes(), |_| Ok(())).is_err());
         }
