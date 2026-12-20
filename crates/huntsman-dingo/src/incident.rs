@@ -205,7 +205,6 @@ enum SourceEvent {
         product: String,
         release: String,
         class: String,
-        name: String,
         severity: u8,
         receipt_ms: i64,
         syslog: Option<Transport>,
@@ -296,7 +295,6 @@ impl Adapter for Cef {
                 product: alias(product)?,
                 release: alias(release)?,
                 class: alias(class)?,
-                name: alias(name)?,
                 severity,
                 receipt_ms: receipt.ok_or("missing rt")?,
                 syslog,
@@ -306,7 +304,7 @@ impl Adapter for Cef {
             event: None,
             provider_verified: false,
             categories: vec!["CEF event".into()],
-            ignored_fields: 0,
+            ignored_fields: 1,
             parser: "cef-0/1",
             scope: None,
         })
@@ -1133,18 +1131,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cef_preserves_event_name_without_unreported_loss() {
+    fn cef_omits_free_text_and_counts_it() {
         let line = b"CEF:0|Vendor|Product|1|Class|Synthetic incident notice|5|externalId=example-1 rt=1700000000000";
         let parsed = Cef::parse(line).expect("valid bounded CEF fixture");
         let json = serde_json::to_value(&parsed).expect("serialize CEF observation");
-        assert_eq!(json["source_event"]["name"], "Synthetic incident notice");
-        assert_eq!(json["ignored_fields"], 0);
-        assert!(
-            Cef::parse(
-                b"CEF:0|Vendor|Product|1|Class|bad\\\\name|5|externalId=example-1 rt=1700000000000"
-            )
-            .is_err()
-        );
+        assert!(json["source_event"].get("name").is_none());
+        assert_eq!(json["ignored_fields"], 1);
+        assert!(!json.to_string().contains("Synthetic incident notice"));
     }
 
     #[test]
