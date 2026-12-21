@@ -13,8 +13,8 @@ use std::time::Duration;
 const ADDRESS: &str = "127.0.0.1:18865";
 
 fn owner() -> Option<u32> {
-    let mut conn = TcpStream::connect_timeout(&ADDRESS.parse().ok()?, Duration::from_millis(300))
-        .ok()?;
+    let mut conn =
+        TcpStream::connect_timeout(&ADDRESS.parse().ok()?, Duration::from_millis(300)).ok()?;
     conn.set_read_timeout(Some(Duration::from_secs(1))).ok()?;
     conn.write_all(b"GET /api/service HTTP/1.1\r\nHost: 127.0.0.1:18865\r\n\r\n")
         .ok()?;
