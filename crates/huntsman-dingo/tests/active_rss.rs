@@ -1,0 +1,111 @@
+#![forbid(unsafe_code)]
+#![cfg(any(target_os = "linux", target_os = "android"))]
+
+use std::fs::{self, DirBuilder};
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::os::unix::fs::DirBuilderExt;
+use std::path::PathBuf;
+use std::process::{Child, Command};
+use std::time::Duration;
+
+const BIN: &str = env!("CARGO_BIN_EXE_huntsman-dingo");
+const HOST: &str = "127.0.0.1:18865";
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+struct Scratch(PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+struct Server(Child);
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn request(route: &str, payload: &str) -> Result<String> {
+    let mut socket = TcpStream::connect_timeout(&HOST.parse()?, Duration::from_secs(2))?;
+    socket.set_read_timeout(Some(Duration::from_secs(15)))?;
+    socket.set_write_timeout(Some(Duration::from_secs(5)))?;
+    write!(
+        socket,
+        "{route} HTTP/1.1\r\nHost: {HOST}\r\nOrigin: http://{HOST}\r\n\
+         Content-Type: application/json\r\nX-Huntsman-Case: 1\r\n\
+         Content-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+        payload.len()
+    )?;
+    let mut reply = String::new();
+    socket.take(524288).read_to_string(&mut reply)?;
+    let (header, body) = reply.split_once("\r\n\r\n").ok_or("missing HTTP headers")?;
+    assert!(header.starts_with("HTTP/1.1 200 "), "{header}");
+    Ok(body.to_owned())
+}
+
+#[test]
+fn loopback_owned_import_peak() -> Result<()> {
+    let root = if cfg!(target_os = "android") {
+        PathBuf::from(std::env::var("PREFIX")?).join("var/lib/huntsman-dingo")
+    } else {
+        std::env::temp_dir()
+    };
+    fs::create_dir_all(&root)?;
+    let dir = root.join(format!("hd-rss-{}", std::process::id()));
+    DirBuilder::new().mode(0o700).create(&dir)?;
+    let scratch = Scratch(dir);
+    let db = scratch.0.join("synthetic.sqlite");
+    let command = || {
+        let mut cmd = Command::new(BIN);
+        cmd.env("HUNTSMAN_INVESTIGATIONS_DB", &db);
+        cmd
+    };
+    let case = command()
+        .args(["investigation-create", "Synthetic"])
+        .output()?;
+    assert!(case.status.success(), "{case:?}");
+    assert_eq!(std::str::from_utf8(&case.stdout)?.trim(), "1");
+    let mut server = Server(command().args(["serve", "18865"]).spawn()?);
+    let pid = server.0.id();
+    for _ in 0..100 {
+        assert!(server.0.try_wait()?.is_none());
+        if let Ok(owner) = request("GET /api/service", "") {
+            assert_eq!(owner.trim(), pid.to_string());
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    assert_eq!(request("GET /api/service", "")?.trim(), pid.to_string());
+    let health: serde_json::Value = serde_json::from_str(&request("GET /api/status", "")?)?;
+    assert_eq!(health["status"], "ready");
+    for batch in 0..32 {
+        let mut page = String::new();
+        for row in 0..64 {
+            let n = batch * 64 + row;
+            page.push_str(&format!(
+                "owned-v1,I{n},2024-01-01,Org,Mail,exposed,unknown,open,R{n},1\n"
+            ));
+        }
+        let reply = request("POST /api/incidents/owned", &page)?;
+        let counts: serde_json::Value = serde_json::from_str(&reply)?;
+        assert_eq!(counts["inserted"], 64, "{reply}");
+        assert_eq!(counts["rejected"], 0);
+    }
+    assert_eq!(request("GET /api/service", "")?.trim(), pid.to_string());
+    let status = fs::read_to_string(format!("/proc/{pid}/status"))?;
+    let mut fields = status
+        .lines()
+        .find_map(|line| line.strip_prefix("VmHWM:"))
+        .ok_or("missing kernel high-water mark")?
+        .split_whitespace();
+    let peak: u64 = fields.next().ok_or("missing RSS")?.parse()?;
+    assert_eq!(fields.next(), Some("kB"));
+    println!("OWNED_ROWS=2048 PEAK_KIB={peak} OS={}", std::env::consts::OS);
+    assert!((1..=131072).contains(&peak));
+    Ok(())
+}
