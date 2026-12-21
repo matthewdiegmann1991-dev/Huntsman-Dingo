@@ -57,6 +57,7 @@ step cargo check --locked --workspace --all-targets
 step cargo clippy --locked --workspace --all-targets -- -D warnings
 step cargo test --locked --workspace
 step cargo build --locked --workspace --release
+step bash scripts/test-dashboard-open.sh
 # Bind the candidate receipt to the exact native release executables.
 for binary in huntsman-dingo manifest-compare hse-node; do
   file="target/release/$binary"
