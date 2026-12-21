@@ -94,6 +94,13 @@ pub fn install(source: &Path) -> io::Result<()> {
     let bin = prefix()?.join("bin");
     fs::create_dir_all(&bin)?;
     let target = bin.join("huntsman-dingo");
+    let lock = bin.join(".huntsman-dingo.install.lock");
+    OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(&lock)?;
+    let _lock = Temp(lock);
     let tmp = bin.join(".huntsman-dingo.new");
     let mut file = OpenOptions::new()
         .create_new(true)
@@ -117,16 +124,27 @@ pub fn install(source: &Path) -> io::Result<()> {
         fs::hard_link(&target, &link)?;
         fs::rename(link, &previous)?;
     }
-    fs::rename(&guard.0, &target)?;
-    if let Err(err) = check(&target) {
-        if replacing {
+    let fallback = replacing.then_some(previous.as_path());
+    activate(&guard.0, &target, fallback, check)?;
+    File::open(bin)?.sync_all()
+}
+
+fn activate(
+    staged: &Path,
+    target: &Path,
+    rollback: Option<&Path>,
+    validate: impl FnOnce(&Path) -> io::Result<()>,
+) -> io::Result<()> {
+    fs::rename(staged, target)?;
+    if let Err(err) = validate(target) {
+        if let Some(previous) = rollback {
             fs::rename(previous, target)?;
         } else {
             fs::remove_file(target)?;
         }
         return Err(err);
     }
-    File::open(bin)?.sync_all()
+    Ok(())
 }
 
 pub fn backup() -> io::Result<PathBuf> {
@@ -162,4 +180,23 @@ pub fn restore(name: &str) -> io::Result<()> {
     db.restore(rusqlite::DatabaseName::Main, input, None::<fn(_)>)
         .map_err(Error::other)?;
     integrity(&path)
+}
+
+#[test]
+fn restores_previous_bytes_after_failed_activation() -> io::Result<()> {
+    let dir = env::temp_dir().join(format!("hd-revert-{}", std::process::id()));
+    fs::DirBuilder::new().mode(0o700).create(&dir)?;
+    let staged = dir.join("staged");
+    let target = dir.join("target");
+    let old = dir.join("previous");
+    fs::write(&target, b"known-good")?;
+    fs::hard_link(&target, &old)?;
+    fs::write(&staged, b"candidate")?;
+    let result = activate(&staged, &target, Some(&old), |path| {
+        assert_eq!(fs::read(path)?, b"candidate");
+        Err(Error::other("doctor failed"))
+    });
+    assert!(result.is_err());
+    assert_eq!(fs::read(&target)?, b"known-good");
+    fs::remove_dir_all(dir)
 }
