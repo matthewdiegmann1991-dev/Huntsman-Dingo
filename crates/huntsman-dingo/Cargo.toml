@@ -4,7 +4,15 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.87"
 [dependencies]
-rusqlite = "0.32"
+cli = { path = "../cli" }
+graph = { path = "../graph" }
+geo = { path = "../geo" }
+engine = { path = "../engine" }
+sources = { path = "../sources" }
+importers = { path = "../importers" }
+rusqlite.workspace = true
+domain = { path = "../domain" }
+db = { path = "../db" }
 serde = { workspace = true }
 serde_json = { workspace = true, features = ["raw_value"] }
 

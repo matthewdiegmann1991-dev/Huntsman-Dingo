@@ -1,0 +1,15 @@
+[package]
+name = "http"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.87"
+
+[dependencies]
+engine = { path = "../engine" }
+db = { path = "../db" }
+graph = { path = "../graph" }
+importers = { path = "../importers" }
+mobile = { path = "../mobile" }
+
+[lints]
+workspace = true

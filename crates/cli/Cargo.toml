@@ -1,0 +1,15 @@
+[package]
+name = "cli"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.87"
+
+[dependencies]
+db = { path = "../db" }
+graph = { path = "../graph" }
+http = { path = "../http" }
+importers = { path = "../importers" }
+install = { path = "../install" }
+
+[lints]
+workspace = true

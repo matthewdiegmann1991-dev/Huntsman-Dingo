@@ -1,89 +1,78 @@
-# HUNTSMAN-Dingo — consolidated Rust workspace
+# Huntsman-Dingo for Android Termux
 
-This repository is a source-preserving Rust workspace optimized for unrooted Android Termux AArch64. `huntsman-dingo` is the consolidated local entrypoint and web dashboard; specialized engines remain separate processes to keep memory use and failure domains isolated on Termux.
+Candidate for local analysis of authorised incident records. The primary
+executable includes the loopback HTTP server, touch graph view and SQLite.
+The workspace also retains legacy utilities and their compatibility paths.
+The primary executable can run without launching those utilities.
 
-## Members
+## Build and check on the phone
 
-- `crates/huntsman-dingo` — consolidated CLI, local HTTP entrypoint, service discovery and mobile dashboard.
-- `crates/manifest-compare` — bounded manifest comparison, HTML reporting and local HTTP interface on port `18866`.
-- `crates/hse-node` — local HTTP telemetry/recon engine.
-
-The historical manifest-compare `xtask` sources are retained at `crates/manifest-compare/xtask` but not integrated as a workspace member yet.
-
-## Android Termux (unrooted)
-
-Install the build and runtime prerequisites using `pkg install git rust clang pkg-config libsqlite curl coreutils procps util-linux` if absent. No root access is required. The installer checks the compiler, SQLite development metadata, HTTP client, and service-manager utilities before building. After the GitHub `main` branch has been published and verified:
+Use unrooted AArch64 Termux, a clean Git checkout, and a free port 18865.
+Initial dependency retrieval needs a network connection. The installed
+application can import local files and render graphs offline.
 
 ```sh
-git clone https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo.git
-cd Huntsman-Dingo
-cargo test --workspace --locked --offline
-CARGO_BUILD_JOBS=2 cargo build --workspace --release --locked
-cargo run --locked -p huntsman-dingo -- status
+pkg install -y git rust clang make llvm curl coreutils diffutils
+sh scripts/verify-termux.sh
 ```
 
-The offline test requires dependencies already cached locally; omit `--offline` on the first dependency fetch. Native acceptance is performed on physical Android AArch64 Termux, not Windows.
+The verifier runs source checks, uses temporary synthetic records, tests a
+release server, inspects ELF load alignment and installs the executable in
+`$PREFIX/bin`. It checks the installed service and stops its temporary server.
+Read the output for the exact Git revision and peak RSS. The import test
+measures a single server handling 2,048 records. It cannot establish a
+universal memory ceiling or validate Chrome.
 
-The workspace has one root `Cargo.lock` and shared dependency declarations. Release builds use a moderate optimization level and four codegen units to balance Termux build time, memory use, and runtime performance. The web services bind to loopback by default on separate ports: HUNTSMAN-Dingo on `8080`, Manifest Compare on `18866`, and HSE Node on `18867`. Start the main mobile dashboard with:
+## First case
 
 ```sh
-$HOME/.local/bin/huntsman-service start
+huntsman-dingo doctor
+case_id=$(huntsman-dingo investigation-create "Local review")
+printf 'Case %s\n' "$case_id"
+huntsman-dingo start
+huntsman-dingo status --service
 ```
 
-Open `http://127.0.0.1:8080/` in the Android browser. Stop it with `$HOME/.local/bin/huntsman-service stop`. For an optional full local stack, start all four services with `$HOME/.local/bin/huntsman-service stack start`, inspect them with `stack status`, and stop them with `stack stop`. Starting only the main dashboard is the lower-memory default; stack commands preserve separate processes and loopback-only bindings.
+Open http://127.0.0.1:18865 in Chrome. Select the case number when
+importing. Use **Entity relationships** to reload a case and tap a node.
+The managed process lives independently of the browser. Android may still
+terminate it. Use `huntsman-dingo stop` for a managed shutdown.
+Plain `status` prints the static program descriptor. Use `status --service`
+to query the running loopback process. No boot entry is installed.
 
-## Provenance and limitations
+## Storage, exports and recovery
 
-`PROVENANCE.json` records the source locations and original source checksums; its `derived_workspace` section records hashes of the refactored files and the removed duplicate lockfiles. Historical originals remain unchanged. A previous native acceptance run passed 31 workspace tests at commit `f4185c5071f1e935f3306093fb6517d17487e104`; that result does not cover the current `main`. Current changes are tested on Linux, and the dashboard and manifest tool cross-check for `aarch64-linux-android`; the complete current workspace still requires acceptance on a physical Termux AArch64 device.
+Default private directory is `$PREFIX/var/lib/huntsman-dingo`. A legacy
+`HUNTSMAN_INVESTIGATIONS_DB` override remains supported for existing cases.
+The optional credentials file is created with mode 0600 and preserved on
+reinstallation. No provider keys are required.
 
-### Candidate and installation evidence
-
-Run `bash scripts/check-termux-candidate.sh "$(git rev-parse HEAD)"` on a
-clean, exact candidate checkout in physical Android Termux. This runs Cargo
-gates without installing. For an approved published revision, run the installer
-then `bash scripts/verify-termux.sh`. The verifier checks the installed SHA-256
-receipt, requires port 8080 free by default, and probes only the instance it
-launches. This is an HTTP smoke test, not same-phone Chrome or RSS acceptance.
-Earlier installations need an updated receipt from the installer. Stop a
-previously started `18865` dashboard explicitly with `huntsman-service stop 18865`.
-
-For the installed smoke check, `llvm-readelf` (Termux `llvm`) or
-`readelf` (Termux `binutils`) is required. The check records the installed
-executables' 16 KiB LOAD alignment and the kernel-reported peak RSS of its
-isolated dashboard smoke process against 128 MiB. Neither result substitutes
-for running on a 16 KiB device, examining shared libraries where applicable,
-or testing real Chrome interactions and sustained workloads. See the
-[Android page size guidance](https://developer.android.com/guide/practices/page-sizes).
-
-The workspace requests 16 KiB ELF LOAD alignment for
-`aarch64-linux-android` in `.cargo/config.toml`. This is a linker setting,
-not proof that the installed files are aligned. If custom `RUSTFLAGS` or
-`CARGO_ENCODED_RUSTFLAGS` replace the target configuration, preserve the
-alignment flag and rely on the native readelf check for the actual result.
-
-### Local investigation titles (opt-in)
-
-Use a private directory outside the checkout. This keeps the dashboard read-only:
-create a title through the CLI, then display persisted titles in the browser. No
-people, accounts or remote services are searched. The existing /api/graph
-endpoint now derives bounded organisation/service/report relationships from
-persisted incident observations when the opt-in investigation database is
-configured. It does not index owned-account or owned-domain identifiers.
-Synthetic graph fixtures remain available only through explicit opt-in.
-GitHub CI verifies the Rust implementation, not physical Android Chrome use.
-
-```bash
+```sh
 umask 077
-db_dir="$(mktemp -d "$HOME/huntsman-investigations.XXXXXX")"
-export HUNTSMAN_INVESTIGATIONS_DB="$db_dir/cases.sqlite3"
-./target/release/huntsman-dingo investigation-create 'Synthetic restart fixture'
-./target/release/huntsman-dingo serve 8080
+cd "$PREFIX/var/lib/huntsman-dingo"
+huntsman-dingo export "$case_id" json > "case-$case_id.json" 2> "case-$case_id.sha256"
+sha256sum -c "case-$case_id.sha256"
+huntsman-dingo backup
 ```
 
-Open http://127.0.0.1:8080 in Chrome and confirm that Investigations shows the
-fixture. Stop the server with Ctrl+C and rerun only the last command with the
-same database path. Confirm the title reappears, and only once. The dashboard
-reads at most the 100 most recent titles; it does not modify the database.
-Leave the environment variable unset to run without this opt-in store. Use the
-literal loopback URL shown above; other hostnames are not accepted by the
-investigation endpoint. Do not use this preview to store sensitive records.
+Choose json, csv, graphml or dot. Exports include the canonical graph hash.
+The CLI emits the exact file checksum on standard error. Graph limits are
+256 nodes and 512 edges. Inspect the truncation flag. The incident download
+contains the latest 50 observations across cases and a hash of the compact
+rows array. Source hashes are over the parser input for each accepted row.
+Seals detect accidental changes. They do not authenticate a publisher.
+Unknown confidence and open end times remain NULL.
+
+Stop the service before restoring. Pass the basename printed by backup to
+`huntsman-dingo restore`. An existing database gets a recovery copy.
+Use `huntsman-dingo update` with a trusted, independently verified local
+executable path. The installer runs that executable to check its health.
+A failed health check after replacement restores the previous executable.
+The updater does not verify vendor signatures. Restart after updating.
+
+## Scope
+
+Android verification, visual checks in Chrome, long-running resource tests
+and feature parity are pending. No automated release or branch cleanup
+is performed by these scripts. The optional sync script accepts only a
+clean canonical main checkout and uses a fast-forward merge.

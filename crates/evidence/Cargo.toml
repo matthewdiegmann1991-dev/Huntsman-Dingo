@@ -1,0 +1,12 @@
+[package]
+name = "evidence"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.87"
+
+[dependencies]
+ring = "0.17"
+serde_json.workspace = true
+
+[lints]
+workspace = true
