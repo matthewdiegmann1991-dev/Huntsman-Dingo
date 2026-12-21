@@ -86,7 +86,7 @@ start_named() {
   fi
 
   binary="$(binary_for "$name")" || return
-  nohup setsid "$binary" "$@" </dev/null >>"$logfile" 2>&1 &
+  nohup setsid "$binary" "$@" 9>&- </dev/null >>"$logfile" 2>&1 &
   pid=$!
   printf '%s\n' "$pid" > "$pidfile"
   for _ in {1..20}; do
@@ -197,10 +197,18 @@ stack_status() {
   return "$failed"
 }
 
+# Serialise mutations across single-service and stack operations. Children
+# close fd 9 so a running dashboard never holds the lifecycle lock.
+lock_lifecycle() {
+  exec 9>"$STATE/lifecycle.lock"
+  flock -w 30 9 || { echo 'Could not acquire service lock (requires flock)' >&2; exit 3; }
+}
+
 cmd="${1:-}"
 case "$cmd" in
   start|open|stop|status|logs)
-    port="${2:-$DEFAULT_PORT}"
+    if [[ "$cmd" == open ]] && (( $# > 2 )); then usage >&2; exit 2; fi
+    port="${2-$DEFAULT_PORT}"
     valid_port "$port" || { echo 'Invalid port (1024-65535)' >&2; exit 2; }
     port="$((10#$port))"
     ;;
@@ -227,6 +235,7 @@ case "$cmd" in
     ;;
   stack)
     action="${2:-}"
+    case "$action" in start|stop) lock_lifecycle ;; esac
     case "$action" in
       start) stack_start ;;
       stop) stack_stop ;;
@@ -241,6 +250,7 @@ case "$cmd" in
     ;;
 esac
 
+case "$cmd" in start|open|stop) lock_lifecycle ;; esac
 case "$cmd" in
   start)
     STARTED_NOW=0
@@ -249,10 +259,11 @@ case "$cmd" in
   open)
     STARTED_NOW=0
     start_core "$port" >&2
+    exec 9>&-
     url="http://127.0.0.1:$port/"
     printf '%s\n' "$url"
     if command -v termux-open-url >/dev/null; then
-      termux-open-url "$url" || { echo 'Browser launch failed. Open the printed URL manually.' >&2; exit 4; }
+      termux-open-url "$url" >&2 || { echo 'Browser launch failed. Open the printed URL manually.' >&2; exit 4; }
     else
       echo 'Open the printed URL in your browser.' >&2
     fi
