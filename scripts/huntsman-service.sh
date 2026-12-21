@@ -8,7 +8,7 @@ chmod 700 "$STATE"
 DEFAULT_PORT=8080
 
 usage() {
-  echo 'Usage: huntsman-service start [port] | stop [port] | status [port] | list | logs [port] | stack start|stop|status'
+  echo 'Usage: huntsman-service start [port] | open [port] | stop [port] | status [port] | list | logs [port] | stack start|stop|status'
 }
 
 valid_port() {
@@ -199,7 +199,7 @@ stack_status() {
 
 cmd="${1:-}"
 case "$cmd" in
-  start|stop|status|logs)
+  start|open|stop|status|logs)
     port="${2:-$DEFAULT_PORT}"
     valid_port "$port" || { echo 'Invalid port (1024-65535)' >&2; exit 2; }
     port="$((10#$port))"
@@ -245,6 +245,17 @@ case "$cmd" in
   start)
     STARTED_NOW=0
     start_core "$port"
+    ;;
+  open)
+    STARTED_NOW=0
+    start_core "$port" >&2
+    url="http://127.0.0.1:$port/"
+    printf '%s\n' "$url"
+    if command -v termux-open-url >/dev/null; then
+      termux-open-url "$url" || { echo 'Browser launch failed. Open the printed URL manually.' >&2; exit 4; }
+    else
+      echo 'Open the printed URL in your browser.' >&2
+    fi
     ;;
   stop)
     stop_named huntsman-dingo "$port"
