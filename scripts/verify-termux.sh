@@ -1,6 +1,13 @@
 #!/data/data/com.termux/files/usr/bin/bash
 set -euo pipefail
 repo='https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo.git'
+if (( $# > 1 )); then echo 'Usage: verify-termux.sh [port]' >&2; exit 2; fi
+port="${1-8080}"
+if [[ ! "$port" =~ ^[0-9]{1,5}$ ]] || ((10#$port < 1024 || 10#$port > 65535)); then
+  echo 'Invalid port (1024-65535)' >&2
+  exit 2
+fi
+port="$((10#$port))"
 command -v getprop >/dev/null
 command -v sha256sum >/dev/null
 [[ "$(uname -m)" == aarch64 && "$EUID" != 0 ]]
@@ -67,9 +74,6 @@ done
 printf 'DEVICE_PAGE_SIZE_BYTES=%s\n' "$(getconf PAGE_SIZE 2>/dev/null || printf unavailable)"
 status="$("$binary" status)"
 [[ "$status" == *'"status":"ready"'* ]]
-port="${1:-8080}"
-[[ "$port" =~ ^[0-9]{1,5}$ ]] && ((10#$port >= 1024 && 10#$port <= 65535))
-port="$((10#$port))"
 base="http://127.0.0.1:$port"
 scratch="$(mktemp -d)"
 "$binary" serve "$port" >"$scratch/server.log" 2>&1 &
