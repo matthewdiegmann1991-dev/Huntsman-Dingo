@@ -111,6 +111,12 @@ fn loopback_owned_import_peak() -> Result<()> {
         std::env::consts::OS
     )?;
     assert!((1..=131072).contains(&peak));
+    let exported = request("GET /api/incidents/export", "")?;
+    let bundle: serde_json::Value = serde_json::from_str(&exported)?;
+    assert_eq!(bundle["schema"], "hd.incidents.v1");
+    let expected = graph::export::sha(&bundle["rows"].to_string());
+    assert_eq!(bundle["rows_sha256"], expected);
+    assert_eq!(bundle["rows"].as_array().ok_or("missing rows")?.len(), 50);
     drop(server);
     let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY;
     let reader = rusqlite::Connection::open_with_flags(&db, flags)?;

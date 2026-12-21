@@ -266,6 +266,18 @@ fn handle(mut s: TcpStream, port: u16) -> std::io::Result<()> {
             let pid = std::process::id().to_string();
             send(&mut s, "200 OK", "text/plain; charset=utf-8", &pid)
         }
+        "GET /api/incidents/export HTTP/1.1" if case_request_allowed(&req, port) => {
+            match incident::recent() {
+                Ok(rows) => {
+                    let hash = graph::export::sha(&rows);
+                    let body = format!(
+                        r#"{{"schema":"hd.incidents.v1","rows_sha256":"{hash}","rows":{rows}}}"#
+                    );
+                    send(&mut s, "200 OK", "application/json", &body)
+                }
+                Err(_) => send(&mut s, "503 Service Unavailable", "application/json", "{}"),
+            }
+        }
         "GET /api/incidents HTTP/1.1" if case_request_allowed(&req, port) => {
             match incident::recent() {
                 Ok(body) => send(&mut s, "200 OK", "application/json", &body),

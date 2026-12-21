@@ -125,6 +125,11 @@ fn resolve(h: &str) -> Result<Vec<String>, String> {
 }
 pub fn run(a: &[String]) -> Result<(), String> {
     let local = match a {
+        [c, flag] if c == "status" && flag == "--service" => {
+            let pid = owner().ok_or("service unavailable on 18865")?;
+            println!("http://{ADDRESS} pid={pid}");
+            Ok(())
+        }
         [c] if c == "doctor" => install::doctor(),
         [c] if c == "install" => env::current_exe().and_then(|p| install::install(&p)),
         [c, file] if c == "update" => install::install(Path::new(file)),
@@ -163,7 +168,7 @@ fn legacy(a: &[String]) -> Result<(), String> {
             }
             Ok(())
         }
-        _ => Err("usage: huntsman-dingo status | serve [port] | resolve <hostname> | investigation-create <title> | incident-import-hibp <case-id> | incident-import-owned <case-id> | incident-import-catalogue <case-id> | incident-import-stix <case-id> | incident-import-page <case-id> | incident-import-ecs <case-id> | incident-import-cef <case-id> | incident-import-ocsf <case-id>".into()),
+        _ => Err("usage: huntsman-dingo start | stop | status [--service] | doctor | install | backup | restore <filename> | update <trusted-local-binary> | export <case> <json|csv|dot|graphml> | serve [port] | resolve <hostname> | investigation-create <title> | incident-import-hibp <case-id> | incident-import-owned <case-id> | incident-import-catalogue <case-id> | incident-import-stix <case-id> | incident-import-page <case-id> | incident-import-ecs <case-id> | incident-import-cef <case-id> | incident-import-ocsf <case-id>".into()),
     }
 }
 #[cfg(test)]

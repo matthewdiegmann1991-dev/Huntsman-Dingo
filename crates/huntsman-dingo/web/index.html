@@ -257,7 +257,7 @@
         <label>Data category <input id="incident-category" type="search"></label>
         <button id="incident-load" type="button">Load and filter</button>
         <ul id="incident-list"></ul>
-        <a href="/api/incidents" download="incidents.json">Export latest 50 as JSON</a>
+        <a href="/api/incidents/export" download="incidents.json">Export latest 50 as JSON</a>
       </section>
     </main>
   </div>
@@ -420,6 +420,7 @@
         out.textContent = 'Saved ' + r.inserted + ', duplicates ' + r.duplicates +
           ', rejected ' + r.rejected + ', omitted fields ' + r.ignored_fields +
           (r.more ? '. More pages available.' : '');
+        document.dispatchEvent(new CustomEvent('hd-import',{detail:id}));
         document.getElementById('incident-load').click();
       } catch {
         out.textContent = 'Import could not be confirmed. Check the case, store and file, then reload observations.';
@@ -477,6 +478,7 @@
       window.addEventListener('online',draw);
       window.addEventListener('pageshow',draw);
       document.addEventListener('visibilitychange',()=>{if(!document.hidden) draw();});
+      document.addEventListener('hd-import',e=>{field.value=e.detail;draw();});
     })();
 
     async function refreshDashboard() {

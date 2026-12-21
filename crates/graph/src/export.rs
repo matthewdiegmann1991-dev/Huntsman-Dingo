@@ -4,7 +4,7 @@ use crate::api::{GraphResponse, serialize_graph_json};
 use ring::digest::{SHA256, digest};
 use std::fmt::Write;
 
-fn sha(data: &str) -> String {
+pub fn sha(data: &str) -> String {
     let mut out = String::with_capacity(64);
     for b in digest(&SHA256, data.as_bytes()).as_ref() {
         let _ = write!(out, "{b:02x}");
