@@ -15,7 +15,7 @@ fi
 
 [[ "$(uname -m)" == aarch64 && "$EUID" != 0 ]] || fail 'Rootless Android AArch64 required'
 [[ "${PREFIX:-}" == /data/data/com.termux/files/usr ]] || fail 'Termux prefix required'
-for x in git cargo rustc clang pkg-config curl setsid nohup ps sha256sum mktemp install cmp getprop; do
+for x in git cargo rustc clang pkg-config curl setsid nohup ps sha256sum mktemp install cmp getprop ln readlink; do
   command -v "$x" >/dev/null || fail "Missing prerequisite: $x"
 done
 [[ -n "$(getprop ro.build.version.release)" ]] || fail 'Android runtime not detected'
@@ -56,6 +56,11 @@ if [[ "$mode" == staging ]]; then
 fi
 dest="$install_home/.local/bin"
 mkdir -p "$dest"
+entry="$dest/huntsman"
+if [[ -e "$entry" || -L "$entry" ]]; then
+  [[ -L "$entry" && "$(readlink "$entry")" == huntsman-service ]] ||
+    fail "Existing command preserved: $entry. Choose a separate location for that command before retrying."
+fi
 files=(huntsman-dingo manifest-compare hse-node doctor dingo_ui huntsman-service)
 for name in "${files[@]}"; do
   src="target/release/$name"
@@ -63,6 +68,8 @@ for name in "${files[@]}"; do
   install -m 700 "$src" "$dest/$name"
   cmp -s "$src" "$dest/$name" || fail "Installed bytes differ: $name"
 done
+[[ -L "$entry" ]] || ln -sT huntsman-service "$entry"
+[[ "$entry" -ef "$dest/huntsman-service" && -x "$entry" ]] || fail 'Invalid huntsman entrypoint'
 "$dest/huntsman-dingo" status >/dev/null
 
 if [[ "$mode" == staging ]]; then
