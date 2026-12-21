@@ -24,13 +24,21 @@ cargo run --locked -p huntsman-dingo -- status
 
 The offline test requires dependencies already cached locally; omit `--offline` on the first dependency fetch. Native acceptance is performed on physical Android AArch64 Termux, not Windows.
 
-The workspace has one root `Cargo.lock` and shared dependency declarations. Release builds use a moderate optimization level and four codegen units to balance Termux build time, memory use, and runtime performance. The web services bind to loopback by default on separate ports: HUNTSMAN-Dingo on `8080`, Manifest Compare on `18866`, and HSE Node on `18867`. Start the main mobile dashboard with:
+The workspace has one root `Cargo.lock` and shared dependency declarations. Release builds use a moderate optimization level and four codegen units to balance Termux build time, memory use, and runtime performance. The web services bind to loopback by default on separate ports: HUNTSMAN-Dingo on `8080`, Manifest Compare on `18866`, and HSE Node on `18867`. After installation, start or reuse the dashboard and request your Android browser with:
+
+```bash
+"$HOME/.local/bin/huntsman" open
+```
+
+The command prints the dashboard URL after checking the managed process and HTTP status. With `termux-open-url` unavailable, open the printed address manually. Exit 4 means the browser launcher failed and the dashboard remains running. Use `open 8081` for a separate port. Both commands share the same service manager and state. The installer preserves an unrelated existing `~/.local/bin/huntsman` and reports the conflict.
+
+The original start command remains available:
 
 ```sh
 $HOME/.local/bin/huntsman-service start
 ```
 
-Open `http://127.0.0.1:8080/` in the Android browser. Stop it with `$HOME/.local/bin/huntsman-service stop`. For an optional full local stack, start all four services with `$HOME/.local/bin/huntsman-service stack start`, inspect them with `stack status`, and stop them with `stack stop`. Starting only the main dashboard is the lower-memory default; stack commands preserve separate processes and loopback-only bindings.
+Open `http://127.0.0.1:8080/` in the Android browser. Stop it with `$HOME/.local/bin/huntsman-service stop`. For an optional full local stack, start all three services with `$HOME/.local/bin/huntsman-service stack start`, inspect them with `stack status`, and stop them with `stack stop`. Starting only the main dashboard is the lower-memory default; stack commands preserve separate processes and loopback-only bindings.
 
 ## Provenance and limitations
 
