@@ -212,6 +212,7 @@ name = "http"
 version = "0.1.0"
 dependencies = [
  "db",
+ "engine",
  "graph",
  "importers",
  "mobile",

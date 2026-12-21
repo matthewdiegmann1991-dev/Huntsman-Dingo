@@ -5,6 +5,7 @@ edition = "2024"
 rust-version = "1.87"
 
 [dependencies]
+engine = { path = "../engine" }
 db = { path = "../db" }
 graph = { path = "../graph" }
 importers = { path = "../importers" }

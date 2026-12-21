@@ -48,6 +48,20 @@ fn request(route: &str, payload: &str) -> Result<String> {
     Ok(body.to_owned())
 }
 
+fn wait_for_review(intact: u64, mismatch: u64) -> Result<()> {
+    for _ in 0..200 {
+        if let Ok(text) = request("GET /api/review", "") {
+            let report: serde_json::Value = serde_json::from_str(&text)?;
+            let complete = report["pending"] == 0 && report["intact"] == intact;
+            if complete && report["mismatch"] == mismatch {
+                return Ok(());
+            }
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    Err("review did not reach expected counts".into())
+}
+
 #[test]
 fn loopback_owned_import_peak() -> Result<()> {
     let root = if cfg!(target_os = "android") {
@@ -97,6 +111,7 @@ fn loopback_owned_import_peak() -> Result<()> {
         assert_eq!(counts["rejected"], 0);
     }
     assert_eq!(request("GET /api/service", "")?.trim(), pid.to_string());
+    wait_for_review(2048, 0)?;
     let status = fs::read_to_string(format!("/proc/{pid}/status"))?;
     let mut fields = status
         .lines()
@@ -125,5 +140,16 @@ fn loopback_owned_import_peak() -> Result<()> {
     for seq in 1..=2048 {
         assert!(db::verify(&reader, seq)?);
     }
+    drop(reader);
+    let writer = rusqlite::Connection::open(&db)?;
+    let change = "UPDATE hd_incident_v1 SET provider='altered' WHERE seq=42";
+    assert_eq!(writer.execute(change, [])?, 1);
+    assert_eq!(db::review::counts(&writer)?, [1, 2047, 0]);
+    drop(writer);
+    let resumed = Server(command().args(["serve", "18865"]).spawn()?);
+    wait_for_review(2047, 1)?;
+    let owner = request("GET /api/service", "")?;
+    assert_eq!(owner.trim(), resumed.0.id().to_string());
+    writeln!(std::io::stderr(), "RESUME_OK intact=2047 mismatch=1")?;
     Ok(())
 }

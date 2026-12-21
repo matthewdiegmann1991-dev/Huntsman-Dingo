@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(test, allow(clippy::unwrap_used))]
 use db::investigations;
+use engine::review::Reviewer;
 use graph::api as graph_api;
 use importers::incident;
 
@@ -147,6 +148,7 @@ fn upload_page(
     port: u16,
     initial: &[u8],
     deadline: Instant,
+    reviewer: Option<&Reviewer>,
 ) -> std::io::Result<()> {
     let bad = |s: &mut TcpStream| {
         send(
@@ -196,7 +198,12 @@ fn upload_page(
         _ => return bad(s),
     };
     match incident::upload(case, &bytes, mode) {
-        Ok(body) => send(s, "200 OK", "application/json", &body),
+        Ok(body) => {
+            if let Some(worker) = reviewer {
+                worker.notify();
+            }
+            send(s, "200 OK", "application/json", &body)
+        }
         Err(_) => bad(s),
     }
 }
@@ -216,7 +223,12 @@ fn import_requires_same_origin_and_bounded_length() {
     }
 }
 
-fn handle(mut s: TcpStream, port: u16) -> std::io::Result<()> {
+#[cfg(test)]
+fn handle(s: TcpStream, port: u16) -> std::io::Result<()> {
+    dispatch(s, port, None)
+}
+
+fn dispatch(mut s: TcpStream, port: u16, reviewer: Option<&Reviewer>) -> std::io::Result<()> {
     let timeout = Duration::from_secs(3);
     s.set_write_timeout(Some(timeout))?;
     let deadline = Instant::now() + timeout;
@@ -255,7 +267,9 @@ fn handle(mut s: TcpStream, port: u16) -> std::io::Result<()> {
         | "POST /api/incidents/hibp HTTP/1.1"
         | "POST /api/incidents/catalogue HTTP/1.1"
         | "POST /api/incidents/stix HTTP/1.1"
-        | "POST /api/incidents/import HTTP/1.1" => upload_page(&mut s, port, &b[..n], deadline),
+        | "POST /api/incidents/import HTTP/1.1" => {
+            upload_page(&mut s, port, &b[..n], deadline, reviewer)
+        }
         "GET / HTTP/1.1" | "GET / HTTP/1.0" => {
             send(&mut s, "200 OK", "text/html; charset=utf-8", UI)
         }
@@ -265,6 +279,17 @@ fn handle(mut s: TcpStream, port: u16) -> std::io::Result<()> {
         "GET /api/service HTTP/1.1" | "GET /api/service HTTP/1.0" => {
             let pid = std::process::id().to_string();
             send(&mut s, "200 OK", "text/plain; charset=utf-8", &pid)
+        }
+        "GET /api/review HTTP/1.1" if case_request_allowed(&req, port) => {
+            match investigations::with_db(false, db::review::counts) {
+                Ok([pending, intact, mismatch]) => {
+                    let body = format!(
+                        r#"{{"pending":{pending},"intact":{intact},"mismatch":{mismatch}}}"#
+                    );
+                    send(&mut s, "200 OK", "application/json", &body)
+                }
+                Err(_) => send(&mut s, "503 Service Unavailable", "application/json", "{}"),
+            }
         }
         "GET /api/incidents/export HTTP/1.1" if case_request_allowed(&req, port) => {
             match incident::recent() {
@@ -338,13 +363,14 @@ pub fn serve(port: u16) -> std::io::Result<()> {
 pub fn serve_until(port: u16, stop: impl Fn() -> bool) -> std::io::Result<()> {
     let l = TcpListener::bind(("127.0.0.1", port))?;
     println!("http://127.0.0.1:{port}");
+    let reviewer = Reviewer::start()?;
     for c in l.incoming() {
         if stop() {
             break;
         }
         match c {
             Ok(s) => {
-                if let Err(e) = handle(s, port) {
+                if let Err(e) = dispatch(s, port, Some(&reviewer)) {
                     eprintln!("{e}")
                 }
             }
