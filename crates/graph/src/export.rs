@@ -35,9 +35,7 @@ pub fn render(graph: &GraphResponse, format: &str) -> Result<(String, String), S
     let info = format!("{schema} {hash} case={case} truncated={truncated} synthetic={synthetic}");
     match format {
         "json" => {
-            out = format!(
-                r#"{{"schema":"{schema}","graph_sha256":"{hash}","graph":{json}}}"#
-            );
+            out = format!(r#"{{"schema":"{schema}","graph_sha256":"{hash}","graph":{json}}}"#);
         }
         "csv" => {
             out.push_str("schema,graph_sha256,case,truncated,synthetic,type,record_json\r\n");
