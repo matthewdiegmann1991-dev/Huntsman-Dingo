@@ -15,7 +15,7 @@ fi
 
 [[ "$(uname -m)" == aarch64 && "$EUID" != 0 ]] || fail 'Rootless Android AArch64 required'
 [[ "${PREFIX:-}" == /data/data/com.termux/files/usr ]] || fail 'Termux prefix required'
-for x in git cargo rustc clang pkg-config curl setsid nohup ps sha256sum mktemp install cmp getprop ln readlink; do
+for x in git cargo rustc clang pkg-config curl flock setsid nohup ps sha256sum mktemp install cmp getprop ln readlink; do
   command -v "$x" >/dev/null || fail "Missing prerequisite: $x"
 done
 [[ -n "$(getprop ro.build.version.release)" ]] || fail 'Android runtime not detected'
@@ -44,11 +44,6 @@ verify_source() {
 }
 
 verify_source
-export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
-cargo test --workspace --locked
-cargo build --workspace --locked --release
-verify_source
-
 install_home=$HOME
 if [[ "$mode" == staging ]]; then
   install_home="$(mktemp -d "$HOME/huntsman-installer-stage.XXXXXX")"
@@ -61,14 +56,68 @@ if [[ -e "$entry" || -L "$entry" ]]; then
   [[ -L "$entry" && "$(readlink "$entry")" == huntsman-service ]] ||
     fail "Existing command preserved: $entry. Choose a separate location for that command before retrying."
 fi
+export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
+cargo test --workspace --locked
+cargo build --workspace --locked --release
+verify_source
+
+exec 8>"$dest/.huntsman-install.lock"
+flock -w 30 8 || fail 'Another installation is in progress'
 files=(huntsman-dingo manifest-compare hse-node doctor dingo_ui huntsman-service)
+# Prepare and check every artifact before touching an existing installation.
+stage="$(mktemp -d "$dest/.huntsman-stage.XXXXXX")"
+trap 'rm -rf -- "$stage"' EXIT
 for name in "${files[@]}"; do
   src="target/release/$name"
   [[ "$name" != huntsman-service ]] || src=scripts/huntsman-service.sh
-  install -m 700 "$src" "$dest/$name"
-  cmp -s "$src" "$dest/$name" || fail "Installed bytes differ: $name"
+  install -m 700 "$src" "$stage/$name"
+  cmp -s "$src" "$stage/$name" || fail "Installed bytes differ: $name"
 done
-[[ -L "$entry" ]] || ln -sT huntsman-service "$entry"
+"$stage/huntsman-dingo" status >/dev/null
+verify_source
+# Keep previous files on the same filesystem until health and receipt checks pass.
+mkdir "$stage/old"
+for name in "${files[@]}"; do
+  if [[ -e "$dest/$name" || -L "$dest/$name" ]]; then
+    [[ -f "$dest/$name" || -L "$dest/$name" ]] || fail "Unexpected destination: $name"
+    cp -a -- "$dest/$name" "$stage/old/$name"
+  fi
+done
+receipt=''
+sha_file=''
+linked=0
+replaced=()
+finish_install() {
+  local rc=$? name failed=0
+  trap - EXIT
+  if ((rc != 0)); then
+    if ((linked)); then rm -f -- "$entry" || failed=1; fi
+    for name in "${replaced[@]}"; do
+      if [[ -e "$stage/old/$name" || -L "$stage/old/$name" ]]; then
+        mv -fT -- "$stage/old/$name" "$dest/$name" || failed=1
+      else
+        rm -f -- "$dest/$name" || failed=1
+      fi
+    done
+  fi
+  if [[ -n "$sha_file" ]]; then rm -f -- "$sha_file" || :; fi
+  if [[ -n "$receipt" ]]; then rm -f -- "$receipt" || :; fi
+  if ((failed)); then
+    echo "Rollback incomplete. Previous files retained in $stage/old" >&2
+  else
+    rm -rf -- "$stage"
+  fi
+  exit "$rc"
+}
+trap finish_install EXIT
+for name in "${files[@]}"; do
+  replaced+=("$name")
+  mv -fT -- "$stage/$name" "$dest/$name"
+done
+if [[ ! -L "$entry" ]]; then
+  ln -sT huntsman-service "$entry"
+  linked=1
+fi
 [[ "$entry" -ef "$dest/huntsman-service" && -x "$entry" ]] || fail 'Invalid huntsman entrypoint'
 "$dest/huntsman-dingo" status >/dev/null
 
@@ -83,12 +132,29 @@ fi
 state="$HOME/.local/state/huntsman-dingo"
 mkdir -p "$state"
 receipt="$(mktemp "$state/.installed-receipt.XXXXXX")"
-trap 'rm -f -- "$receipt"' EXIT
+sha_file="$(mktemp "$state/.installed-github-sha.XXXXXX")"
+printf '%s\n' "$head" > "$sha_file"
 (
   printf '%s\n' "$head"
   cd "$dest"
   sha256sum "${files[@]}"
 ) > "$receipt"
-mv -f -- "$receipt" "$state/installed-receipt"
-printf '%s\n' "$head" > "$state/installed-github-sha"
+for name in installed-receipt installed-github-sha; do
+  [[ ! -d "$state/$name" ]] || fail "Invalid receipt path: $name"
+done
+if [[ -f "$state/installed-receipt" ]]; then
+  cp -a "$state/installed-receipt" "$receipt.previous"
+fi
+mv -fT -- "$receipt" "$state/installed-receipt"
+if ! mv -fT -- "$sha_file" "$state/installed-github-sha"; then
+  if [[ -f "$receipt.previous" ]]; then
+    mv -fT -- "$receipt.previous" "$state/installed-receipt"
+  else
+    rm -f -- "$state/installed-receipt"
+  fi
+  fail 'Could not update installation SHA'
+fi
+rm -f -- "$receipt.previous" || :
+trap - EXIT
+rm -rf -- "$stage"
 printf 'INSTALLED_GITHUB_MAIN=%s\n' "$head"
