@@ -32,6 +32,10 @@ The workspace has one root `Cargo.lock` and shared dependency declarations. Rele
 
 The command prints the dashboard URL after checking the managed process and HTTP status. With `termux-open-url` unavailable, open the printed address manually. Exit 4 means the browser launcher failed and the dashboard remains running. Use `open 8081` for a separate port. Both commands share the same service manager and state. The installer preserves an unrelated existing `~/.local/bin/huntsman` and reports the conflict.
 
+Startup and shutdown use `flock` to serialise service changes. The launcher closes the lock before handing off to the browser. Both the native candidate gate and the installer check for `flock`.
+
+The installer stages and checks all six artifacts before replacing installed files. It retains the previous copies during deployment for rollback on ordinary command failures. A forced process kill or power loss can still interrupt replacement. Run the installed verification after an upgrade.
+
 The original start command remains available:
 
 ```sh
