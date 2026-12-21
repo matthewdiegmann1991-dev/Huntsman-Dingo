@@ -57,7 +57,13 @@ pub fn verify(db: &Connection, seq: i64) -> Result<bool> {
         let json: String = r.get(3)?;
         let metadata: String = r.get(4)?;
         let raw = raw.try_into().map_err(|_| Error::InvalidQuery)?;
-        Ok(Record::matches(raw, &body, &seal, &json, metadata.as_bytes()))
+        Ok(Record::matches(
+            raw,
+            &body,
+            &seal,
+            &json,
+            metadata.as_bytes(),
+        ))
     })
 }
 
