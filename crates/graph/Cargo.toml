@@ -1,0 +1,14 @@
+[package]
+name = "graph"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.87"
+
+[dependencies]
+db = { path = "../db" }
+domain = { path = "../domain" }
+rusqlite.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
+
+[lints]
+workspace = true

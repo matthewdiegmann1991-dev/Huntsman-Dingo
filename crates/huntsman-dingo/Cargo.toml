@@ -4,6 +4,11 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.87"
 [dependencies]
+graph = { path = "../graph" }
+geo = { path = "../geo" }
+engine = { path = "../engine" }
+sources = { path = "../sources" }
+importers = { path = "../importers" }
 rusqlite.workspace = true
 domain = { path = "../domain" }
 db = { path = "../db" }

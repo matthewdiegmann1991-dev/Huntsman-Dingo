@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+pub mod investigations;
+
 use evidence::Record;
 use rusqlite::{Connection, Error, Result, params};
 

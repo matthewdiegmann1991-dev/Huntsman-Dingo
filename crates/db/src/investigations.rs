@@ -1,0 +1,166 @@
+#![forbid(unsafe_code)]
+
+use std::{env, fs, io, path::Path, time::Duration};
+
+use rusqlite::{Connection, OpenFlags};
+use serde::Serialize;
+
+#[derive(Serialize)]
+pub(crate) struct Investigation {
+    id: i64,
+    title: String,
+}
+
+pub fn with_db<T>(
+    write: bool,
+    action: impl FnOnce(&Connection) -> rusqlite::Result<T>,
+) -> io::Result<T> {
+    let value = env::var_os("HUNTSMAN_INVESTIGATIONS_DB").ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            "HUNTSMAN_INVESTIGATIONS_DB is not set",
+        )
+    })?;
+    with_path(Path::new(&value), write, action)
+}
+
+fn with_path<T>(
+    path: &Path,
+    write: bool,
+    action: impl FnOnce(&Connection) -> rusqlite::Result<T>,
+) -> io::Result<T> {
+    let parent = path
+        .parent()
+        .filter(|_| path.is_absolute() && path.file_name().is_some())
+        .ok_or_else(|| io::Error::other("expected an absolute database file path"))?;
+    let meta = fs::symlink_metadata(parent)?;
+    if !meta.is_dir() {
+        return Err(io::Error::other("database parent must be a directory"));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if meta.permissions().mode() & 0o077 != 0 {
+            return Err(io::Error::other(
+                "use a private database directory (mode 0700)",
+            ));
+        }
+    }
+    match fs::symlink_metadata(path) {
+        Ok(meta) if !meta.is_file() => {
+            return Err(io::Error::other("database must be a regular file"));
+        }
+        Ok(_) => (),
+        Err(error) if write && error.kind() == io::ErrorKind::NotFound => (),
+        Err(error) => return Err(error),
+    }
+    let flags = if write {
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE
+    } else {
+        OpenFlags::SQLITE_OPEN_READ_ONLY
+    };
+    let connection = Connection::open_with_flags(path, flags).map_err(io::Error::other)?;
+    connection
+        .busy_timeout(Duration::from_millis(250))
+        .map_err(io::Error::other)?;
+    if write {
+        crate::configure(&connection).map_err(io::Error::other)?;
+    }
+    action(&connection).map_err(io::Error::other)
+}
+
+fn title_is_valid(title: &str) -> bool {
+    !title.is_empty() && title.len() <= 160 && !title.chars().any(char::is_control)
+}
+
+fn insert(connection: &Connection, title: &str) -> rusqlite::Result<i64> {
+    connection.execute_batch(
+        "CREATE TABLE IF NOT EXISTS investigations (
+            id INTEGER PRIMARY KEY,
+            title TEXT NOT NULL CHECK(length(CAST(title AS BLOB)) BETWEEN 1 AND 160)
+        );",
+    )?;
+    connection.execute("INSERT INTO investigations (title) VALUES (?1)", [title])?;
+    Ok(connection.last_insert_rowid())
+}
+
+fn recent(connection: &Connection) -> rusqlite::Result<Vec<Investigation>> {
+    let mut query =
+        connection.prepare("SELECT id, title FROM investigations ORDER BY id DESC LIMIT 100")?;
+    let rows = query.query_map([], |row| {
+        Ok(Investigation {
+            id: row.get(0)?,
+            title: row.get(1)?,
+        })
+    })?;
+    rows.collect()
+}
+
+pub fn create(input: &str) -> io::Result<i64> {
+    let title = input.trim();
+    if !title_is_valid(title) {
+        return Err(io::Error::other(
+            "title must be 1–160 bytes without control characters",
+        ));
+    }
+    with_db(true, |connection| insert(connection, title))
+}
+
+pub fn list_json() -> io::Result<Option<String>> {
+    if env::var_os("HUNTSMAN_INVESTIGATIONS_DB").is_none() {
+        return Ok(None);
+    }
+    let rows = with_db(false, recent)?;
+    serde_json::to_string(&rows)
+        .map(Some)
+        .map_err(io::Error::other)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_title_and_bounds_storage_input() {
+        assert!(title_is_valid("Synthetic case"));
+        assert!(!title_is_valid(""));
+        assert!(!title_is_valid("Synthetic\ncase"));
+        assert!(!title_is_valid(&"é".repeat(81)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn persists_a_case_after_reopening_the_database_read_only()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use std::{os::unix::fs::DirBuilderExt, time::SystemTime};
+
+        let nonce = SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos();
+        let dir = env::temp_dir().join(format!("dingo-cases-{}-{nonce}", std::process::id()));
+        fs::DirBuilder::new().mode(0o700).create(&dir)?;
+        let path = dir.join("cases.sqlite3");
+        let id = with_path(&path, true, |db| insert(db, "Synthetic restart fixture"))?;
+        let rows = with_path(&path, false, recent)?;
+        fs::remove_dir_all(dir)?;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, id);
+        assert_eq!(rows[0].title, "Synthetic restart fixture");
+        Ok(())
+    }
+
+    #[test]
+    fn returns_at_most_the_latest_100_cases() -> Result<(), Box<dyn std::error::Error>> {
+        let first = Connection::open_in_memory()?;
+        assert!(recent(&first).is_err());
+        assert_eq!(insert(&first, "Synthetic case")?, 1);
+        for _ in 0..100 {
+            insert(&first, "Fixture")?;
+        }
+        let cases = recent(&first)?;
+        assert_eq!(cases.len(), 100);
+        assert_eq!(cases[0].id, 101);
+        assert_eq!(cases[99].id, 2);
+        Ok(())
+    }
+}
