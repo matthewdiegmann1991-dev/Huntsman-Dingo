@@ -105,7 +105,11 @@ fn loopback_owned_import_peak() -> Result<()> {
         .split_whitespace();
     let peak: u64 = fields.next().ok_or("missing RSS")?.parse()?;
     assert_eq!(fields.next(), Some("kB"));
-    println!("OWNED_ROWS=2048 PEAK_KIB={peak} OS={}", std::env::consts::OS);
+    writeln!(
+        std::io::stderr(),
+        "OWNED_ROWS=2048 PEAK_KIB={peak} OS={}",
+        std::env::consts::OS
+    )?;
     assert!((1..=131072).contains(&peak));
     Ok(())
 }
