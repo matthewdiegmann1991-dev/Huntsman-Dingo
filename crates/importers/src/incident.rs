@@ -1033,7 +1033,7 @@ fn page(db: &Connection, id: i64, bytes: &[u8]) -> rusqlite::Result<Stats> {
 
 fn atomic_page(db: &Connection, id: i64, bytes: &[u8]) -> rusqlite::Result<Stats> {
     db.execute_batch("PRAGMA foreign_keys=ON;")?;
-    let tx = db.unchecked_transaction()?;
+    let tx = db::begin_write(db)?;
     let stats = page(&tx, id, bytes)?;
     tx.commit()?;
     Ok(stats)
@@ -1047,7 +1047,7 @@ fn upload_batch(db: &Connection, id: i64, bytes: &[u8], mode: &str) -> rusqlite:
         return Err(rusqlite::Error::InvalidQuery);
     }
     db.execute_batch("PRAGMA foreign_keys=ON;")?;
-    let tx = db.unchecked_transaction()?;
+    let tx = db::begin_write(db)?;
     let stats = match mode {
         "cef" => ingest::<Cef>(&tx, id, bytes),
         "ocsf" => ingest::<Ocsf>(&tx, id, bytes),
@@ -1088,7 +1088,7 @@ pub fn import(id: &str, mode: &str) -> Result<(), String> {
     }
     let stats = with_db(true, |db| {
         db.execute_batch("PRAGMA foreign_keys=ON;")?;
-        let tx = db.unchecked_transaction()?;
+        let tx = db::begin_write(db)?;
         let stats = match mode {
             "incident-import-cef" => ingest::<Cef>(&tx, id, io::stdin().lock()),
             "incident-import-ocsf" => ingest::<Ocsf>(&tx, id, io::stdin().lock()),

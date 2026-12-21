@@ -7,7 +7,7 @@ pub fn batch(db: &Connection, limit: usize) -> Result<usize> {
     if !(1..=64).contains(&limit) {
         return Err(Error::InvalidQuery);
     }
-    let tx = db.unchecked_transaction()?;
+    let tx = crate::begin_write(db)?;
     let sql = "SELECT seq FROM hd_review_v1 WHERE intact IS NULL ORDER BY seq LIMIT ?1";
     let ids = tx
         .prepare(sql)?

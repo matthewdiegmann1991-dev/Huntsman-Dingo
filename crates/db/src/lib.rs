@@ -6,6 +6,11 @@ pub mod review;
 use evidence::Record;
 use rusqlite::{Connection, Error, Result, params};
 
+/// Acquire the WAL writer slot before reading to avoid stale snapshot upgrades.
+pub fn begin_write(db: &Connection) -> Result<rusqlite::Transaction<'_>> {
+    rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
+}
+
 pub fn configure(db: &Connection) -> Result<()> {
     let mode: String = db.query_row("PRAGMA journal_mode=WAL", [], |r| r.get(0))?;
     if mode != "wal" {
