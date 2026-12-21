@@ -25,6 +25,12 @@ pub struct Job {
     pub next_backoff_secs: Option<u64>,
 }
 
+// One scheduler represents one finite batch. Keep exact deduplication until
+// the batch is dropped. Never evict a key that could still be in flight.
+const MAX_BATCH_KEYS: usize = 8192;
+const MAX_KEY_BYTES: usize = 512;
+const MAX_COMPONENT_BYTES: usize = 128;
+
 pub struct BoundedScheduler {
     capacity: usize,
     queue: VecDeque<Job>,
@@ -56,6 +62,12 @@ impl BoundedScheduler {
         if self.seen_keys.contains(key) {
             return Ok(false);
         }
+        if key.len() > MAX_KEY_BYTES || component.trim().len() > MAX_COMPONENT_BYTES {
+            return Err("job metadata exceeds byte limit");
+        }
+        if self.seen_keys.len() >= MAX_BATCH_KEYS {
+            return Err("batch key budget exhausted");
+        }
         if self.queue.len() >= self.capacity {
             return Err("queue at capacity (backpressure)");
         }
@@ -79,6 +91,15 @@ impl BoundedScheduler {
     }
 
     pub fn record_failure(&mut self, job: &mut Job, class: FailureClass, base_secs: u64) {
+        if job.state != JobState::Running
+            || job.idempotency_key.len() > MAX_KEY_BYTES
+            || job.component.len() > MAX_COMPONENT_BYTES
+            || !self.seen_keys.contains(&job.idempotency_key)
+        {
+            job.state = JobState::Quarantined;
+            job.next_backoff_secs = None;
+            return;
+        }
         match recovery_level_for(class) {
             RecoveryLevel::Level1Retry => {
                 if let Some(delay) =
@@ -86,10 +107,11 @@ impl BoundedScheduler {
                 {
                     job.state = JobState::Queued;
                     job.next_backoff_secs = Some(delay);
-                    if self.queue.len() < self.capacity {
+                    if self.queue.len() < self.capacity.min(MAX_BATCH_KEYS) {
                         self.queue.push_back(job.clone());
                     } else {
                         job.state = JobState::Quarantined;
+                        job.next_backoff_secs = None;
                     }
                 } else {
                     job.state = JobState::Failed;
@@ -191,5 +213,38 @@ mod tests {
         assert_eq!(j.state, JobState::Completed);
         BoundedScheduler::cancel(&mut j);
         assert_eq!(j.state, JobState::Cancelled);
+    }
+
+    #[test]
+    fn drained_queue_still_respects_batch_budget() -> Result<(), &'static str> {
+        let mut sched = BoundedScheduler::new(1)?;
+        for index in 0..MAX_BATCH_KEYS {
+            assert!(sched.enqueue(&index.to_string(), "local", 1)?);
+            let mut job = sched.start_next().ok_or("missing job")?;
+            BoundedScheduler::mark_complete(&mut job);
+        }
+        assert!(!sched.enqueue("0", "local", 1)?);
+        assert!(sched.enqueue("overflow", "local", 1).is_err());
+        assert_eq!(sched.seen_keys.len(), MAX_BATCH_KEYS);
+        assert_eq!(sched.queued_len(), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn metadata_limits_apply_before_storage_and_retry() -> Result<(), &'static str> {
+        let mut sched = BoundedScheduler::new(1)?;
+        let key = "k".repeat(MAX_KEY_BYTES);
+        let component = "c".repeat(MAX_COMPONENT_BYTES);
+        assert!(sched.enqueue(&format!("{key}x"), "local", 2).is_err());
+        assert!(sched.enqueue(&key, &format!("{component}x"), 2).is_err());
+        assert!(sched.seen_keys.is_empty());
+        assert!(sched.enqueue(&key, &component, 2)?);
+        let mut job = sched.start_next().ok_or("missing job")?;
+        job.component.push('x');
+        sched.record_failure(&mut job, FailureClass::Transient, 1);
+        assert_eq!(job.state, JobState::Quarantined);
+        assert_eq!(job.next_backoff_secs, None);
+        assert_eq!(sched.queued_len(), 0);
+        Ok(())
     }
 }
