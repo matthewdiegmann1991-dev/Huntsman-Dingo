@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod api;
+pub mod export;
 
 use domain::{ClaimState, TypedId};
 use std::collections::{HashMap, HashSet, VecDeque};

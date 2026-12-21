@@ -159,6 +159,7 @@ version = "0.1.0"
 dependencies = [
  "db",
  "domain",
+ "ring",
  "rusqlite",
  "serde_json",
 ]
