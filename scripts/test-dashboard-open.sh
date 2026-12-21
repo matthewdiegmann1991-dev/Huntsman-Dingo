@@ -18,6 +18,7 @@ curl() {
 }
 termux-open-url() {
   printf '%s\n' "$1" >> "$tmp/opened"
+  echo launcher-output
   return "${launcher_code:-0}"
 }
 run_service() ( source scripts/huntsman-service.sh "$@" )
@@ -36,7 +37,13 @@ expect_exit 0 open 08081
 [[ "$(cat "$tmp/out")" == http://127.0.0.1:8081/ ]]
 expect_exit 0 status
 expect_exit 0 start
-expect_exit 2 open 65536
+expect_exit 2 open 8080 ignored
+for invalid in '' 0 1023 65536 8080+1 -1 123456 abc; do
+  expect_exit 2 open "$invalid"
+  rc=0
+  bash scripts/verify-termux.sh "$invalid" >"$tmp/out" 2>"$tmp/err" || rc=$?
+  [[ "$rc" == 2 ]] && grep -q 'Invalid port' "$tmp/err" || exit 1
+done
 reply=0 expect_exit 1 open
 status_code=1 expect_exit 1 open
 launcher_code=1 expect_exit 4 open
