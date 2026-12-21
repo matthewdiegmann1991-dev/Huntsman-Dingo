@@ -901,6 +901,7 @@ fn stream<A: Adapter>(
         |_| Ok(()),
     )?;
     db.execute_batch(SCHEMA)?;
+    db::migrate(db)?;
     let mut stats = Stats::default();
     let mut accept = |bytes: &[u8]| -> rusqlite::Result<()> {
         if bytes.len() > LIMIT as usize {
@@ -927,6 +928,9 @@ fn stream<A: Adapter>(
              VALUES(?1,?2,?3,?4) ON CONFLICT DO NOTHING",
             params![case_id, A::PROVIDER, obs.incident, json],
         )?;
+        if count == 1 {
+            db::attest(db, bytes, &json)?;
+        }
         stats.inserted += count;
         stats.duplicates += 1 - count;
         Ok(())

@@ -63,6 +63,9 @@ fn with_path<T>(
     connection
         .busy_timeout(Duration::from_millis(250))
         .map_err(io::Error::other)?;
+    if write {
+        db::configure(&connection).map_err(io::Error::other)?;
+    }
     action(&connection).map_err(io::Error::other)
 }
 
