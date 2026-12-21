@@ -15,7 +15,7 @@ step() {
 [[ $# == 1 && $1 =~ ^[0-9a-f]{40}$ ]] || fail 'Pass the exact 40-character candidate commit SHA.'
 [[ "$(uname -m)" == aarch64 && "${PREFIX:-}" == /data/data/com.termux/files/usr && "$EUID" != 0 ]] ||
   fail 'Run in the rootless Android AArch64 Termux app.'
-for tool in git cargo rustc clang getprop date sha256sum; do
+for tool in git cargo rustc clang flock getprop date sha256sum; do
   command -v "$tool" >/dev/null || fail "Missing prerequisite: $tool"
 done
 android="$(getprop ro.build.version.release)"
@@ -58,6 +58,7 @@ step cargo clippy --locked --workspace --all-targets -- -D warnings
 step cargo test --locked --workspace
 step cargo build --locked --workspace --release
 step bash scripts/test-dashboard-open.sh
+step bash scripts/test-install-recovery.sh
 # Bind the candidate receipt to the exact native release executables.
 for binary in huntsman-dingo manifest-compare hse-node; do
   file="target/release/$binary"
