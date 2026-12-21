@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod investigations;
+pub mod review;
 
 use evidence::Record;
 use rusqlite::{Connection, Error, Result, params};
@@ -19,7 +20,8 @@ pub fn configure(db: &Connection) -> Result<()> {
 }
 
 pub fn migrate(db: &Connection) -> Result<()> {
-    db.execute_batch(include_str!("../../../migrations/001_evidence.sql"))
+    db.execute_batch(include_str!("../../../migrations/001_evidence.sql"))?;
+    db.execute_batch(include_str!("../../../migrations/002_review.sql"))
 }
 
 /// Bind the parsed input to an independently read observation in the same transaction.
@@ -41,6 +43,25 @@ pub fn attest(db: &Connection, input: &[u8], json: &str) -> Result<()> {
          (seq,valid_from,input_sha256,observation_sha256,seal_sha256)
          VALUES(?1,?2,?3,?4,?5)",
         params![seq, time, raw, body, seal],
+    )?;
+    db.execute(
+        "UPDATE hd_evidence_v1 SET confidence_score=json_extract(?2,'$.version.confidence')/100.0
+         WHERE seq=?1 AND json_type(?2,'$.version.confidence')='integer'
+         AND json_extract(?2,'$.version.confidence') BETWEEN 0 AND 100",
+        params![seq, json],
+    )?;
+    db.execute(
+        "UPDATE hd_evidence_v1 SET valid_to=?2 WHERE valid_to IS NULL AND valid_from<=?2
+         AND seq IN (
+           SELECT old.seq FROM hd_incident_v1 old JOIN hd_incident_v1 new
+           ON old.investigation=new.investigation AND old.provider=new.provider
+           AND old.incident=new.incident WHERE new.seq=?1 AND old.seq<new.seq
+           AND json_extract(old.observation,'$.scope.report') =
+               json_extract(new.observation,'$.scope.report')
+           AND json_extract(old.observation,'$.scope.revision') <
+               json_extract(new.observation,'$.scope.revision')
+         )",
+        params![seq, time],
     )?;
     Ok(())
 }
