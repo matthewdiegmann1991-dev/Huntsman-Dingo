@@ -28,6 +28,9 @@ binary="$HOME/.local/bin/huntsman-dingo"
 for name in huntsman-dingo manifest-compare hse-node; do
   [[ -x "$HOME/.local/bin/$name" ]] || { echo "Missing installed binary: $name" >&2; exit 5; }
 done
+entry="$HOME/.local/bin/huntsman"
+[[ -L "$entry" && -x "$entry" && "$entry" -ef "$HOME/.local/bin/huntsman-service" ]] ||
+  { echo 'Invalid huntsman entrypoint' >&2; exit 5; }
 receipt="$HOME/.local/state/huntsman-dingo/installed-receipt"
 [[ -f "$receipt" ]] || { echo 'Missing installation receipt; reinstall the verified revision first' >&2; exit 5; }
 recorded="$(cat -- "$receipt")"
