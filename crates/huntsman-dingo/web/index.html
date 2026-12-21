@@ -204,7 +204,11 @@
         </section>
         <section class="panel" id="entities">
           <h2>Entity relationships</h2>
-          <div class="empty">Graph visualization is not connected to a backend.</div>
+          <label>Case <input id="graph-case" type="number" min="1" value="1" inputmode="numeric"></label>
+          <button type="button" id="graph-load">Load graph</button>
+          <canvas id="case-map" width="720" height="720" style="width:100%;max-width:540px;display:block" aria-label="Case connections"></canvas>
+          <output id="graph-result" aria-live="polite"></output>
+          <details><summary>Relationships</summary><ol id="graph-rows"></ol></details>
         </section>
         <section class="panel" id="tools">
           <h2>Local tools</h2>
@@ -423,6 +427,57 @@
         this.disabled = false;
       }
     };
+
+    (() => {
+      const byId = id => document.getElementById(id);
+      const canvas = byId('case-map'), result = byId('graph-result'), ctx = canvas.getContext('2d');
+      const field = byId('graph-case'), rows = byId('graph-rows');
+      let points = [], revision = 0;
+      async function draw() {
+        const token = ++revision, id = field.value;
+        points = [];
+        rows.replaceChildren();
+        ctx.clearRect(0,0,720,720);
+        if (!/^[1-9][0-9]{0,17}$/.test(id)) { result.textContent = 'Enter a case number.'; return; }
+        try {
+          const r = await fetch('/api/graph?investigation_id=' + id, {cache:'no-store'});
+          if (!r.ok) throw Error();
+          const g = await r.json();
+          if (token !== revision) return;
+          if (String(g.investigation_id) !== id || g.is_synthetic) throw Error();
+          points = g.nodes.map((node,i) => {
+            const angle = i * 2.399963, distance = 305 * Math.sqrt(i / g.nodes.length);
+            return {...node,x:360+distance*Math.cos(angle),y:360+distance*Math.sin(angle)};
+          });
+          const index = new Map(points.map(n => [n.id,n]));
+          ctx.strokeStyle = '#65899b';
+          for (const edge of g.edges) {
+            const a=index.get(edge.source), b=index.get(edge.target);
+            if (!a || !b) continue;
+            ctx.beginPath(); ctx.moveTo(a.x,a.y); ctx.lineTo(b.x,b.y); ctx.stroke();
+            const li=document.createElement('li');
+            li.textContent=a.label+' → '+edge.relation+' → '+b.label;
+            rows.append(li);
+          }
+          for (const n of points) {
+            ctx.beginPath(); ctx.arc(n.x,n.y,points.length>80?8:16,0,Math.PI*2);
+            ctx.fillStyle='#159c9a'; ctx.fill();
+          }
+          result.textContent=points.length+' nodes · '+g.edges.length+' links'+(g.truncated?' · limited view':'')+' · Tap a node for details.';
+        } catch { if (token===revision) result.textContent='Case unavailable.'; }
+      }
+      canvas.onclick = e => {
+        const box=canvas.getBoundingClientRect();
+        const distance=n=>Math.hypot(n.x-(e.clientX-box.left)*720/box.width,n.y-(e.clientY-box.top)*720/box.height);
+        const n=points.slice().sort((a,b)=>distance(a)-distance(b))[0];
+        if(n && distance(n)<38) result.textContent=n.kind+' · '+n.label+' · '+n.source_tool;
+      };
+      byId('graph-load').onclick=draw;
+      field.onchange=draw;
+      window.addEventListener('online',draw);
+      window.addEventListener('pageshow',draw);
+      document.addEventListener('visibilitychange',()=>{if(!document.hidden) draw();});
+    })();
 
     async function refreshDashboard() {
       await Promise.all([refreshStatus(), refreshTools(), refreshInvestigations()]);

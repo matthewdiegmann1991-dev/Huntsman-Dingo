@@ -15,13 +15,8 @@ pub fn with_db<T>(
     write: bool,
     action: impl FnOnce(&Connection) -> rusqlite::Result<T>,
 ) -> io::Result<T> {
-    let value = env::var_os("HUNTSMAN_INVESTIGATIONS_DB").ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::NotFound,
-            "HUNTSMAN_INVESTIGATIONS_DB is not set",
-        )
-    })?;
-    with_path(Path::new(&value), write, action)
+    let path = install::database()?;
+    with_path(&path, write, action)
 }
 
 fn with_path<T>(
@@ -107,7 +102,7 @@ pub fn create(input: &str) -> io::Result<i64> {
 }
 
 pub fn list_json() -> io::Result<Option<String>> {
-    if env::var_os("HUNTSMAN_INVESTIGATIONS_DB").is_none() {
+    if env::var_os("HUNTSMAN_INVESTIGATIONS_DB").is_none() && !install::database()?.exists() {
         return Ok(None);
     }
     let rows = with_db(false, recent)?;

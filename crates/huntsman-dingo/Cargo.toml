@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.87"
 [dependencies]
+cli = { path = "../cli" }
 graph = { path = "../graph" }
 geo = { path = "../geo" }
 engine = { path = "../engine" }
