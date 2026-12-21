@@ -68,6 +68,17 @@ impl Record<Verified> {
 }
 
 impl Record<Sealed> {
+    pub fn matches(raw: [u8; 32], body: &[u8], seal: &[u8], json: &str, metadata: &[u8]) -> bool {
+        let record = Record::<Verified> {
+            raw,
+            body: hash(json.as_bytes()),
+            seal: [0; 32],
+            state: std::marker::PhantomData,
+        }
+        .seal(metadata);
+        record.body == body && record.seal == seal
+    }
+
     pub fn hashes(&self) -> (&[u8], &[u8], &[u8]) {
         (&self.raw, &self.body, &self.seal)
     }

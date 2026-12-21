@@ -111,5 +111,13 @@ fn loopback_owned_import_peak() -> Result<()> {
         std::env::consts::OS
     )?;
     assert!((1..=131072).contains(&peak));
+    drop(server);
+    let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY;
+    let reader = rusqlite::Connection::open_with_flags(&db, flags)?;
+    let mode: String = reader.query_row("PRAGMA journal_mode", [], |r| r.get(0))?;
+    assert_eq!(mode, "wal");
+    for seq in 1..=2048 {
+        assert!(db::verify(&reader, seq)?);
+    }
     Ok(())
 }

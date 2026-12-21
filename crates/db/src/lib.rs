@@ -43,6 +43,24 @@ pub fn attest(db: &Connection, input: &[u8], json: &str) -> Result<()> {
     Ok(())
 }
 
+/// Recompute one seal from the persisted observation and recorded input hash.
+/// This detects corruption, not a malicious rewrite of the entire database.
+pub fn verify(db: &Connection, seq: i64) -> Result<bool> {
+    let sql = "SELECT e.input_sha256,e.observation_sha256,e.seal_sha256,i.observation,
+               json_array(i.seq,i.investigation,i.provider,i.incident,i.acquired)
+               FROM hd_incident_v1 i JOIN hd_evidence_v1 e USING(seq)
+               WHERE i.seq=?1 AND e.valid_from=i.acquired";
+    db.query_row(sql, [seq], |r| {
+        let raw: Vec<u8> = r.get(0)?;
+        let body: Vec<u8> = r.get(1)?;
+        let seal: Vec<u8> = r.get(2)?;
+        let json: String = r.get(3)?;
+        let metadata: String = r.get(4)?;
+        let raw = raw.try_into().map_err(|_| Error::InvalidQuery)?;
+        Ok(Record::matches(raw, &body, &seal, &json, metadata.as_bytes()))
+    })
+}
+
 #[test]
 fn migration_and_readback() -> Result<()> {
     let db = Connection::open_in_memory()?;
@@ -59,5 +77,8 @@ fn migration_and_readback() -> Result<()> {
         r.get(0)
     })?;
     assert_eq!(size, 32);
+    assert!(verify(&db, 1)?);
+    db.execute("UPDATE hd_incident_v1 SET provider='changed'", [])?;
+    assert!(!verify(&db, 1)?);
     Ok(())
 }
