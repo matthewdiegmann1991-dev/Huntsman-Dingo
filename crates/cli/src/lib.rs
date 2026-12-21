@@ -131,6 +131,9 @@ pub fn run(a: &[String]) -> Result<(), String> {
             Ok(())
         }
         [c] if c == "doctor" => install::doctor(),
+        [c, flag] if c == "install" && flag == "--boot" => env::current_exe()
+            .and_then(|p| install::install(&p))
+            .and_then(|_| install::enable_boot()),
         [c] if c == "install" => env::current_exe().and_then(|p| install::install(&p)),
         [c, file] if c == "update" => install::install(Path::new(file)),
         [c] if c == "backup" => install::backup().map(|p| println!("{}", p.display())),
@@ -168,7 +171,7 @@ fn legacy(a: &[String]) -> Result<(), String> {
             }
             Ok(())
         }
-        _ => Err("usage: huntsman-dingo start | stop | status [--service] | doctor | install | backup | restore <filename> | update <trusted-local-binary> | export <case> <json|csv|dot|graphml> | serve [port] | resolve <hostname> | investigation-create <title> | incident-import-hibp <case-id> | incident-import-owned <case-id> | incident-import-catalogue <case-id> | incident-import-stix <case-id> | incident-import-page <case-id> | incident-import-ecs <case-id> | incident-import-cef <case-id> | incident-import-ocsf <case-id>".into()),
+        _ => Err("usage: huntsman-dingo start | stop | status [--service] | doctor | install [--boot] | backup | restore <filename> | update <trusted-local-binary> | export <case> <json|csv|dot|graphml> | serve [port] | resolve <hostname> | investigation-create <title> | incident-import-hibp <case-id> | incident-import-owned <case-id> | incident-import-catalogue <case-id> | incident-import-stix <case-id> | incident-import-page <case-id> | incident-import-ecs <case-id> | incident-import-cef <case-id> | incident-import-ocsf <case-id>".into()),
     }
 }
 #[cfg(test)]

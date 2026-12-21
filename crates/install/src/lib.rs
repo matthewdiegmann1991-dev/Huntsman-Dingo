@@ -80,6 +80,61 @@ impl Drop for Temp {
     }
 }
 
+fn identical(source: &Path, target: &Path) -> io::Result<bool> {
+    use std::io::Read;
+    let mut left = File::open(source)?;
+    let mut right = File::open(target)?;
+    let mut remaining = left.metadata()?.len();
+    if remaining != right.metadata()?.len() {
+        return Ok(false);
+    }
+    let mut a = [0; 16384];
+    let mut b = [0; 16384];
+    while remaining != 0 {
+        let n = remaining.min(a.len() as u64) as usize;
+        left.read_exact(&mut a[..n])?;
+        right.read_exact(&mut b[..n])?;
+        if a[..n] != b[..n] {
+            return Ok(false);
+        }
+        remaining -= n as u64;
+    }
+    Ok(true)
+}
+
+pub fn enable_boot() -> io::Result<()> {
+    use std::io::Write;
+    let home = PathBuf::from(env::var_os("HOME").ok_or(Error::other("missing HOME"))?);
+    let dir = home.join(".termux/boot");
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)?;
+    if !fs::symlink_metadata(&dir)?.is_dir() {
+        return Err(Error::other("expected a boot directory"));
+    }
+    let target = dir.join("90-huntsman-dingo");
+    let script = concat!(
+        "#!/data/data/com.termux/files/usr/bin/sh\n",
+        "exec \"$PREFIX/bin/huntsman-dingo\" start\n"
+    )
+    .as_bytes();
+    if target.try_exists()? {
+        let meta = fs::symlink_metadata(&target)?;
+        if meta.is_file() && meta.len() == script.len() as u64 && fs::read(&target)? == script {
+            return fs::set_permissions(target, fs::Permissions::from_mode(0o700));
+        }
+        return Err(Error::other("refusing to overwrite existing boot script"));
+    }
+    let mut file = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o700)
+        .open(target)?;
+    file.write_all(script)?;
+    file.sync_all()
+}
+
 pub fn install(source: &Path) -> io::Result<()> {
     let dir = root()?;
     let config = dir.join("credentials.env");
@@ -101,6 +156,14 @@ pub fn install(source: &Path) -> io::Result<()> {
         .mode(0o600)
         .open(&lock)?;
     let _lock = Temp(lock);
+    if target.try_exists()? {
+        if !fs::symlink_metadata(&target)?.is_file() {
+            return Err(Error::other("refusing to replace non-file"));
+        }
+        if identical(source, &target)? {
+            return check(&target);
+        }
+    }
     let tmp = bin.join(".huntsman-dingo.new");
     let mut file = OpenOptions::new()
         .create_new(true)

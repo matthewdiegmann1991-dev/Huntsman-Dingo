@@ -16,6 +16,7 @@ fn private_install_and_recovery() -> Result<(), Box<dyn std::error::Error>> {
         Command::new(exe)
             .args(args)
             .env("PREFIX", &root)
+            .env("HOME", &root)
             .env_remove("HUNTSMAN_INVESTIGATIONS_DB")
             .output()
     };
@@ -29,7 +30,20 @@ fn private_install_and_recovery() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(config.metadata()?.permissions().mode() & 0o777, 0o600);
     fs::write(&config, "LOCAL_TEST=1\n")?;
     assert_eq!(run(&["investigation-create", "Initial"])?, "1");
+    let boot = root.join(".termux/boot/90-huntsman-dingo");
+    assert!(!boot.exists());
+    let previous = root.join("bin/.huntsman-dingo.previous");
+    fs::write(&previous, b"previous")?;
     run(&["install"])?;
+    assert_eq!(fs::read(&previous)?, b"previous");
+    assert!(!boot.exists());
+    run(&["install", "--boot"])?;
+    run(&["install", "--boot"])?;
+    assert_eq!(boot.metadata()?.permissions().mode() & 0o777, 0o700);
+    fs::write(&boot, b"custom")?;
+    let conflict = command(&target, &["install", "--boot"])?;
+    assert!(!conflict.status.success());
+    assert_eq!(fs::read(&boot)?, b"custom");
     assert_eq!(fs::read_to_string(config)?, "LOCAL_TEST=1\n");
     let snapshot = run(&["backup"])?;
     let name = Path::new(&snapshot)

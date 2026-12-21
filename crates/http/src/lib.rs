@@ -55,11 +55,14 @@ fn http_status(response: &[u8]) -> Option<u16> {
     fields.next()?.parse().ok()
 }
 
-fn loopback_health(tool: &LocalTool) -> String {
+fn check_local(tool: &LocalTool) -> &'static str {
     let address = SocketAddr::from(([127, 0, 0, 1], tool.port));
-    let status = match TcpStream::connect_timeout(&address, PROBE_TIMEOUT) {
+    match TcpStream::connect_timeout(&address, PROBE_TIMEOUT) {
         Ok(mut stream) => {
-            let _ = stream.set_read_timeout(Some(PROBE_TIMEOUT));
+            let deadline = Instant::now() + PROBE_TIMEOUT;
+            if stream.set_write_timeout(Some(PROBE_TIMEOUT)).is_err() {
+                return "offline";
+            }
             let request = format!(
                 "GET {} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n\r\n",
                 tool.path, tool.port
@@ -68,10 +71,14 @@ fn loopback_health(tool: &LocalTool) -> String {
                 let mut response = [0u8; 256];
                 let mut n = 0;
                 while n < response.len() && !response[..n].windows(2).any(|pair| pair == b"\r\n") {
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() || stream.set_read_timeout(Some(remaining)).is_err() {
+                        return "offline";
+                    }
                     match stream.read(&mut response[n..]) {
                         Ok(0) => break,
                         Ok(read) => n += read,
-                        Err(_) => return tool_status(tool, "offline"),
+                        Err(_) => return "offline",
                     }
                 }
                 match http_status(&response[..n]) {
@@ -84,8 +91,7 @@ fn loopback_health(tool: &LocalTool) -> String {
             }
         }
         Err(_) => "offline",
-    };
-    tool_status(tool, status)
+    }
 }
 
 fn tool_status(tool: &LocalTool, status: &str) -> String {
@@ -100,7 +106,16 @@ fn local_tools(core_port: u16) -> String {
     tools.push(format!(
         "{{\"name\":\"HUNTSMAN-Dingo\",\"status\":\"ready\",\"url\":\"http://127.0.0.1:{core_port}/\"}}"
     ));
-    tools.extend(LOCAL_TOOLS.iter().map(loopback_health));
+    thread_local! {
+        static HEALTH: std::cell::RefCell<[engine::health::Health; 2]> = Default::default();
+    }
+    HEALTH.with(|cache| {
+        let mut entries = cache.borrow_mut();
+        for (tool, entry) in LOCAL_TOOLS.iter().zip(entries.iter_mut()) {
+            let status = entry.read(Instant::now(), || check_local(tool));
+            tools.push(tool_status(tool, status));
+        }
+    });
     format!("{{\"tools\":[{}]}}", tools.join(","))
 }
 fn case_request_allowed(request: &str, port: u16) -> bool {
