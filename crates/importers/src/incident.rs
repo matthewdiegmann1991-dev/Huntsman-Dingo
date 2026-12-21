@@ -888,6 +888,58 @@ fn ingest<A: Adapter>(
     stream::<A>(db, case_id, input, false)
 }
 
+// One batch has one case and provider. The JSON includes the incident ID.
+// A Bloom hit alone never suppresses an observation.
+#[derive(Default)]
+struct RecentRows {
+    bits: [u64; 32],
+    rows: std::collections::VecDeque<String>,
+}
+
+impl RecentRows {
+    fn duplicate(&mut self, json: &str) -> bool {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        if json.len() > 2048 {
+            return false;
+        }
+        let mut h = DefaultHasher::new();
+        json.hash(&mut h);
+        let hash = h.finish();
+        let mut hit = true;
+        for shift in [0, 16, 32] {
+            let bit = ((hash >> shift) & 2047) as usize;
+            let word = &mut self.bits[bit / 64];
+            let mask = 1_u64 << (bit % 64);
+            hit &= *word & mask != 0;
+            *word |= mask;
+        }
+        if hit && self.rows.iter().any(|row| row == json) {
+            return true;
+        }
+        if self.rows.len() == 64 {
+            self.rows.pop_front();
+        }
+        self.rows.push_back(json.to_owned());
+        false
+    }
+}
+
+#[test]
+fn bloom_collisions_fall_through_to_storage() {
+    let mut cache = RecentRows {
+        bits: [u64::MAX; 32],
+        rows: Default::default(),
+    };
+    assert!(!cache.duplicate("first"));
+    assert!(cache.duplicate("first"));
+    for n in 0..64 {
+        assert!(!cache.duplicate(&n.to_string()));
+    }
+    assert!(!cache.duplicate("first"));
+    assert!(!cache.duplicate(&"x".repeat(2049)));
+    assert_eq!(cache.rows.len(), 64);
+}
+
 fn stream<A: Adapter>(
     db: &Connection,
     case_id: i64,
@@ -903,6 +955,7 @@ fn stream<A: Adapter>(
     db.execute_batch(SCHEMA)?;
     db::migrate(db)?;
     let mut stats = Stats::default();
+    let mut recent = RecentRows::default();
     let mut accept = |bytes: &[u8]| -> rusqlite::Result<()> {
         if bytes.len() > LIMIT as usize {
             stats.rejected += 1;
@@ -923,6 +976,10 @@ fn stream<A: Adapter>(
         };
         stats.ignored_fields += obs.ignored_fields;
         let json = serde_json::to_string(&obs).map_err(|_| rusqlite::Error::InvalidQuery)?;
+        if recent.duplicate(&json) {
+            stats.duplicates += 1;
+            return Ok(());
+        }
         let count = db.execute(
             "INSERT INTO hd_incident_v1(investigation,provider,incident,observation)
              VALUES(?1,?2,?3,?4) ON CONFLICT DO NOTHING",
