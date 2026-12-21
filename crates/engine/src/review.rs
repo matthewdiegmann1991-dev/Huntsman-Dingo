@@ -15,7 +15,10 @@ impl Reviewer {
     pub fn start() -> io::Result<Self> {
         Self::spawn(|limit| {
             db::investigations::with_db(true, |conn| {
-                if !conn.table_exists(None, "hd_review_v1")? {
+                let sql = "SELECT EXISTS(SELECT 1 FROM sqlite_schema
+                           WHERE type='table' AND name='hd_review_v1')";
+                let ready: bool = conn.query_row(sql, [], |r| r.get(0))?;
+                if !ready {
                     return Ok(0);
                 }
                 db::review::batch(conn, limit)
@@ -69,6 +72,7 @@ fn rss_kib() -> Option<u64> {
         .split_whitespace()
         .next()?
         .parse()
+        .ok()
 }
 
 fn drain(rx: Receiver<()>, mut task: impl FnMut(usize) -> io::Result<usize>) {
