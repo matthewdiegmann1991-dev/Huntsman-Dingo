@@ -47,9 +47,8 @@ fn resume_and_detect_change() -> Result<()> {
     )?;
     crate::migrate(&db)?;
     for n in 1..=3 {
-        let json = format!(
-            r#"{{"scope":{{"report":"a","revision":{n}}},"version":{{"confidence":75}}}}"#
-        );
+        let json =
+            format!(r#"{{"scope":{{"report":"a","revision":{n}}},"version":{{"confidence":75}}}}"#);
         db.execute(
             "INSERT INTO hd_incident_v1 VALUES(?1,1,'local','id',?1,?2)",
             params![n, json],

@@ -63,6 +63,19 @@ pub fn attest(db: &Connection, input: &[u8], json: &str) -> Result<()> {
          )",
         params![seq, time],
     )?;
+    // A late older revision was already superseded when it arrived.
+    db.execute(
+        "UPDATE hd_evidence_v1 SET valid_to=valid_from WHERE seq=?1 AND EXISTS (
+           SELECT 1 FROM hd_incident_v1 old JOIN hd_incident_v1 new
+           ON old.investigation=new.investigation AND old.provider=new.provider
+           AND old.incident=new.incident WHERE new.seq=?1 AND old.seq<new.seq
+           AND json_extract(old.observation,'$.scope.report') =
+               json_extract(new.observation,'$.scope.report')
+           AND json_extract(old.observation,'$.scope.revision') >
+               json_extract(new.observation,'$.scope.revision')
+         )",
+        [seq],
+    )?;
     Ok(())
 }
 
