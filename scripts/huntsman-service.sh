@@ -103,8 +103,15 @@ start_named() {
 
   echo "START_FAILED service=$name log=$logfile" >&2
   kill "$pid" 2>/dev/null || :
-  wait "$pid" 2>/dev/null || :
-  rm -f "$pidfile"
+  for _ in {1..20}; do
+    if ! kill -0 "$pid" 2>/dev/null; then
+      wait "$pid" 2>/dev/null || :
+      rm -f "$pidfile"
+      return 1
+    fi
+    sleep 0.1
+  done
+  echo "START_CLEANUP_TIMEOUT service=$name pid=$pid" >&2
   return 1
 }
 
