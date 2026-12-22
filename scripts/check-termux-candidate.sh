@@ -1,6 +1,8 @@
 #!/data/data/com.termux/files/usr/bin/bash
 # Validate a prospective revision without installing it or moving any Git ref.
 set -euo pipefail
+umask 077
+export CARGO_NET_OFFLINE=true
 
 fail() { printf 'BLOCKED: %s\n' "$*" >&2; exit 2; }
 stamp() { TZ=Australia/Brisbane date +%Y-%m-%dT%H:%M:%S%z; }
@@ -52,11 +54,11 @@ printf '%s CARGO_BUILD_JOBS=%q RUST_TEST_THREADS=%q\n' \
 step rustc --version
 step cargo --version
 step cargo fmt --all -- --check
-step cargo metadata --locked --format-version 1 >/dev/null
-step cargo check --locked --workspace --all-targets
-step cargo clippy --locked --workspace --all-targets -- -D warnings
-step cargo test --locked --workspace
-step cargo build --locked --workspace --release
+step cargo metadata --locked --offline --format-version 1 >/dev/null
+step cargo check --locked --offline --workspace --all-targets
+step cargo clippy --locked --offline --workspace --all-targets -- -D warnings
+step cargo test --locked --offline --workspace
+step cargo build --locked --offline --workspace --release
 # Bind the candidate receipt to the exact native release executables.
 for binary in huntsman-dingo manifest-compare hse-node; do
   file="target/release/$binary"
