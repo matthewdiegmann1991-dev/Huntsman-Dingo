@@ -20,10 +20,25 @@ fi
 root="$(git rev-parse --show-toplevel)"
 [[ "$(git -C "$root" remote get-url origin)" == "$repo" ]]
 [[ -z "$(git -C "$root" status --porcelain)" ]] || { echo "Verification requires a clean checkout" >&2; exit 4; }
-remote="$(git ls-remote "$repo" refs/heads/main | cut -f1)"
-[[ "$remote" == "$(git -C "$root" rev-parse HEAD)" ]]
+mode="${HUNTSMAN_VERIFY_MODE:-online}"
+[[ "$mode" == online || "$mode" == offline ]] || {
+  echo "BLOCKED: HUNTSMAN_VERIFY_MODE must be online or offline" >&2
+  exit 3
+}
+local_head="$(git -C "$root" rev-parse HEAD)"
 installed="$(cat "$HOME/.local/state/huntsman-dingo/installed-github-sha")"
-[[ "$installed" == "$remote" ]]
+[[ "$installed" =~ ^[0-9a-f]{40}$ && "$installed" == "$local_head" ]] || {
+  echo "FAIL: installed revision does not match local source HEAD" >&2
+  exit 5
+}
+remote="$local_head"
+if [[ "$mode" == online ]]; then
+  remote="$(git ls-remote --exit-code "$repo" refs/heads/main | cut -f1)"
+  [[ "$remote" == "$local_head" ]] || {
+    echo "FAIL: installed revision differs from published GitHub main" >&2
+    exit 5
+  }
+fi
 binary="$HOME/.local/bin/huntsman-dingo"
 for name in huntsman-dingo manifest-compare hse-node; do
   [[ -x "$HOME/.local/bin/$name" ]] || { echo "Missing installed binary: $name" >&2; exit 5; }
@@ -102,4 +117,4 @@ peak="$(LC_ALL=C awk '$1 == "VmHWM:" && $2 ~ /^[0-9]+$/ && $3 == "kB" { print $2
 [[ "$peak" =~ ^[1-9][0-9]{0,8}$ ]] || { echo 'BLOCKED: kernel peak RSS unavailable' >&2; exit 7; }
 printf 'SMOKE_PEAK_RSS_KIB=%s LIMIT_KIB=131072\n' "$peak"
 ((10#$peak <= 131072)) || { echo 'FAIL: peak RSS exceeded 128 MiB during smoke' >&2; exit 7; }
-printf 'HTTP_SMOKE_PASS Android=%s arch=%s github=%s port=%s; Chrome and sustained load not tested\n' "$(getprop ro.build.version.release)" "$(uname -m)" "$remote" "$port"
+printf 'HTTP_SMOKE_PASS Android=%s arch=%s revision=%s verification_mode=%s port=%s; Chrome and sustained load not tested\n' "$(getprop ro.build.version.release)" "$(uname -m)" "$remote" "$mode" "$port"
