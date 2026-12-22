@@ -1,0 +1,31 @@
+name: Verified complete source archive
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  source-archive:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Create and verify tracked-source ZIP
+        run: |
+          set -euo pipefail
+          python3 scripts/archive-verified-source.py --repo . --ref "$GITHUB_SHA" --output "$RUNNER_TEMP/HUNTSMAN-DINGO-$GITHUB_SHA.zip"
+          sha256sum "$RUNNER_TEMP/HUNTSMAN-DINGO-$GITHUB_SHA.zip" | tee "$RUNNER_TEMP/SHA256SUMS.txt"
+      - name: Publish verified ZIP and checksum
+        uses: actions/upload-artifact@v4
+        with:
+          name: huntsman-dingo-source-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/HUNTSMAN-DINGO-${{ github.sha }}.zip
+            ${{ runner.temp }}/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30
