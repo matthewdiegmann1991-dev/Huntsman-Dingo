@@ -25,7 +25,10 @@ pkg-config --exists sqlite3 || fail 'SQLite development files missing; run: pkg 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
 [[ "$root" -ef "$(git rev-parse --show-toplevel)" ]] || fail 'Installer is outside the workspace'
-[[ "$(git remote get-url origin)" == "$repo" ]] || fail 'Origin must be canonical Huntsman-Dingo'
+case "$(git remote get-url origin)" in
+  "$repo"|https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo|git@github.com:matthewdiegmann1991-dev/Huntsman-Dingo.git) ;;
+  *) fail 'Origin must be canonical Huntsman-Dingo' ;;
+esac
 head="$(git rev-parse --verify HEAD)"
 
 verify_source() {
