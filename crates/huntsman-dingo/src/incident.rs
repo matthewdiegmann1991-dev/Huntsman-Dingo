@@ -1227,10 +1227,10 @@ mod tests {
             (stats.inserted, stats.duplicates, stats.rejected),
             (1, 2, 1)
         );
-        let record = serde_json::json!(Owned::parse(json.as_bytes()).unwrap());
+        let record = serde_json::json!(Owned::parse(json.as_bytes()).map_err(|_| rusqlite::Error::InvalidQuery)?);
         assert!(
             relationships(&record)
-                .unwrap()
+                .ok_or(rusqlite::Error::InvalidQuery)
                 .contains(&"service:Mail".to_owned())
         );
         assert!(Owned::parse(row.replace("Org", "a@b").as_bytes()).is_err());
@@ -1265,8 +1265,8 @@ mod tests {
         db.execute_batch("CREATE TABLE investigations(id INTEGER PRIMARY KEY); INSERT INTO investigations VALUES(1),(2);")?;
         let old = "owned-v1,I1,2024-01-01,Org,Mail,exposed,unknown,open,R1,1";
         let new = old.replace("open,R1,1", "resolved,R1,2");
-        let status = |row: &str| {
-            let item = serde_json::json!(Owned::parse(row.as_bytes()).unwrap());
+        let status = |row: &str| -> rusqlite::Result<&'static str> {
+            let item = serde_json::json!(Owned::parse(row.as_bytes()).map_err(|_| rusqlite::Error::InvalidQuery)?);
             assessment(&db, 1, Owned::PROVIDER, &item)
         };
         ingest::<Owned>(&db, 1, new.as_bytes())?;
@@ -1286,7 +1286,7 @@ mod tests {
         let db = Connection::open_in_memory()?;
         db.execute_batch("CREATE TABLE investigations(id INTEGER PRIMARY KEY); INSERT INTO investigations VALUES(1);")?;
         let row = r#"{"type":"incident","spec_version":"2.1","id":"incident--12345678-1234-4123-8123-123456789012","name":"private text","created":"2024-01-01T00:00:00.000Z","modified":"2024-01-02T00:00:00.000Z","confidence":72,"revoked":false}"#;
-        let item = serde_json::json!(Stix::parse(row.as_bytes()).unwrap());
+        let item = serde_json::json!(Stix::parse(row.as_bytes()).map_err(|_| rusqlite::Error::InvalidQuery)?);
         assert!(item.get("breach_date").is_none());
         assert!(!item.to_string().contains("private text"));
         for invalid in [
@@ -1304,7 +1304,7 @@ mod tests {
             assessment(&db, 1, Stix::PROVIDER, &item)?,
             "Historical report"
         );
-        let revoked = serde_json::json!(Stix::parse(next.as_bytes()).unwrap());
+        let revoked = serde_json::json!(Stix::parse(next.as_bytes()).map_err(|_| rusqlite::Error::InvalidQuery)?);
         assert_eq!(
             assessment(&db, 1, Stix::PROVIDER, &revoked)?,
             "Revoked report"
@@ -1360,7 +1360,7 @@ mod tests {
         );
         for version in ["8.11.0", "8.17.0", "9.0.0"] {
             let record =
-                serde_json::json!(Ecs::parse(log.replace("8.11.0", version).as_bytes()).unwrap());
+                serde_json::json!(Ecs::parse(log.replace("8.11.0", version).as_bytes()).map_err(|_| rusqlite::Error::InvalidQuery)?);
             assert_eq!(record["event"]["syslog"]["priority"], 34);
             assert_eq!(record["event"]["severity"], 0);
             assert_eq!(record["ignored_fields"], 2);
@@ -1488,7 +1488,7 @@ mod tests {
             (1, 1, 1)
         );
         let log = format!("<34>1 2024-01-01T00:00:01.000Z host app - - - {row}");
-        let item = serde_json::json!(Cef::parse(log.as_bytes()).unwrap());
+        let item = serde_json::json!(Cef::parse(log.as_bytes()).map_err(|_| rusqlite::Error::InvalidQuery)?);
         assert_eq!(item["source_event"]["receipt_ms"], 1704067200000_i64);
         assert_eq!(item["source_event"]["syslog"]["priority"], 34);
         assert!(!item.to_string().contains("Private"));
@@ -1511,7 +1511,7 @@ mod tests {
         let row = r#"{"metadata":{"version":"1.3.0","uid":"I1","product":{"vendor_name":"Example","name":"Agent"}},"category_uid":2,"class_uid":2005,"type_uid":200503,"activity_id":3,"status_id":5,"severity_id":4,"time":1704067200000,"is_suspected_breach":true,"finding_info_list":[{"uid":"F1","title":"private"}],"comment":"secret"}"#;
         let stats = upload_batch(&db, 1, row.as_bytes(), "ocsf")?;
         assert_eq!((stats.inserted, stats.ignored_fields), (1, 2));
-        let item = serde_json::json!(Ocsf::parse(row.as_bytes()).unwrap());
+        let item = serde_json::json!(Ocsf::parse(row.as_bytes()).map_err(|_| rusqlite::Error::InvalidQuery)?);
         assert_eq!(item["source_event"]["suspected"], true);
         assert_eq!(item["source_event"]["findings"][0], "F1");
         assert_eq!(
