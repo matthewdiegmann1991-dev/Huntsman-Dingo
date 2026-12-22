@@ -1,7 +1,7 @@
 //! Offline, provider-neutral OSINT evidence normalization.
 //! No network access, credentials, or persistence is performed here.
-use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 pub const MAX_OBSERVATIONS: usize = 256;
 pub const MAX_FIELD_BYTES: usize = 2048;
@@ -32,10 +32,25 @@ fn valid_field(s: &str) -> bool {
 }
 
 fn valid_source(s: &str) -> bool {
-    if !valid_field(s) || !s.starts_with("https://") { return false; }
-    let host = s.trim_start_matches("https://").split(['/', '?', '#']).next().unwrap_or("");
-    !host.is_empty() && !host.contains('@') && !host.contains(':')
-        && !host.starts_with('.') && host.contains('.')
+    if !valid_field(s) || !s.starts_with("https://") || s.chars().any(char::is_whitespace) {
+        return false;
+    }
+    let authority = s["https://".len()..]
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or("");
+    if authority.is_empty() || authority.len() > 253 || authority.contains(['@', ':', '%', '\\']) {
+        return false;
+    }
+    let labels: Vec<&str> = authority.split('.').collect();
+    labels.len() >= 2
+        && labels.iter().all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
 }
 
 pub fn normalize_json(input: &str) -> Result<Vec<EvidenceObservation>, EvidenceError> {
@@ -54,7 +69,7 @@ pub fn normalize_json(input: &str) -> Result<Vec<EvidenceObservation>, EvidenceE
         }
         row.provider = row.provider.trim().to_owned();
         row.value = row.value.trim().to_owned();
-        if unique.insert((row.provider.clone(), row.source_url.clone(), row.kind.clone(), row.value.clone())) {
+        if unique.insert((row.provider.clone(), row.source_url.clone(), row.observed_at.clone(), row.kind.clone(), row.value.clone())) {
             result.push(row);
         }
     }
@@ -77,6 +92,40 @@ mod tests {
         let input = r#"[{"provider":"x","source_url":"http://example.org","observed_at":"now","kind":"domain","value":"example.org"}]"#;
         assert_eq!(normalize_json(input), Err(EvidenceError::InvalidSource));
     }
+    #[test]
+    fn rejects_malformed_authorities() {
+        for source in [
+            "https://example.org@evil.org/",
+            "https://example.org:443/",
+            "https://bad_host.org/",
+            "https://example..org/",
+            "https://example.org\\\\evil.org/",
+            "https://example.org /",
+        ] {
+            let input = serde_json::json!([{
+                "provider": "rdap",
+                "source_url": source,
+                "observed_at": "2026-12-22T00:00:00Z",
+                "kind": "domain",
+                "value": "example.org"
+            }]);
+            assert_eq!(
+                normalize_json(&input.to_string()),
+                Err(EvidenceError::InvalidSource),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn retains_distinct_observation_times() {
+        let input = serde_json::json!([
+            {"provider":"rdap","source_url":"https://example.org/a","observed_at":"2026-12-21T00:00:00Z","kind":"domain","value":"example.org"},
+            {"provider":"rdap","source_url":"https://example.org/a","observed_at":"2026-12-22T00:00:00Z","kind":"domain","value":"example.org"}
+        ]);
+        assert_eq!(normalize_json(&input.to_string()).unwrap().len(), 2);
+    }
+
     #[test]
     fn rejects_unapproved_kinds() {
         let input = r#"[{"provider":"x","source_url":"https://example.org","observed_at":"now","kind":"password","value":"secret"}]"#;
