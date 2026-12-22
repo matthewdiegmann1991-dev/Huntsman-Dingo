@@ -39,7 +39,12 @@ fn valid_source(s: &str) -> bool {
         .split(['/', '?', '#'])
         .next()
         .unwrap_or("");
-    if authority.is_empty() || authority.len() > 253 || authority.chars().any(|c| matches!(c, '@' | ':' | '%' | '\\')) {
+    if authority.is_empty()
+        || authority.len() > 253
+        || authority
+            .chars()
+            .any(|c| matches!(c, '@' | ':' | '%' | '\\'))
+    {
         return false;
     }
     let labels: Vec<&str> = authority.split('.').collect();
@@ -54,22 +59,41 @@ fn valid_source(s: &str) -> bool {
 }
 
 pub fn normalize_json(input: &str) -> Result<Vec<EvidenceObservation>, EvidenceError> {
-    if input.len() > 1024 * 1024 { return Err(EvidenceError::TooMany); }
+    if input.len() > 1024 * 1024 {
+        return Err(EvidenceError::TooMany);
+    }
     let rows: Vec<EvidenceObservation> =
         serde_json::from_str(input).map_err(|_| EvidenceError::InvalidJson)?;
-    if rows.len() > MAX_OBSERVATIONS { return Err(EvidenceError::TooMany); }
+    if rows.len() > MAX_OBSERVATIONS {
+        return Err(EvidenceError::TooMany);
+    }
     let mut unique = BTreeSet::new();
     let mut result = Vec::new();
     for mut row in rows {
-        if !valid_field(&row.provider) || !valid_field(&row.observed_at)
-            || !valid_field(&row.value) { return Err(EvidenceError::InvalidField); }
-        if !valid_source(&row.source_url) { return Err(EvidenceError::InvalidSource); }
-        if !matches!(row.kind.as_str(), "domain" | "ip" | "asn" | "organisation" | "service" | "report") {
+        if !valid_field(&row.provider)
+            || !valid_field(&row.observed_at)
+            || !valid_field(&row.value)
+        {
+            return Err(EvidenceError::InvalidField);
+        }
+        if !valid_source(&row.source_url) {
+            return Err(EvidenceError::InvalidSource);
+        }
+        if !matches!(
+            row.kind.as_str(),
+            "domain" | "ip" | "asn" | "organisation" | "service" | "report"
+        ) {
             return Err(EvidenceError::UnsupportedKind);
         }
         row.provider = row.provider.trim().to_owned();
         row.value = row.value.trim().to_owned();
-        if unique.insert((row.provider.clone(), row.source_url.clone(), row.observed_at.clone(), row.kind.clone(), row.value.clone())) {
+        if unique.insert((
+            row.provider.clone(),
+            row.source_url.clone(),
+            row.observed_at.clone(),
+            row.kind.clone(),
+            row.value.clone(),
+        )) {
             result.push(row);
         }
     }
