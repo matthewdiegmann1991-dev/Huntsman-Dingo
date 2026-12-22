@@ -1,0 +1,147 @@
+{
+  "schema_version": 1,
+  "baseline": "300aeb707b714841d7a34c7111b0d8ed2a4e6efe",
+  "note": "Initial requirements inventory; statuses require source inspection and runtime validation.",
+  "features": [
+    {
+      "id": "F001",
+      "description": "Rust workspace",
+      "implementation_status": "UNKNOWN",
+      "verification_status": "NOT_TESTED",
+      "source_files": [],
+      "test_files": [],
+      "evidence": [],
+      "next_action": "Inventory actual implementation and acceptance tests"
+    },
+    {
+      "id": "F002",
+      "description": "CLI",
+      "implementation_status": "UNKNOWN",
+      "verification_status": "NOT_TESTED",
+      "source_files": [],
+      "test_files": [],
+      "evidence": [],
+      "next_action": "Inventory actual implementation and acceptance tests"
+    },
+    {
+      "id": "F003",
+      "description": "HTTP API",
+      "implementation_status": "UNKNOWN",
+      "verification_status": "NOT_TESTED",
+      "source_files": [],
+      "test_files": [],
+      "evidence": [],
+      "next_action": "Inventory actual implementation and acceptance tests"
+    },
+    {
+      "id": "F004",
+      "description": "Mobile Web UI",
+      "implementation_status": "UNKNOWN",
+      "verification_status": "NOT_TESTED",
+      "source_files": [],
+      "test_files": [],
+      "evidence": [],
+      "next_action": "Inventory actual implementation and acceptance tests"
+    },
+    {
+      "id": "F005",
+      "description": "OSINT module registry",
+      "implementation_status": "UNKNOWN",
+      "verification_status": "NOT_TESTED",
+      "source_files": [],
+      "test_files": [],
+      "evidence": [],
+      "next_action": "Inventory actual implementation and acceptance tests"
+    },
+    {
+      "id": "F006",
+      "description": "Scan orchestration",
+      "implementation_status": "UNKNOWN",
+      "verification_status": "NOT_TESTED",
+      "source_files": [],
+      "test_files": [],
+      "evidence": [],
+      "next_action": "Inventory actual implementation and acceptance tests"
+    },
+    {
+      "id": "F007",
+      "description": "SQLite evidence persistence",
+      "implementation_status": "UNKNOWN",
+      "verification_status": "NOT_TESTED",
+      "source_files": [],
+      "test_files": [],
+      "evidence": [],
+      "next_action": "Inventory actual implementation and acceptance tests"
+    },
+    {
+      "id": "F008",
+      "description": "Entity graph",
+      "implementation_status": "UNKNOWN",
+      "verification_status": "NOT_TESTED",
+      "source_files": [],
+      "test_files": [],
+      "evidence": [],
+      "next_action": "Inventory actual implementation and acceptance tests"
+    },
+    {
+      "id": "F009",
+      "description": "Transform engine",
+      "implementation_status": "UNKNOWN",
+      "verification_status": "NOT_TESTED",
+      "source_files": [],
+      "test_files": [],
+      "evidence": [],
+      "next_action": "Inventory actual implementation and acceptance tests"
+    },
+    {
+      "id": "F010",
+      "description": "Import and export",
+      "implementation_status": "UNKNOWN",
+      "verification_status": "NOT_TESTED",
+      "source_files": [],
+      "test_files": [],
+      "evidence": [],
+      "next_action": "Inventory actual implementation and acceptance tests"
+    },
+    {
+      "id": "F011",
+      "description": "Termux installation",
+      "implementation_status": "UNKNOWN",
+      "verification_status": "NOT_TESTED",
+      "source_files": [],
+      "test_files": [],
+      "evidence": [],
+      "next_action": "Inventory actual implementation and acceptance tests"
+    },
+    {
+      "id": "F012",
+      "description": "Physical Android acceptance",
+      "implementation_status": "UNKNOWN",
+      "verification_status": "NOT_TESTED",
+      "source_files": [],
+      "test_files": [],
+      "evidence": [],
+      "next_action": "Inventory actual implementation and acceptance tests"
+    },
+    {
+      "id": "F013",
+      "description": "SpiderFoot parity",
+      "implementation_status": "UNKNOWN",
+      "verification_status": "NOT_TESTED",
+      "source_files": [],
+      "test_files": [],
+      "evidence": [],
+      "next_action": "Inventory actual implementation and acceptance tests"
+    },
+    {
+      "id": "F014",
+      "description": "Maltego parity",
+      "implementation_status": "UNKNOWN",
+      "verification_status": "NOT_TESTED",
+      "source_files": [],
+      "test_files": [],
+      "evidence": [],
+      "next_action": "Inventory actual implementation and acceptance tests"
+    }
+  ]
+}
