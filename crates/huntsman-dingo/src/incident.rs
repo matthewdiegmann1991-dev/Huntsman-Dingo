@@ -1402,8 +1402,8 @@ mod tests {
         let nonce = SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)?
             .as_nanos();
-        let dir = std::env::temp_dir()
-            .join(format!("dingo-integration-{}-{nonce}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("dingo-integration-{}-{nonce}", std::process::id()));
         fs::DirBuilder::new().mode(0o700).create(&dir)?;
         let path = dir.join("fixture.sqlite3");
         let source = br#"{"Name":"Example","BreachDate":"2024-02-29","IsVerified":true,"DataClasses":["Names"]}"#;
@@ -1431,10 +1431,8 @@ mod tests {
         }
 
         {
-            let db = Connection::open_with_flags(
-                &path,
-                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-            )?;
+            let db =
+                Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
             let count: i64 = db.query_row(
                 "SELECT COUNT(*) FROM hd_incident_v1 WHERE investigation=1",
                 [],
@@ -1445,11 +1443,10 @@ mod tests {
                 .ok_or("missing reopened graph")?;
             assert!(!graph.is_synthetic);
             assert!(!graph.nodes.is_empty());
-            let title: String = db.query_row(
-                "SELECT title FROM investigations WHERE id=1",
-                [],
-                |row| row.get(0),
-            )?;
+            let title: String =
+                db.query_row("SELECT title FROM investigations WHERE id=1", [], |row| {
+                    row.get(0)
+                })?;
             assert_eq!(title, "Synthetic integration fixture");
         }
 
