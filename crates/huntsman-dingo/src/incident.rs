@@ -1393,6 +1393,70 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn disk_investigation_import_and_graph_survive_database_reopen()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use std::{fs, os::unix::fs::DirBuilderExt, time::SystemTime};
+
+        let nonce = SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos();
+        let dir = std::env::temp_dir()
+            .join(format!("dingo-integration-{}-{nonce}", std::process::id()));
+        fs::DirBuilder::new().mode(0o700).create(&dir)?;
+        let path = dir.join("fixture.sqlite3");
+        let source = br#"{"Name":"Example","BreachDate":"2024-02-29","IsVerified":true,"DataClasses":["Names"]}"#;
+
+        {
+            let db = Connection::open(&path)?;
+            db.execute_batch(
+                "PRAGMA foreign_keys=ON;
+                 CREATE TABLE investigations(
+                     id INTEGER PRIMARY KEY,
+                     title TEXT NOT NULL
+                 );",
+            )?;
+            db.execute(
+                "INSERT INTO investigations(title) VALUES(?1)",
+                ["Synthetic integration fixture"],
+            )?;
+            let id = db.last_insert_rowid();
+            assert_eq!(id, 1);
+            assert_eq!(upload_batch(&db, id, source, "hibp")?.inserted, 1);
+            let graph = crate::graph_api::persisted_incident_graph(&db, 1, None, None)?
+                .ok_or("missing investigation graph")?;
+            assert!(!graph.is_synthetic);
+            assert!(!graph.nodes.is_empty());
+        }
+
+        {
+            let db = Connection::open_with_flags(
+                &path,
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+            )?;
+            let count: i64 = db.query_row(
+                "SELECT COUNT(*) FROM hd_incident_v1 WHERE investigation=1",
+                [],
+                |row| row.get(0),
+            )?;
+            assert_eq!(count, 1);
+            let graph = crate::graph_api::persisted_incident_graph(&db, 1, None, None)?
+                .ok_or("missing reopened graph")?;
+            assert!(!graph.is_synthetic);
+            assert!(!graph.nodes.is_empty());
+            let title: String = db.query_row(
+                "SELECT title FROM investigations WHERE id=1",
+                [],
+                |row| row.get(0),
+            )?;
+            assert_eq!(title, "Synthetic integration fixture");
+        }
+
+        fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
     #[test]
     fn mobile_batch_rollback_and_replay() -> rusqlite::Result<()> {
         let db = Connection::open_in_memory()?;
