@@ -49,6 +49,8 @@ if [[ -r /proc/meminfo ]]; then
 fi
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$default_jobs}"
 export RUST_TEST_THREADS="${RUST_TEST_THREADS:-$default_jobs}"
+[[ "$CARGO_BUILD_JOBS" =~ ^[1-9][0-9]{0,2}$ && "$RUST_TEST_THREADS" =~ ^[1-9][0-9]{0,2}$ ]] ||
+  fail 'Cargo jobs and test threads must be positive integers (1-999).'
 printf '%s CARGO_BUILD_JOBS=%q RUST_TEST_THREADS=%q\n' \
   "$(stamp)" "$CARGO_BUILD_JOBS" "$RUST_TEST_THREADS" >&2
 step rustc --version
@@ -60,11 +62,13 @@ step cargo clippy --locked --offline --workspace --all-targets -- -D warnings
 step cargo test --locked --offline --workspace
 step cargo build --locked --offline --workspace --release
 # Bind the candidate receipt to the exact native release executables.
-for binary in huntsman-dingo manifest-compare hse-node; do
-  file="target/release/$binary"
+for binary in huntsman-dingo manifest-compare hse-node doctor dingo_ui; do
+  file="${CARGO_TARGET_DIR:-target}/release/$binary"
   [[ -f "$file" && -x "$file" ]] || fail "Missing release executable: $file"
   step sha256sum "$file"
 done
+[[ -f scripts/huntsman-service.sh ]] || fail "Missing service script"
+step sha256sum scripts/huntsman-service.sh
 [[ "$(git rev-parse --verify HEAD)" == "$1" && -z "$(git status --porcelain)" ]] ||
   fail 'Checkout changed during the gate; do not accept these results.'
 printf '%s CANDIDATE_CARGO_PASS=%s (browser, installed runtime and memory not tested)\n' "$(stamp)" "$1"
