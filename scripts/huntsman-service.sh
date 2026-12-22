@@ -179,6 +179,7 @@ stack_start() {
     rollback_started "${started[@]}"
     return 1
   fi
+  [[ "$STARTED_NOW" == 1 ]] && started+=(hse-node)
 }
 
 stack_stop() {
