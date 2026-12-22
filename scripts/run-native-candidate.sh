@@ -3,6 +3,9 @@
 # Does not fetch, install, publish, or change Git refs.
 set -Eeuo pipefail
 umask 077
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
 export TZ=Australia/Brisbane
 fail() { printf 'BLOCKED: %s\n' "$*" >&2; exit 77; }
 [[ $(uname -m) == aarch64 && ${PREFIX:-} == /data/data/com.termux/files/usr && $EUID != 0 ]] || fail 'Rootless Android AArch64 Termux required'
@@ -32,6 +35,11 @@ set +e
 (cd "$ROOT" && bash scripts/check-termux-candidate.sh "$SHA") > "$RUN/candidate.log" 2>&1
 rc=$?
 set -e
+# Require the final gate receipt, not merely a zero subprocess exit.
+if (( rc == 0 )) && ! grep -Fq "CANDIDATE_CARGO_PASS=$SHA " "$RUN/candidate.log"; then
+  printf 'FAIL: Missing final candidate receipt for %s\n' "$SHA" >&2
+  rc=1
+fi
 printf 'exit=%s\nfinished=%s\n' "$rc" "$(date -Is)" > "$RUN/result.txt"
 cat "$RUN/result.txt"
 # Passing this gate does not establish API, Chrome, memory, archive or release acceptance.
