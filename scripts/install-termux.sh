@@ -1,6 +1,7 @@
 #!/data/data/com.termux/files/usr/bin/bash
 set -euo pipefail
 umask 077
+export CARGO_NET_OFFLINE=true
 
 repo='https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo.git'
 fail() { printf 'BLOCKED: %s\n' "$*" >&2; exit 2; }
@@ -44,9 +45,10 @@ verify_source() {
 }
 
 verify_source
-export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
-cargo test --workspace --locked
-cargo build --workspace --locked --release
+export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-1}"
+[[ "$CARGO_BUILD_JOBS" =~ ^[12]$ ]] || fail "Cargo jobs must be 1 or 2"
+cargo test --workspace --locked --offline
+cargo build --workspace --locked --offline --release
 verify_source
 
 install_home=$HOME
@@ -58,8 +60,9 @@ dest="$install_home/.local/bin"
 mkdir -p "$dest"
 files=(huntsman-dingo manifest-compare hse-node doctor dingo_ui huntsman-service)
 for name in "${files[@]}"; do
-  src="target/release/$name"
+  src="${CARGO_TARGET_DIR:-target}/release/$name"
   [[ "$name" != huntsman-service ]] || src=scripts/huntsman-service.sh
+  [[ -f "$src" ]] || fail "Missing installation source: $src"
   install -m 700 "$src" "$dest/$name"
   cmp -s "$src" "$dest/$name" || fail "Installed bytes differ: $name"
 done
