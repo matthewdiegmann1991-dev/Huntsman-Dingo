@@ -45,10 +45,9 @@ jobs:
       - name: Rust policy invariants (crates/huntsman-dingo/src)
         run: |
           set -euo pipefail
-          if grep -rnE '\.unwrap\(|\.expect\(' crates/huntsman-dingo/src; then
-            echo "unwrap/expect detected in crates/huntsman-dingo/src" >&2
-            exit 1
-          fi
+          # Enforce panic-free production code using Rust-aware linting.
+          # Test-only fixtures may use expect/unwrap for assertions.
+          cargo clippy -p huntsman-dingo --lib --bins --locked -- -D clippy::unwrap_used -D clippy::expect_used
           for f in $(find crates/huntsman-dingo/src -name '*.rs' | sort); do
             grep -q '#!\[forbid(unsafe_code)\]' "$f" || {
               echo "missing #![forbid(unsafe_code)] in $f" >&2
