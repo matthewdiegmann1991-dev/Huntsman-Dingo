@@ -91,10 +91,7 @@ mod tests {
             unix_parts_of(UNIX_EPOCH + Duration::new(1, 999_999_999)),
             Some((1, 999_999_999))
         );
-        assert_eq!(
-            unix_secs_of(UNIX_EPOCH - Duration::from_nanos(1)),
-            None
-        );
+        assert_eq!(unix_secs_of(UNIX_EPOCH - Duration::from_nanos(1)), None);
     }
 
     #[test]
