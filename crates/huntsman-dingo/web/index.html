@@ -201,6 +201,11 @@
           <h2>Investigations</h2>
           <p id="case-status" role="status">Checking local store…</p>
           <ul id="case-list"></ul>
+          <details id="audit-history">
+            <summary>Organisation evidence · latest 20 revisions</summary>
+            <p id="audit-status" role="status"></p>
+            <ul id="audit-list" style="overflow-wrap:anywhere"></ul>
+          </details>
         </section>
         <section class="panel" id="entities">
           <h2>Entity relationships</h2>
@@ -424,8 +429,41 @@
       }
     };
 
+    const auditPanel = document.getElementById('audit-history');
+    let auditBusy = false;
+    async function refreshAudits() {
+      if (!auditPanel.open || auditBusy) return;
+      auditBusy = true;
+      const status = document.getElementById('audit-status');
+      const list = document.getElementById('audit-list');
+      try {
+        const res = await fetch('/api/organisation-audits', {cache:'no-store'});
+        if (!res.ok) throw new Error();
+        const items = await res.json();
+        list.replaceChildren();
+        for (const item of items) {
+          const li = document.createElement('li');
+          const when = new Date(item.stored_unix * 1000).toISOString();
+          const fields = item.fields_with_multiple_values.join(', ') || 'none';
+          li.textContent = 'Case ' + item.case_id + ' · Revision ' + item.revision +
+            ' · ' + item.organisation + ' · Saved ' + when +
+            ' · Fields with differing values: ' + fields +
+            ' · Same-time differences: ' + item.same_time_differences +
+            ' · Invalid ABNs: ' + item.invalid_abns + ' · Repeated claims: ' + item.repeats;
+          list.appendChild(li);
+        }
+        status.textContent = items.length ? 'Differences require review. Sources may overlap.' : 'No saved audits.';
+      } catch {
+        list.replaceChildren();
+        status.textContent = 'Audit history unavailable. Check the local case database.';
+      } finally {
+        auditBusy = false;
+      }
+    }
+    auditPanel.addEventListener('toggle', refreshAudits);
+
     async function refreshDashboard() {
-      await Promise.all([refreshStatus(), refreshTools(), refreshInvestigations()]);
+      await Promise.all([refreshStatus(), refreshTools(), refreshInvestigations(), refreshAudits()]);
     }
 
     refresh.addEventListener('click', refreshDashboard);
