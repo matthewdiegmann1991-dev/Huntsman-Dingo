@@ -1,0 +1,118 @@
+//! Offline, deterministic IP intelligence. No external lookups or telemetry.
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+pub fn inspect(raw: &str) -> Result<String, String> {
+    let ip: IpAddr = raw.parse().map_err(|_| "invalid IP address".to_string())?;
+    let (scope, routable) = match ip {
+        IpAddr::V4(ip) => classify_v4(ip),
+        IpAddr::V6(ip) => classify_v6(ip),
+    };
+    let family = if ip.is_ipv4() { "ipv4" } else { "ipv6" };
+    Ok(serde_json::json!({
+        "address": ip.to_string(),
+        "family": family,
+        "scope": scope,
+        "globally_routable_candidate": routable,
+        "source": "local-iana-special-purpose-classification",
+        "geolocation": null,
+        "external_lookup_performed": false
+    })
+    .to_string())
+}
+
+fn classify_v4(ip: Ipv4Addr) -> (&'static str, bool) {
+    let a = ip.octets();
+    if ip.is_unspecified() {
+        return ("unspecified", false);
+    }
+    if ip.is_loopback() {
+        return ("loopback", false);
+    }
+    if ip.is_private() {
+        return ("private", false);
+    }
+    if ip.is_link_local() {
+        return ("link_local", false);
+    }
+    if ip.is_multicast() {
+        return ("multicast", false);
+    }
+    if a[0] == 0 || a[0] >= 240 {
+        return ("reserved", false);
+    }
+    if a[0] == 100 && (64..=127).contains(&a[1]) {
+        return ("shared_address_space", false);
+    }
+    if a[0] == 192 && a[1] == 0 && a[2] == 2
+        || a[0] == 198 && a[1] == 51 && a[2] == 100
+        || a[0] == 203 && a[1] == 0 && a[2] == 113
+    {
+        return ("documentation", false);
+    }
+    if a[0] == 198 && (a[1] == 18 || a[1] == 19) {
+        return ("benchmarking", false);
+    }
+    if (a[0] == 192 && a[1] == 0 && a[2] == 0) || (a[0] == 192 && a[1] == 88 && a[2] == 99) {
+        return ("special_purpose", false);
+    }
+    ("public_candidate", true)
+}
+
+fn classify_v6(ip: Ipv6Addr) -> (&'static str, bool) {
+    let a = ip.octets();
+    if ip.is_unspecified() {
+        return ("unspecified", false);
+    }
+    if ip.is_loopback() {
+        return ("loopback", false);
+    }
+    if ip.is_multicast() {
+        return ("multicast", false);
+    }
+    if a[0] & 0xfe == 0xfc {
+        return ("unique_local", false);
+    }
+    if a[0] == 0xfe && a[1] & 0xc0 == 0x80 {
+        return ("link_local", false);
+    }
+    if a[0] == 0x20 && a[1] == 0x01 && a[2] == 0x0d && a[3] == 0xb8 {
+        return ("documentation", false);
+    }
+    if ip.to_ipv4_mapped().is_some() {
+        return ("ipv4_mapped", false);
+    }
+    if a[0] & 0xe0 != 0x20 {
+        return ("reserved", false);
+    }
+    ("public_candidate", true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::inspect;
+    #[test]
+    fn known_scopes() {
+        for (ip, scope) in [
+            ("127.0.0.1", "loopback"),
+            ("10.0.0.1", "private"),
+            ("100.64.1.2", "shared_address_space"),
+            ("192.0.2.4", "documentation"),
+            ("198.18.0.1", "benchmarking"),
+            ("8.8.8.8", "public_candidate"),
+            ("::1", "loopback"),
+            ("fc00::1", "unique_local"),
+            ("fe80::1", "link_local"),
+            ("2001:db8::1", "documentation"),
+        ] {
+            let parsed: serde_json::Value = serde_json::from_str(&inspect(ip).unwrap()).unwrap();
+            assert_eq!(parsed["scope"], scope, "{ip}");
+            assert_eq!(parsed["external_lookup_performed"], false);
+        }
+    }
+    #[test]
+    fn rejects_non_ip_targets() {
+        for input in ["", "example.com", "127.0.0.1/path", " 8.8.8.8", "999.1.1.1"] {
+            assert!(inspect(input).is_err(), "{input}");
+        }
+    }
+}
