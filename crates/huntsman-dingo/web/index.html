@@ -173,6 +173,7 @@
         <a href="#overview" aria-current="page">Overview</a>
         <a href="#investigations">Investigations</a>
         <a href="#entities">Entities &amp; graph</a>
+        <a href="#ip-intelligence">IP intelligence</a>
         <a href="#tools">Local tools</a>
         <a href="#activity">Activity</a>
       </nav>
@@ -205,6 +206,19 @@
         <section class="panel" id="entities">
           <h2>Entity relationships</h2>
           <div class="empty">Graph visualization is not connected to a backend.</div>
+        </section>
+        <section class="panel" id="ip-intelligence">
+          <h2>Offline IP intelligence</h2>
+          <p>Classify an IPv4 or IPv6 address locally. No geolocation or external lookup.</p>
+          <form id="ip-form">
+            <label for="ip-address">IP address</label>
+            <input id="ip-address" name="ip" type="text" inputmode="text"
+              maxlength="45" autocomplete="off" spellcheck="false"
+              placeholder="192.0.2.1" required>
+            <button type="submit">Inspect address</button>
+          </form>
+          <pre id="ip-result" role="status" aria-live="polite"
+            style="white-space:pre-wrap;overflow-wrap:anywhere">Awaiting input</pre>
         </section>
         <section class="panel" id="tools">
           <h2>Local tools</h2>
@@ -266,6 +280,31 @@
     const checked = document.getElementById('checked');
     const refresh = document.getElementById('refresh');
     const toolList = document.getElementById('tool-list');
+
+    document.getElementById('ip-form').addEventListener('submit', async event => {
+      event.preventDefault();
+      const input = document.getElementById('ip-address');
+      const output = document.getElementById('ip-result');
+      const address = input.value.trim();
+      if (!address || address.length > 45 || !/^[0-9a-fA-F:.]+$/.test(address)) {
+        output.textContent = 'Enter a valid IPv4 or IPv6 address.';
+        return;
+      }
+      const button = event.currentTarget.querySelector('button');
+      button.disabled = true;
+      output.textContent = 'Inspecting locally…';
+      try {
+        const response = await fetch('/api/ip-intel?ip=' + encodeURIComponent(address),
+          {cache: 'no-store'});
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'Inspection failed');
+        output.textContent = JSON.stringify(data, null, 2);
+      } catch (error) {
+        output.textContent = String(error.message || error);
+      } finally {
+        button.disabled = false;
+      }
+    });
 
     async function refreshTools() {
       try {
