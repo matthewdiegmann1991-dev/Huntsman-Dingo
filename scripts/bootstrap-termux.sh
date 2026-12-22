@@ -1,0 +1,56 @@
+#!/data/data/com.termux/files/usr/bin/bash
+# Opt-in canonical bootstrap; never discards local modifications or history.
+set -Eeuo pipefail
+umask 077
+export TZ=Australia/Brisbane
+export GIT_TERMINAL_PROMPT=0
+export CARGO_INCREMENTAL=0
+
+fail() { printf 'BLOCKED: %s\n' "$*" >&2; exit 77; }
+[[ $# == 0 ]] || fail 'Usage: bash scripts/bootstrap-termux.sh'
+[[ "$(uname -m)" == aarch64 && "${PREFIX:-}" == /data/data/com.termux/files/usr && "$EUID" != 0 ]] ||
+  fail 'Unrooted Android AArch64 Termux required'
+for tool in git bash cargo rustc clang pkg-config curl sha256sum mktemp flock getprop llvm-readelf; do
+  command -v "$tool" >/dev/null || fail "Missing prerequisite: $tool"
+done
+pkg-config --exists sqlite3 || fail 'SQLite development files unavailable; install libsqlite'
+[[ -n "$(getprop ro.build.version.release)" ]] || fail 'Android runtime not detected'
+[[ "$(rustc -vV)" == *$'\nhost: aarch64-linux-android\n'* ]] ||
+  fail 'Native Android Rust compiler required'
+repo=https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo.git
+target="$HOME/Huntsman-Dingo"
+state="$HOME/.local/state/huntsman-dingo"
+mkdir -p "$state"
+exec 9>"$state/.bootstrap.lock"
+flock -n 9 || fail 'Another bootstrap is running'
+if [[ -e "$target" ]]; then
+  [[ -d "$target/.git" ]] || fail 'Target exists and is not a Git checkout'
+  case "$(git -C "$target" remote get-url origin)" in
+    "$repo"|https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo|git@github.com:matthewdiegmann1991-dev/Huntsman-Dingo.git) ;;
+    *) fail 'Unexpected repository origin' ;;
+  esac
+  [[ "$(git -C "$target" symbolic-ref --quiet --short HEAD)" == main ]] ||
+    fail 'Checkout is not on main'
+  [[ -z "$(git -C "$target" status --porcelain)" ]] ||
+    fail 'Local modifications or untracked files preserved; manual reconciliation required'
+else
+  [[ ! -e "$target" ]] || fail 'Target path unavailable'
+fi
+remote_sha="$(git ls-remote --exit-code "$repo" refs/heads/main | cut -f1)"
+[[ "$remote_sha" =~ ^[0-9a-f]{40}$ ]] || fail 'Unable to resolve canonical main'
+if [[ ! -e "$target" ]]; then
+  git clone --branch main --single-branch "$repo" "$target" || fail 'Clone failed; inspect incomplete target'
+fi
+git -C "$target" fetch --no-tags origin main
+git -C "$target" merge --ff-only "$remote_sha" ||
+  fail 'Divergent history preserved; manual reconciliation required'
+[[ "$(git -C "$target" rev-parse HEAD)" == "$remote_sha" ]] ||
+  fail 'Checkout did not reach expected commit'
+[[ -z "$(git -C "$target" status --porcelain)" ]] ||
+  fail 'Checkout changed unexpectedly'
+[[ "$(git ls-remote --exit-code "$repo" refs/heads/main | cut -f1)" == "$remote_sha" ]] ||
+  fail 'Published main moved; retry after reviewing new commit'
+cd "$target"
+bash scripts/install-termux.sh
+bash scripts/verify-termux.sh
+printf 'BOOTSTRAP_VERIFIED_MAIN=%s\n' "$remote_sha"
