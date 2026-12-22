@@ -26,32 +26,53 @@ mode="${HUNTSMAN_VERIFY_MODE:-online}"
   exit 3
 }
 local_head="$(git -C "$root" rev-parse HEAD)"
-installed="$(cat "$HOME/.local/state/huntsman-dingo/installed-github-sha")"
-[[ "$installed" =~ ^[0-9a-f]{40}$ && "$installed" == "$local_head" ]] || {
-  echo "FAIL: installed revision does not match local source HEAD" >&2
-  exit 5
-}
-remote="$local_head"
-if [[ "$mode" == online ]]; then
-  remote="$(git ls-remote --exit-code "$repo" refs/heads/main | cut -f1)"
-  [[ "$remote" == "$local_head" ]] || {
-    echo "FAIL: installed revision differs from published GitHub main" >&2
+stage_home="${HUNTSMAN_VERIFY_STAGE_HOME:-}"
+if [[ -n "$stage_home" ]]; then
+  [[ "$mode" == offline ]] || { echo 'BLOCKED: staging requires offline verification' >&2; exit 3; }
+  [[ "$stage_home" == "$HOME"/huntsman-installer-stage.* && -d "$stage_home/.local/bin" &&
+     ! -L "$stage_home" && ! -L "$stage_home/.local" && ! -L "$stage_home/.local/bin" ]] ||
+    { echo 'BLOCKED: invalid staging home' >&2; exit 3; }
+  install_bin="$stage_home/.local/bin"
+  receipt="$stage_home/staged-receipt"
+  [[ -f "$receipt" && ! -L "$receipt" && -f "$stage_home/staged-sha256.txt" ]] ||
+    { echo 'FAIL: missing staged receipt or hashes' >&2; exit 5; }
+  expected_tree="$(git -C "$root" rev-parse HEAD^{tree})"
+  grep -Fxq "STAGED_BASE=$local_head" "$receipt" &&
+  grep -Fxq "STAGED_TREE=$expected_tree" "$receipt" ||
+    { echo 'FAIL: staged revision/tree mismatch' >&2; exit 5; }
+  (cd "$install_bin"; sha256sum -c "$stage_home/staged-sha256.txt") ||
+    { echo 'FAIL: staged file hashes differ' >&2; exit 5; }
+  remote="$local_head"
+else
+  install_bin="$HOME/.local/bin"
+  installed="$(cat "$HOME/.local/state/huntsman-dingo/installed-github-sha")"
+  [[ "$installed" =~ ^[0-9a-f]{40}$ && "$installed" == "$local_head" ]] || {
+    echo "FAIL: installed revision does not match local source HEAD" >&2
     exit 5
   }
+  remote="$local_head"
+  if [[ "$mode" == online ]]; then
+    remote="$(git ls-remote --exit-code "$repo" refs/heads/main | cut -f1)"
+    [[ "$remote" == "$local_head" ]] || {
+      echo "FAIL: installed revision differs from published GitHub main" >&2
+      exit 5
+    }
+  fi
+  receipt="$HOME/.local/state/huntsman-dingo/installed-receipt"
+  [[ -f "$receipt" ]] || { echo 'Missing installation receipt' >&2; exit 5; }
+  recorded="$(cat -- "$receipt")"
+  observed="$(
+    printf '%s\\n' "$remote"
+    cd "$install_bin"
+    sha256sum huntsman-dingo manifest-compare hse-node doctor dingo_ui huntsman-service
+  )" || { echo 'Could not hash installed files' >&2; exit 5; }
+  [[ "$observed" == "$recorded" ]] || { echo 'Installed receipt mismatch' >&2; exit 5; }
 fi
-binary="$HOME/.local/bin/huntsman-dingo"
-for name in huntsman-dingo manifest-compare hse-node; do
-  [[ -x "$HOME/.local/bin/$name" ]] || { echo "Missing installed binary: $name" >&2; exit 5; }
+binary="$install_bin/huntsman-dingo"
+for name in huntsman-dingo manifest-compare hse-node doctor dingo_ui huntsman-service; do
+  [[ -f "$install_bin/$name" && -x "$install_bin/$name" ]] ||
+    { echo "FAIL: missing executable $name" >&2; exit 5; }
 done
-receipt="$HOME/.local/state/huntsman-dingo/installed-receipt"
-[[ -f "$receipt" ]] || { echo 'Missing installation receipt; reinstall the verified revision first' >&2; exit 5; }
-recorded="$(cat -- "$receipt")"
-observed="$(
-  printf '%s\n' "$remote"
-  cd "$HOME/.local/bin"
-  sha256sum huntsman-dingo manifest-compare hse-node doctor dingo_ui huntsman-service
-)" || { echo 'Could not hash installed files' >&2; exit 5; }
-[[ "$observed" == "$recorded" ]] || { echo 'Installed files do not match the revision receipt' >&2; exit 5; }
 # Android guide: https://developer.android.com/guide/practices/page-sizes
 # This checks executable PT_LOAD headers, not runtime support or shared libraries.
 check_elf() {
@@ -74,7 +95,7 @@ check_elf() {
   printf 'ELF_LOAD_ALIGNMENT_PASS file=%s segments=%s minimum_bytes=16384\n' "${file##*/}" "$seen"
 }
 for name in huntsman-dingo manifest-compare hse-node doctor dingo_ui; do
-  check_elf "$HOME/.local/bin/$name" || { echo "FAIL: $name is not a verified 16 KiB-aligned AArch64 ELF" >&2; exit 6; }
+  check_elf "$install_bin/$name" || { echo "FAIL: $name is not a verified 16 KiB-aligned AArch64 ELF" >&2; exit 6; }
 done
 printf 'DEVICE_PAGE_SIZE_BYTES=%s\n' "$(getconf PAGE_SIZE 2>/dev/null || printf unavailable)"
 status="$("$binary" status)"
