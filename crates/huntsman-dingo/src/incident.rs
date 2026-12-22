@@ -1539,10 +1539,11 @@ mod tests {
         assert_eq!(upload_batch(&db, 1, record, "hibp")?.inserted, 1);
         assert_eq!(upload_batch(&db, 1, record, "hibp")?.duplicates, 1);
         assert_eq!(upload_batch(&db, 2, record, "hibp")?.inserted, 1);
-        let count: i64 = db.query_row(
-            "SELECT COUNT(*) FROM hd_incident_v1", [], |r| r.get(0)
-        )?;
-        assert_eq!(count, 2, "replay must not duplicate, cases must remain separate");
+        let count: i64 = db.query_row("SELECT COUNT(*) FROM hd_incident_v1", [], |r| r.get(0))?;
+        assert_eq!(
+            count, 2,
+            "replay must not duplicate, cases must remain separate"
+        );
         for id in [1_i64, 2] {
             let scoped: i64 = db.query_row(
                 "SELECT COUNT(*) FROM hd_incident_v1 WHERE investigation=?1",
@@ -1551,15 +1552,14 @@ mod tests {
             )?;
             assert_eq!(scoped, 1, "each case retains its own observation");
         }
-        let integrity: String = db.query_row(
-            "PRAGMA integrity_check", [], |r| r.get(0)
-        )?;
+        let integrity: String = db.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
         assert_eq!(integrity, "ok");
         let fk_violations: i64 = db.query_row(
-            "SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| r.get(0)
+            "SELECT COUNT(*) FROM pragma_foreign_key_check",
+            [],
+            |r| r.get(0),
         )?;
         assert_eq!(fk_violations, 0);
         Ok(())
     }
-
 }
