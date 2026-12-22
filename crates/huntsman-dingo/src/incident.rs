@@ -1230,7 +1230,7 @@ mod tests {
         let record = serde_json::json!(Owned::parse(json.as_bytes()).map_err(|_| rusqlite::Error::InvalidQuery)?);
         assert!(
             relationships(&record)
-                .ok_or(rusqlite::Error::InvalidQuery)
+                .ok_or(rusqlite::Error::InvalidQuery)?
                 .contains(&"service:Mail".to_owned())
         );
         assert!(Owned::parse(row.replace("Org", "a@b").as_bytes()).is_err());
