@@ -199,6 +199,8 @@
       <div class="layout">
         <section class="panel" id="investigations">
           <h2>Investigations</h2>
+          <label>New investigation <input id="case-title" maxlength="160" type="text" autocomplete="off"></label>
+          <button id="case-create" type="button">Create investigation</button>
           <p id="case-status" role="status">Checking local store…</p>
           <ul id="case-list"></ul>
         </section>
@@ -350,6 +352,29 @@
         status.textContent = error.message || 'Local store unavailable';
       }
     }
+
+    document.getElementById('case-create').onclick = async () => {
+      const title = document.getElementById('case-title');
+      const status = document.getElementById('case-status');
+      const button = document.getElementById('case-create');
+      button.disabled = true;
+      try {
+        const response = await fetch('/api/investigations', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({title: title.value})
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
+        document.getElementById('page-case').value = result.id;
+        title.value = '';
+        await refreshInvestigations();
+      } catch (error) {
+        status.textContent = error.message || 'Investigation creation failed';
+      } finally {
+        button.disabled = false;
+      }
+    };
 
     document.getElementById('incident-load').onclick = async () => {
       const out = document.getElementById('incident-list');
