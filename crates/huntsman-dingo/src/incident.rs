@@ -1139,13 +1139,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cef_omits_free_text_and_counts_it() {
+    fn cef_omits_free_text_and_counts_it() -> Result<(), Box<dyn std::error::Error>> {
         let line = b"CEF:0|Vendor|Product|1|Class|Synthetic incident notice|5|externalId=example-1 rt=1700000000000";
-        let parsed = Cef::parse(line).expect("valid bounded CEF fixture");
-        let json = serde_json::to_value(&parsed).expect("serialize CEF observation");
+        let parsed = Cef::parse(line).map_err(|_| "invalid bounded CEF fixture")?;
+        let json = serde_json::to_value(&parsed)?;
         assert!(json["source_event"].get("name").is_none());
         assert_eq!(json["ignored_fields"], 1);
         assert!(!json.to_string().contains("Synthetic incident notice"));
+        Ok(())
     }
 
     #[test]
