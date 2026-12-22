@@ -51,7 +51,7 @@ export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
 # Persistent logs and independent heartbeat make long Android builds observable.
 progress_dir="$HOME/.local/state/huntsman-dingo/install-logs"
 mkdir -p "$progress_dir"
-progress_stamp="$(date -u +%Y%m%dT%H%M%SZ)-$"
+progress_stamp="$(date -u +%Y%m%dT%H%M%SZ)-${BASHPID}"
 progress_pid=''
 progress_stage=''
 progress_started=0
@@ -81,7 +81,7 @@ run_cargo_stage() {
   shift
   progress_stage="$stage"
   progress_started="$SECONDS"
-  progress_log="$progress_dir/$progress_stamp-$stage.log"
+  progress_log="$(mktemp "$progress_dir/$progress_stamp-$stage.XXXXXX.log")"
   printf 'STAGE_START=%s at=%s log=%s\n' "$stage" "$(date -Is)" "$progress_log"
   "$@" >"$progress_log" 2>&1 &
   progress_pid=$!
