@@ -38,7 +38,7 @@ printf '%s CANDIDATE %s Android=%s\n' "$(stamp)" "$1" "$android"
 printf 'TOOLCHAIN_BEGIN\n'
 rustc -vV
 printf 'TOOLCHAIN_END\n'
-# Bound both Cargo and libtest to available memory. Preserve explicit overrides.
+# Bound Cargo and libtest concurrency on memory-constrained Android devices.
 default_jobs=1
 if [[ -r /proc/meminfo ]]; then
   read -r field kib unit < /proc/meminfo || true
@@ -49,8 +49,8 @@ if [[ -r /proc/meminfo ]]; then
 fi
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$default_jobs}"
 export RUST_TEST_THREADS="${RUST_TEST_THREADS:-$default_jobs}"
-[[ "$CARGO_BUILD_JOBS" =~ ^[1-9][0-9]{0,2}$ && "$RUST_TEST_THREADS" =~ ^[1-9][0-9]{0,2}$ ]] ||
-  fail 'Cargo jobs and test threads must be positive integers (1-999).'
+[[ "$CARGO_BUILD_JOBS" =~ ^[12]$ && "$RUST_TEST_THREADS" =~ ^[1-4]$ ]] ||
+  fail 'Resource guard: Cargo jobs must be 1-2 and test threads 1-4.'
 printf '%s CARGO_BUILD_JOBS=%q RUST_TEST_THREADS=%q\n' \
   "$(stamp)" "$CARGO_BUILD_JOBS" "$RUST_TEST_THREADS" >&2
 step rustc --version
