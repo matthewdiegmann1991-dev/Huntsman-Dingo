@@ -474,7 +474,7 @@ mod tests {
                 include_synthetic: false,
             },
         )
-        .ok_or("expected bounded graph response")?;
+        .map_err(|_| "expected bounded graph response")?;
         assert_eq!(resp.nodes.len(), HARD_MAX_NODES);
         assert!(resp.truncated);
         Ok(())
