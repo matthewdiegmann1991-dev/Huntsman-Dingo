@@ -14,7 +14,7 @@ use std::{
 const STATUS: &str =
     r#"{"name":"huntsman-dingo","version":"0.1.0","status":"ready","mode":"local-only"}"#;
 const UI: &str = include_str!("../web/index.html");
-const DEFAULT_PORT: u16 = 8080;
+const DEFAULT_PORT: u16 = 18865;
 const PROBE_TIMEOUT: Duration = Duration::from_millis(350);
 
 struct LocalTool {
@@ -23,11 +23,16 @@ struct LocalTool {
     path: &'static str,
 }
 
-const LOCAL_TOOLS: [LocalTool; 2] = [
+const LOCAL_TOOLS: [LocalTool; 3] = [
     LocalTool {
         name: "Manifest Compare",
         port: 18866,
         path: "/",
+    },
+    LocalTool {
+        name: "Staywatch",
+        port: 8765,
+        path: "/api/status",
     },
     LocalTool {
         name: "HSE Node",
@@ -451,6 +456,8 @@ mod tests {
         assert!(tools.contains("HUNTSMAN-Dingo"));
         assert!(tools.contains("Manifest Compare"));
         assert!(tools.contains("127.0.0.1:18866"));
+        assert!(tools.contains("Staywatch"));
+        assert!(tools.contains("127.0.0.1:8765"));
         assert!(tools.contains("127.0.0.1:18867"));
     }
     #[test]
@@ -461,10 +468,10 @@ mod tests {
     }
     #[test]
     fn investigation_reader_requires_the_expected_loopback_host() {
-        let request = "GET /api/investigations HTTP/1.1\r\nHost: 127.0.0.1:8080\r\n\r\n";
-        assert!(case_request_allowed(request, 8080));
-        assert!(!case_request_allowed(request, 18865));
-        assert!(!case_request_allowed(request.trim_end(), 8080));
+        let request = "GET /api/investigations HTTP/1.1\r\nHost: 127.0.0.1:18865\r\n\r\n";
+        assert!(case_request_allowed(request, 18865));
+        assert!(!case_request_allowed(request, 8080));
+        assert!(!case_request_allowed(request.trim_end(), 18865));
     }
 
     #[test]
