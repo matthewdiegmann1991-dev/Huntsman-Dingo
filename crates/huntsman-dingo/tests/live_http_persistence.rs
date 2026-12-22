@@ -97,6 +97,7 @@ fn live_http_import_and_graph_survive_server_restart() -> Result<(), Box<dyn std
     let port = listener.local_addr()?.port();
     drop(listener);
 
+    let id;
     {
         let _server = start(binary, &database, port)?;
         let (status, body) = request(
@@ -108,7 +109,7 @@ fn live_http_import_and_graph_survive_server_restart() -> Result<(), Box<dyn std
         )?;
         assert_eq!(status, 201, "{body}");
         let created: serde_json::Value = serde_json::from_str(&body)?;
-        let id = created["id"].as_i64().ok_or("missing case id")?;
+        id = created["id"].as_i64().ok_or("missing case id")?;
         let incident = br#"{"Name":"Example","BreachDate":"2024-02-29","IsVerified":true,"DataClasses":["Names"]}"#;
         let (status, body) = request(port, "POST", "/api/incidents/hibp", incident, Some(id))?;
         assert_eq!(status, 200, "{body}");
@@ -132,7 +133,7 @@ fn live_http_import_and_graph_survive_server_restart() -> Result<(), Box<dyn std
         let (status, incidents) = request(port, "GET", "/api/incidents", b"", None)?;
         assert_eq!(status, 200, "{incidents}");
         assert!(incidents.contains("Example"), "{incidents}");
-        let (status, graph) = request(port, "GET", "/api/graph?investigation_id=1", b"", None)?;
+        let (status, graph) = request(port, "GET", &format!("/api/graph?investigation_id={id}"), b"", None)?;
         assert_eq!(status, 200, "{graph}");
         assert!(graph.contains("Example"), "{graph}");
     }
