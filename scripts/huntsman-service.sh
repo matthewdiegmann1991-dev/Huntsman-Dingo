@@ -151,6 +151,8 @@ status_named() {
 
 start_core() {
   local port="$1"
+  # Preserve explicit database configuration; otherwise use the private service state.
+  export HUNTSMAN_INVESTIGATIONS_DB="${HUNTSMAN_INVESTIGATIONS_DB:-$STATE/investigations.sqlite3}"
   start_named huntsman-dingo "$port" /api/status serve "$port"
 }
 
@@ -188,6 +190,7 @@ stack_start() {
     return 1
   fi
   [[ "$STARTED_NOW" == 1 ]] && started+=(hse-node)
+  return 0
 }
 
 stack_stop() {
