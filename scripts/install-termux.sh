@@ -74,7 +74,7 @@ trap 'interrupt_progress 130' INT
 trap 'interrupt_progress 143' TERM
 trap 'interrupt_progress 129' HUP
 run_cargo_stage() {
-  local stage="$1" rc=0 elapsed=0 interval=20
+  local stage="$1" rc=0 elapsed=0 interval=20 last_report=0
   shift
   progress_stage="$stage"
   progress_started="$SECONDS"
@@ -82,15 +82,22 @@ run_cargo_stage() {
   printf 'STAGE_START=%s at=%s log=%s\n' "$stage" "$(date -Is)" "$progress_log"
   "$@" >"$progress_log" 2>&1 &
   progress_pid=$!
+  # Poll every second so completed builds are not held for a full heartbeat.
+  # /proc distinguishes an exited (zombie) child from an active process.
   while kill -0 "$progress_pid" 2>/dev/null; do
-    sleep "$interval" &
-    wait "$!" || :
-    if kill -0 "$progress_pid" 2>/dev/null; then
-      elapsed=$((SECONDS - progress_started))
+    if [[ -r "/proc/$progress_pid/stat" ]]; then
+      read -r _ _ child_state _ < "/proc/$progress_pid/stat" || :
+      [[ "${child_state:-}" != Z && "${child_state:-}" != X ]] || break
+    fi
+    elapsed=$((SECONDS - progress_started))
+    if (( elapsed - last_report >= interval )); then
+      last_report=$elapsed
       printf 'BUILD_ACTIVE stage=%s elapsed_seconds=%s pid=%s log=%s\n' \
         "$stage" "$elapsed" "$progress_pid" "$progress_log"
       tail -n 2 "$progress_log" 2>/dev/null || :
     fi
+    sleep 1 &
+    wait "$!" || :
   done
   wait "$progress_pid" || rc=$?
   progress_pid=''
