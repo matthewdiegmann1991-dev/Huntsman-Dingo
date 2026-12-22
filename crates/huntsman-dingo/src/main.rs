@@ -390,6 +390,34 @@ fn import_requires_same_origin_and_bounded_length() {
     }
 }
 
+#[cfg(test)]
+#[test]
+fn incident_http_rejects_truncated_and_invalid_import_bodies() -> std::io::Result<()> {
+    use std::io::Write;
+    use std::net::{Shutdown, TcpListener};
+
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let port = listener.local_addr()?.port();
+    for (declared, body) in [(32, "{}"), (2, "{}")] {
+        let request = format!(
+            "POST /api/incidents/import HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\r\nContent-Type: application/json\r\nX-Huntsman-Case: 1\r\nContent-Length: {declared}\r\n\r\n{body}"
+        );
+        let mut socket = TcpStream::connect(("127.0.0.1", port))?;
+        socket.set_read_timeout(Some(Duration::from_secs(5)))?;
+        socket.write_all(request.as_bytes())?;
+        socket.shutdown(Shutdown::Write)?;
+        let (stream, _) = listener.accept()?;
+        handle(stream, port)?;
+        let mut response = String::new();
+        socket.read_to_string(&mut response)?;
+        assert!(
+            response.starts_with("HTTP/1.1 400 Bad Request\r\n"),
+            "unexpected HTTP response: {response}"
+        );
+    }
+    Ok(())
+}
+
 fn handle(mut s: TcpStream, port: u16) -> std::io::Result<()> {
     let timeout = Duration::from_secs(3);
     s.set_write_timeout(Some(timeout))?;
