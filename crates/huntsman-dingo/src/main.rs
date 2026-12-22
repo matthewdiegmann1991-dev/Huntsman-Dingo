@@ -505,6 +505,46 @@ mod tests {
     }
 
     #[test]
+    fn ip_http_contract_and_host_isolation() -> Result<(), Box<dyn std::error::Error>> {
+        fn exchange(query: &str, host_ok: bool) -> Result<String, Box<dyn std::error::Error>> {
+            let listener = TcpListener::bind("127.0.0.1:0")?;
+            let address = listener.local_addr()?;
+            let host = if host_ok {
+                format!("127.0.0.1:{}", address.port())
+            } else {
+                "example.com".to_string()
+            };
+            let request = format!(
+                "GET /api/ip-intel?{query} HTTP/1.1\r\nHost: {host}\r\n\r\n"
+            );
+            let client = std::thread::spawn(move || -> std::io::Result<Vec<u8>> {
+                let mut stream = TcpStream::connect(address)?;
+                stream.write_all(request.as_bytes())?;
+                stream.shutdown(std::net::Shutdown::Write)?;
+                let mut response = Vec::new();
+                stream.read_to_end(&mut response)?;
+                Ok(response)
+            });
+            let (stream, _) = listener.accept()?;
+            handle(stream, address.port())?;
+            let response = client.join().map_err(|_| "client thread panicked")??;
+            Ok(String::from_utf8(response)?)
+        }
+
+        for (query, expected) in [
+            ("ip=192.0.2.1", "200 OK"),
+            ("ip=example.com", "400 Bad Request"),
+            ("ip=127.0.0.1&extra=1", "400 Bad Request"),
+            ("ip=", "400 Bad Request"),
+        ] {
+            let response = exchange(query, true)?;
+            assert!(response.starts_with(&format!("HTTP/1.1 {expected}")), "{query}");
+        }
+        assert!(exchange("ip=127.0.0.1", false)?.starts_with("HTTP/1.1 404 Not Found"));
+        Ok(())
+    }
+
+    #[test]
     fn health_check_requires_successful_http_response() {
         assert_eq!(http_status(b"HTTP/1.1 200 OK\r\n"), Some(200));
         assert_eq!(http_status(b"HTTP/1.0 503 Unavailable\r\n"), Some(503));
