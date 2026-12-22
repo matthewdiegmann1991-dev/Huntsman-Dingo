@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const DEFAULT_MAX_NODES: usize = 128;
@@ -442,7 +444,7 @@ mod tests {
     }
 
     #[test]
-    fn max_nodes_clamps_to_hard_cap() {
+    fn max_nodes_clamps_to_hard_cap() -> Result<(), &'static str> {
         let mut store = BTreeMap::new();
         let nodes = (0..400)
             .map(|i| {
@@ -472,9 +474,10 @@ mod tests {
                 include_synthetic: false,
             },
         )
-        .expect("should clamp");
+        .ok_or("expected bounded graph response")?;
         assert_eq!(resp.nodes.len(), HARD_MAX_NODES);
         assert!(resp.truncated);
+        Ok(())
     }
     #[test]
     fn existing_investigation_without_incident_table_returns_empty_graph() -> rusqlite::Result<()> {
