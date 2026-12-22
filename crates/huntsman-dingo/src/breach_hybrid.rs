@@ -1,5 +1,4 @@
 #![forbid(unsafe_code)]
-
 // Source: matthewdiegmann1991-dev/Huntsman-
 // Revision: f79b73125ff1ea8c94b24e488781ce85f039782c
 // Original path: src/breach_hybrid.rs
