@@ -282,6 +282,27 @@ pub fn persisted_incident_graph(
         raw_nodes: Vec::new(),
         raw_edges: Vec::new(),
     };
+    // An investigation may exist before incident ingestion.
+    // Do not initialize or modify its schema during graph reads.
+    let incident_table_exists: bool = db.query_row(
+        "SELECT EXISTS(
+            SELECT 1 FROM sqlite_master
+            WHERE type='table' AND name='hd_incident_v1'
+        )",
+        [],
+        |row| row.get(0),
+    )?;
+
+    if !incident_table_exists {
+        return Ok(Some(GraphResponse {
+            investigation_id,
+            is_synthetic: false,
+            truncated: false,
+            nodes: Vec::new(),
+            edges: Vec::new(),
+        }));
+    }
+
     let mut nodes = BTreeSet::new();
     let mut stmt = db.prepare(
         "SELECT seq,provider,incident,observation FROM hd_incident_v1
@@ -455,6 +476,26 @@ mod tests {
         assert_eq!(resp.nodes.len(), HARD_MAX_NODES);
         assert!(resp.truncated);
     }
+    #[test]
+    fn existing_investigation_without_incident_table_returns_empty_graph() -> rusqlite::Result<()> {
+        let db = rusqlite::Connection::open_in_memory()?;
+        db.execute_batch(
+            "CREATE TABLE investigations(id INTEGER PRIMARY KEY);
+             INSERT INTO investigations VALUES(1);",
+        )?;
+
+        let graph =
+            persisted_incident_graph(&db, 1, None, None)?.ok_or(rusqlite::Error::InvalidQuery)?;
+
+        assert_eq!(graph.investigation_id, 1);
+        assert!(!graph.is_synthetic);
+        assert!(graph.nodes.is_empty());
+        assert!(graph.edges.is_empty());
+
+        assert!(persisted_incident_graph(&db, 2, None, None)?.is_none());
+        Ok(())
+    }
+
     #[test]
     fn persisted_graph_excludes_private_scope_and_is_investigation_scoped() -> rusqlite::Result<()>
     {
