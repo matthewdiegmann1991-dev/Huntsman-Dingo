@@ -84,6 +84,20 @@ mod tests {
     }
 
     #[test]
+    fn epoch_boundary_and_precision_are_exact() {
+        assert_eq!(unix_secs_of(UNIX_EPOCH), Some(0));
+        assert_eq!(unix_parts_of(UNIX_EPOCH), Some((0, 0)));
+        assert_eq!(
+            unix_parts_of(UNIX_EPOCH + Duration::new(1, 999_999_999)),
+            Some((1, 999_999_999))
+        );
+        assert_eq!(
+            unix_secs_of(UNIX_EPOCH - Duration::from_nanos(1)),
+            None
+        );
+    }
+
+    #[test]
     fn file_time_parts_preserve_subsecond_precision_and_reject_pre_epoch() {
         assert_eq!(
             unix_parts_of(UNIX_EPOCH + Duration::new(7, 123_456_789)),
