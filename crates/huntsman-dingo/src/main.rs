@@ -328,11 +328,21 @@ fn handle(mut s: TcpStream, port: u16) -> std::io::Result<()> {
             let first = fields.next().unwrap_or("");
             let value = first.strip_prefix("ip=");
             if fields.next().is_some() || value.is_none() || first.len() > 48 {
-                send(&mut s, "400 Bad Request", "application/json", r#"{"error":"Invalid IP query"}"#)
+                send(
+                    &mut s,
+                    "400 Bad Request",
+                    "application/json",
+                    r#"{"error":"Invalid IP query"}"#,
+                )
             } else {
                 match ip_intelligence::inspect(value.unwrap_or("")) {
                     Ok(body) => send(&mut s, "200 OK", "application/json", &body),
-                    Err(_) => send(&mut s, "400 Bad Request", "application/json", r#"{"error":"Invalid IP address"}"#),
+                    Err(_) => send(
+                        &mut s,
+                        "400 Bad Request",
+                        "application/json",
+                        r#"{"error":"Invalid IP address"}"#,
+                    ),
                 }
             }
         }
