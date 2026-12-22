@@ -22,7 +22,11 @@ fn live_http_import_and_graph_survive_server_restart() -> Result<(), Box<dyn std
         }
     }
 
-    fn start(binary: &str, database: &Path, port: u16) -> Result<Server, Box<dyn std::error::Error>> {
+    fn start(
+        binary: &str,
+        database: &Path,
+        port: u16,
+    ) -> Result<Server, Box<dyn std::error::Error>> {
         let child = Command::new(binary)
             .args(["serve", &port.to_string()])
             .env("HUNTSMAN_INVESTIGATIONS_DB", database)
@@ -43,15 +47,18 @@ fn live_http_import_and_graph_survive_server_restart() -> Result<(), Box<dyn std
         Err("server startup timed out".into())
     }
 
-    fn request(port: u16, method: &str, path: &str, body: &[u8], case: Option<i64>)
-        -> Result<(u16, String), Box<dyn std::error::Error>>
-    {
+    fn request(
+        port: u16,
+        method: &str,
+        path: &str,
+        body: &[u8],
+        case: Option<i64>,
+    ) -> Result<(u16, String), Box<dyn std::error::Error>> {
         let mut stream = TcpStream::connect(("127.0.0.1", port))?;
         stream.set_read_timeout(Some(Duration::from_secs(5)))?;
         stream.set_write_timeout(Some(Duration::from_secs(5)))?;
-        let mut headers = format!(
-            "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n"
-        );
+        let mut headers =
+            format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n");
         if method == "POST" {
             headers.push_str(&format!(
                 "Origin: http://127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n",
@@ -68,12 +75,20 @@ fn live_http_import_and_graph_survive_server_restart() -> Result<(), Box<dyn std
         let mut bytes = Vec::new();
         stream.read_to_end(&mut bytes)?;
         let response = String::from_utf8(bytes)?;
-        let (head, payload) = response.split_once("\r\n\r\n").ok_or("missing HTTP headers")?;
-        let code = head.split_whitespace().nth(1).ok_or("missing HTTP status")?.parse()?;
+        let (head, payload) = response
+            .split_once("\r\n\r\n")
+            .ok_or("missing HTTP headers")?;
+        let code = head
+            .split_whitespace()
+            .nth(1)
+            .ok_or("missing HTTP status")?
+            .parse()?;
         Ok((code, payload.to_owned()))
     }
 
-    let nonce = SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
+    let nonce = SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_nanos();
     let dir = std::env::temp_dir().join(format!("dingo-http-{}-{nonce}", std::process::id()));
     fs::DirBuilder::new().mode(0o700).create(&dir)?;
     let database = dir.join("fixture.sqlite3");
@@ -85,8 +100,11 @@ fn live_http_import_and_graph_survive_server_restart() -> Result<(), Box<dyn std
     {
         let _server = start(binary, &database, port)?;
         let (status, body) = request(
-            port, "POST", "/api/investigations",
-            br#"{"title":"Synthetic HTTP fixture"}"#, None,
+            port,
+            "POST",
+            "/api/investigations",
+            br#"{"title":"Synthetic HTTP fixture"}"#,
+            None,
         )?;
         assert_eq!(status, 201, "{body}");
         let created: serde_json::Value = serde_json::from_str(&body)?;
@@ -96,7 +114,13 @@ fn live_http_import_and_graph_survive_server_restart() -> Result<(), Box<dyn std
         assert_eq!(status, 200, "{body}");
         let receipt: serde_json::Value = serde_json::from_str(&body)?;
         assert_eq!(receipt["inserted"], 1);
-        let (status, graph) = request(port, "GET", &format!("/api/graph?investigation_id={id}"), b"", None)?;
+        let (status, graph) = request(
+            port,
+            "GET",
+            &format!("/api/graph?investigation_id={id}"),
+            b"",
+            None,
+        )?;
         assert_eq!(status, 200, "{graph}");
         assert!(graph.contains("Example"), "{graph}");
     }
