@@ -82,6 +82,14 @@ fn insert(connection: &Connection, title: &str) -> rusqlite::Result<i64> {
 }
 
 fn recent(connection: &Connection) -> rusqlite::Result<Vec<Investigation>> {
+    let table_exists: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='investigations')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !table_exists {
+        return Ok(Vec::new());
+    }
     let mut query =
         connection.prepare("SELECT id, title FROM investigations ORDER BY id DESC LIMIT 100")?;
     let rows = query.query_map([], |row| {
@@ -150,7 +158,7 @@ mod tests {
     #[test]
     fn returns_at_most_the_latest_100_cases() -> Result<(), Box<dyn std::error::Error>> {
         let first = Connection::open_in_memory()?;
-        assert!(recent(&first).is_err());
+        assert!(recent(&first)?.is_empty());
         assert_eq!(insert(&first, "Synthetic case")?, 1);
         for _ in 0..100 {
             insert(&first, "Fixture")?;
