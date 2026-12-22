@@ -1554,11 +1554,10 @@ mod tests {
         }
         let integrity: String = db.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
         assert_eq!(integrity, "ok");
-        let fk_violations: i64 = db.query_row(
-            "SELECT COUNT(*) FROM pragma_foreign_key_check",
-            [],
-            |r| r.get(0),
-        )?;
+        let fk_violations: i64 =
+            db.query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
+                r.get(0)
+            })?;
         assert_eq!(fk_violations, 0);
         Ok(())
     }
