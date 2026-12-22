@@ -73,7 +73,7 @@ mod tests {
                 BreachLeg::HibpAccount,
                 BreachLeg::StolenTax,
                 BreachLeg::OathNet,
-                BreachLeg::DeHashed
+                BreachLeg::DeHashed,
             ]
         );
     }
