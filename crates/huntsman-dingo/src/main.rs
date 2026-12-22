@@ -149,6 +149,98 @@ fn upload_headers(head: &str, port: u16) -> Option<(i64, usize)> {
     (case > 0 && (1..=incident::PAGE_LIMIT).contains(&len)).then_some((case, len))
 }
 
+fn investigation_create_headers(head: &str, port: u16) -> Option<usize> {
+    let mut fields = std::collections::HashMap::new();
+    for line in head.split("\r\n").skip(1) {
+        let (key, value) = line.split_once(':')?;
+        if key.is_empty() || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+            return None;
+        }
+        if fields.insert(key.to_ascii_lowercase(), value.trim()).is_some() {
+            return None;
+        }
+    }
+    let host = format!("127.0.0.1:{port}");
+    if *fields.get("host")? != host
+        || *fields.get("origin")? != format!("http://{host}")
+        || *fields.get("content-type")? != "application/json"
+        || fields.contains_key("transfer-encoding")
+        || fields.contains_key("content-encoding")
+    {
+        return None;
+    }
+    let len = fields.get("content-length")?.parse::<usize>().ok()?;
+    (1..=512).contains(&len).then_some(len)
+}
+
+fn create_investigation_http(
+    s: &mut TcpStream,
+    port: u16,
+    initial: &[u8],
+    deadline: Instant,
+) -> std::io::Result<()> {
+    let bad = |s: &mut TcpStream| send(
+        s, "400 Bad Request", "application/json", r#"{"error":"Invalid investigation request"}"#,
+    );
+    let Some(end) = initial.windows(4).position(|w| w == b"\r\n\r\n") else {
+        return bad(s);
+    };
+    let Some(len) = std::str::from_utf8(&initial[..end])
+        .ok()
+        .and_then(|head| investigation_create_headers(head, port))
+    else {
+        return bad(s);
+    };
+    let first = &initial[end + 4..];
+    if first.len() > len {
+        return bad(s);
+    }
+    let mut bytes = vec![0; len];
+    bytes[..first.len()].copy_from_slice(first);
+    let mut offset = first.len();
+    while offset < len {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return bad(s);
+        }
+        s.set_read_timeout(Some(remaining))?;
+        let count = s.read(&mut bytes[offset..])?;
+        if count == 0 {
+            return bad(s);
+        }
+        offset += count;
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Input { title: String }
+    let Ok(input) = serde_json::from_slice::<Input>(&bytes) else {
+        return bad(s);
+    };
+    match investigations::create(&input.title) {
+        Ok(id) => send(s, "201 Created", "application/json", &format!(r#"{{"id":{id}}}"#)),
+        Err(error) if error.kind() == std::io::ErrorKind::InvalidInput => bad(s),
+        Err(error) => {
+            eprintln!("investigation create: {error}");
+            send(s, "503 Service Unavailable", "application/json", r#"{"error":"Local store unavailable"}"#)
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn investigation_create_headers_reject_smuggling() {
+    let head = "POST /api/investigations HTTP/1.1\r\nHost: 127.0.0.1:18865\r\nOrigin: http://127.0.0.1:18865\r\nContent-Type: application/json\r\nContent-Length: 20";
+    assert_eq!(investigation_create_headers(head, 18865), Some(20));
+    for invalid in [
+        format!("{head}\r\nContent-Length: 20"),
+        format!("{head}\r\nTransfer-Encoding: chunked"),
+        head.replace("20", "513"),
+        head.replace("127.0.0.1", "localhost"),
+    ] {
+        assert_eq!(investigation_create_headers(&invalid, 18865), None);
+    }
+}
+
 fn upload_page(
     s: &mut TcpStream,
     port: u16,
@@ -263,6 +355,7 @@ fn handle(mut s: TcpStream, port: u16) -> std::io::Result<()> {
         | "POST /api/incidents/catalogue HTTP/1.1"
         | "POST /api/incidents/stix HTTP/1.1"
         | "POST /api/incidents/import HTTP/1.1" => upload_page(&mut s, port, &b[..n], deadline),
+        "POST /api/investigations HTTP/1.1" => create_investigation_http(&mut s, port, &b[..n], deadline),
         "GET / HTTP/1.1" | "GET / HTTP/1.0" => {
             send(&mut s, "200 OK", "text/html; charset=utf-8", UI)
         }
