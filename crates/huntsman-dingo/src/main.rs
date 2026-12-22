@@ -3,6 +3,7 @@
 mod graph_api;
 mod incident;
 mod investigations;
+mod ip_intelligence;
 
 use std::{
     env,
@@ -379,13 +380,17 @@ fn run(a: &[String]) -> Result<(), String> {
             println!("{id}");
             Ok(())
         }
+        [c, ip] if c == "ip-inspect" => {
+            println!("{}", ip_intelligence::inspect(ip)?);
+            Ok(())
+        }
         [c, h] if c == "resolve" => {
             for ip in resolve(h)? {
                 println!("{ip}")
             }
             Ok(())
         }
-        _ => Err("usage: huntsman-dingo status | serve [port] | resolve <hostname> | investigation-create <title> | incident-import-hibp <case-id> | incident-import-owned <case-id> | incident-import-catalogue <case-id> | incident-import-stix <case-id> | incident-import-page <case-id> | incident-import-ecs <case-id> | incident-import-cef <case-id> | incident-import-ocsf <case-id>".into()),
+        _ => Err("usage: huntsman-dingo status | serve [port] | resolve <hostname> | ip-inspect <ip-address> | investigation-create <title> | incident-import-hibp <case-id> | incident-import-owned <case-id> | incident-import-catalogue <case-id> | incident-import-stix <case-id> | incident-import-page <case-id> | incident-import-ecs <case-id> | incident-import-cef <case-id> | incident-import-ocsf <case-id>".into()),
     }
 }
 fn main() -> ExitCode {
