@@ -103,6 +103,7 @@ start_named() {
 
   echo "START_FAILED service=$name log=$logfile" >&2
   kill "$pid" 2>/dev/null || :
+  wait "$pid" 2>/dev/null || :
   rm -f "$pidfile"
   return 1
 }
