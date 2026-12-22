@@ -272,6 +272,40 @@ fn investigation_create_headers_reject_smuggling() {
     }
 }
 
+#[cfg(test)]
+#[test]
+fn investigation_http_rejects_truncated_and_malformed_bodies() {
+    use std::io::Write;
+    use std::net::{Shutdown, TcpListener};
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind test listener");
+    let port = listener.local_addr().expect("local address").port();
+    let requests = [
+        format!(
+            "POST /api/investigations HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: 32\r\n\r\n{{}}"
+        ),
+        format!(
+            "POST /api/investigations HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{{}}"
+        ),
+    ];
+    for request in requests {
+        let mut socket = TcpStream::connect(("127.0.0.1", port)).expect("connect test socket");
+        socket
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("set read timeout");
+        socket.write_all(request.as_bytes()).expect("send request");
+        socket.shutdown(Shutdown::Write).expect("close request body");
+        let (stream, _) = listener.accept().expect("accept test request");
+        handle(stream, port).expect("handle malformed request");
+        let mut response = String::new();
+        socket.read_to_string(&mut response).expect("read response");
+        assert!(
+            response.starts_with("HTTP/1.1 400 Bad Request\r\n"),
+            "unexpected HTTP response: {response}"
+        );
+    }
+}
+
 fn upload_page(
     s: &mut TcpStream,
     port: u16,
