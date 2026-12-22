@@ -1,5 +1,4 @@
 #![forbid(unsafe_code)]
-
 // Recovered from matthewdiegmann1991-dev/Huntsman-
 // Source commit: f79b73125ff1ea8c94b24e488781ce85f039782c
 // Source path: src/clock.rs
