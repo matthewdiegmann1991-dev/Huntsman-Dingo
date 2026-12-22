@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 use crate::investigations::with_db;
 use huntsman_dingo::core::domain::TypedId;
 use rusqlite::{Connection, params};
