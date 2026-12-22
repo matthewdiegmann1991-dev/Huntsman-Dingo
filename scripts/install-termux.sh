@@ -66,7 +66,7 @@ for name in "${files[@]}"; do
   install -m 700 "$src" "$dest/$name"
   cmp -s "$src" "$dest/$name" || fail "Installed bytes differ: $name"
 done
-"$dest/huntsman-dingo" status >/dev/null
+HOME="$install_home" "$dest/huntsman-dingo" status >/dev/null
 
 if [[ "$mode" == staging ]]; then
   (cd "$dest"; sha256sum "${files[@]}") > "$install_home/staged-sha256.txt"
