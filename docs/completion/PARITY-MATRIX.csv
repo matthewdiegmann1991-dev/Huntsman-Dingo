@@ -1,0 +1,11 @@
+benchmark,capability,implementation_status,cli_status,api_status,ui_status,test_status,parity_status,evidence_sha,remaining_gap
+SpiderFoot,Automated multi-module scanning,UNKNOWN,NOT_TESTED,NOT_TESTED,NOT_TESTED,NOT_TESTED,NOT_TESTED,,Requires implemented-feature mapping and benchmark
+SpiderFoot,Recursive enrichment,UNKNOWN,NOT_TESTED,NOT_TESTED,NOT_TESTED,NOT_TESTED,NOT_TESTED,,Requires implemented-feature mapping and benchmark
+SpiderFoot,Scan profiles and scheduling,UNKNOWN,NOT_TESTED,NOT_TESTED,NOT_TESTED,NOT_TESTED,NOT_TESTED,,Requires implemented-feature mapping and benchmark
+SpiderFoot,Searchable findings and exports,UNKNOWN,NOT_TESTED,NOT_TESTED,NOT_TESTED,NOT_TESTED,NOT_TESTED,,Requires implemented-feature mapping and benchmark
+Maltego,Entity transforms,UNKNOWN,NOT_TESTED,NOT_TESTED,NOT_TESTED,NOT_TESTED,NOT_TESTED,,Requires implemented-feature mapping and benchmark
+Maltego,Multi-hop graph expansion,UNKNOWN,NOT_TESTED,NOT_TESTED,NOT_TESTED,NOT_TESTED,NOT_TESTED,,Requires implemented-feature mapping and benchmark
+Maltego,Interactive graph canvas,UNKNOWN,NOT_TESTED,NOT_TESTED,NOT_TESTED,NOT_TESTED,NOT_TESTED,,Requires implemented-feature mapping and benchmark
+Maltego,Graph filtering and layouts,UNKNOWN,NOT_TESTED,NOT_TESTED,NOT_TESTED,NOT_TESTED,NOT_TESTED,,Requires implemented-feature mapping and benchmark
+Both,Source provenance and evidence persistence,UNKNOWN,NOT_TESTED,NOT_TESTED,NOT_TESTED,NOT_TESTED,NOT_TESTED,,Requires implemented-feature mapping and benchmark
+Both,Investigation lifecycle,UNKNOWN,NOT_TESTED,NOT_TESTED,NOT_TESTED,NOT_TESTED,NOT_TESTED,,Requires implemented-feature mapping and benchmark
