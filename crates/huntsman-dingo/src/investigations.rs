@@ -96,7 +96,8 @@ fn recent(connection: &Connection) -> rusqlite::Result<Vec<Investigation>> {
 pub(crate) fn create(input: &str) -> io::Result<i64> {
     let title = input.trim();
     if !title_is_valid(title) {
-        return Err(io::Error::other(
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
             "title must be 1–160 bytes without control characters",
         ));
     }
