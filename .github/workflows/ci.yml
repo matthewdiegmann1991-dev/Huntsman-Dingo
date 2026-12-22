@@ -48,9 +48,10 @@ jobs:
           # Enforce panic-free production code using Rust-aware linting.
           # Test-only fixtures may use expect/unwrap for assertions.
           cargo clippy -p huntsman-dingo --lib --bins --locked -- -D clippy::unwrap_used -D clippy::expect_used
-          for f in $(find crates/huntsman-dingo/src -name '*.rs' | sort); do
-            grep -q '#!\[forbid(unsafe_code)\]' "$f" || {
-              echo "missing #![forbid(unsafe_code)] in $f" >&2
+          # Crate-level attributes belong in the root, not module files.
+          for f in crates/huntsman-dingo/src/main.rs crates/huntsman-dingo/src/lib.rs; do
+            grep -Fq '#![forbid(unsafe_code)]' "$f" || {
+              echo "missing crate-level unsafe prohibition in $f" >&2
               exit 1
             }
           done
