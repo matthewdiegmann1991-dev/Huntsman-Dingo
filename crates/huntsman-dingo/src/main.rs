@@ -156,7 +156,10 @@ fn investigation_create_headers(head: &str, port: u16) -> Option<usize> {
         if key.is_empty() || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
             return None;
         }
-        if fields.insert(key.to_ascii_lowercase(), value.trim()).is_some() {
+        if fields
+            .insert(key.to_ascii_lowercase(), value.trim())
+            .is_some()
+        {
             return None;
         }
     }
@@ -179,9 +182,14 @@ fn create_investigation_http(
     initial: &[u8],
     deadline: Instant,
 ) -> std::io::Result<()> {
-    let bad = |s: &mut TcpStream| send(
-        s, "400 Bad Request", "application/json", r#"{"error":"Invalid investigation request"}"#,
-    );
+    let bad = |s: &mut TcpStream| {
+        send(
+            s,
+            "400 Bad Request",
+            "application/json",
+            r#"{"error":"Invalid investigation request"}"#,
+        )
+    };
     let Some(end) = initial.windows(4).position(|w| w == b"\r\n\r\n") else {
         return bad(s);
     };
@@ -212,16 +220,28 @@ fn create_investigation_http(
     }
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
-    struct Input { title: String }
+    struct Input {
+        title: String,
+    }
     let Ok(input) = serde_json::from_slice::<Input>(&bytes) else {
         return bad(s);
     };
     match investigations::create(&input.title) {
-        Ok(id) => send(s, "201 Created", "application/json", &format!(r#"{{"id":{id}}}"#)),
+        Ok(id) => send(
+            s,
+            "201 Created",
+            "application/json",
+            &format!(r#"{{"id":{id}}}"#),
+        ),
         Err(error) if error.kind() == std::io::ErrorKind::InvalidInput => bad(s),
         Err(error) => {
             eprintln!("investigation create: {error}");
-            send(s, "503 Service Unavailable", "application/json", r#"{"error":"Local store unavailable"}"#)
+            send(
+                s,
+                "503 Service Unavailable",
+                "application/json",
+                r#"{"error":"Local store unavailable"}"#,
+            )
         }
     }
 }
@@ -355,7 +375,9 @@ fn handle(mut s: TcpStream, port: u16) -> std::io::Result<()> {
         | "POST /api/incidents/catalogue HTTP/1.1"
         | "POST /api/incidents/stix HTTP/1.1"
         | "POST /api/incidents/import HTTP/1.1" => upload_page(&mut s, port, &b[..n], deadline),
-        "POST /api/investigations HTTP/1.1" => create_investigation_http(&mut s, port, &b[..n], deadline),
+        "POST /api/investigations HTTP/1.1" => {
+            create_investigation_http(&mut s, port, &b[..n], deadline)
+        }
         "GET / HTTP/1.1" | "GET / HTTP/1.0" => {
             send(&mut s, "200 OK", "text/html; charset=utf-8", UI)
         }
