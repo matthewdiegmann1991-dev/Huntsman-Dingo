@@ -133,7 +133,13 @@ fn live_http_import_and_graph_survive_server_restart() -> Result<(), Box<dyn std
         let (status, incidents) = request(port, "GET", "/api/incidents", b"", None)?;
         assert_eq!(status, 200, "{incidents}");
         assert!(incidents.contains("Example"), "{incidents}");
-        let (status, graph) = request(port, "GET", &format!("/api/graph?investigation_id={id}"), b"", None)?;
+        let (status, graph) = request(
+            port,
+            "GET",
+            &format!("/api/graph?investigation_id={id}"),
+            b"",
+            None,
+        )?;
         assert_eq!(status, 200, "{graph}");
         assert!(graph.contains("Example"), "{graph}");
     }
