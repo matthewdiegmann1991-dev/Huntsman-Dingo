@@ -419,7 +419,6 @@
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
         document.getElementById('page-case').value = result.id;
-        document.getElementById('graph-case').value = String(result.id);
         title.value = '';
         await refreshInvestigations();
         document.getElementById('graph-case').value = String(result.id);
