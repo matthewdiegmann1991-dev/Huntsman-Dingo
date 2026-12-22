@@ -98,14 +98,18 @@ for name in huntsman-dingo manifest-compare hse-node doctor dingo_ui; do
   check_elf "$install_bin/$name" || { echo "FAIL: $name is not a verified 16 KiB-aligned AArch64 ELF" >&2; exit 6; }
 done
 printf 'DEVICE_PAGE_SIZE_BYTES=%s\n' "$(getconf PAGE_SIZE 2>/dev/null || printf unavailable)"
-status="$("$binary" status)"
+runtime_home="$HOME"
+if [[ -n "$stage_home" ]]; then
+  runtime_home="$stage_home"
+fi
+status="$(HOME="$runtime_home" "$binary" status)"
 [[ "$status" == *'"status":"ready"'* ]]
 port="${1:-8080}"
 [[ "$port" =~ ^[0-9]{1,5}$ ]] && ((10#$port >= 1024 && 10#$port <= 65535))
 port="$((10#$port))"
 base="http://127.0.0.1:$port"
 scratch="$(mktemp -d)"
-"$binary" serve "$port" >"$scratch/server.log" 2>&1 &
+HOME="$runtime_home" "$binary" serve "$port" >"$scratch/server.log" 2>&1 &
 pid=$!
 cleanup() {
   local rc=$?
