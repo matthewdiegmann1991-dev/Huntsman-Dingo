@@ -1527,4 +1527,39 @@ mod tests {
         }
         Ok(())
     }
+    #[test]
+    fn sqlite_case_isolation_replay_and_integrity() -> rusqlite::Result<()> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch(
+            "PRAGMA foreign_keys=ON;
+             CREATE TABLE investigations(id INTEGER PRIMARY KEY);
+             INSERT INTO investigations VALUES(1),(2);",
+        )?;
+        let record = br#"{"Name":"IsolationExample","BreachDate":"2024-02-29","IsVerified":true,"DataClasses":["Names"]}"#;
+        assert_eq!(upload_batch(&db, 1, record, "hibp")?.inserted, 1);
+        assert_eq!(upload_batch(&db, 1, record, "hibp")?.duplicates, 1);
+        assert_eq!(upload_batch(&db, 2, record, "hibp")?.inserted, 1);
+        let count: i64 = db.query_row(
+            "SELECT COUNT(*) FROM hd_incident_v1", [], |r| r.get(0)
+        )?;
+        assert_eq!(count, 2, "replay must not duplicate, cases must remain separate");
+        for id in [1_i64, 2] {
+            let scoped: i64 = db.query_row(
+                "SELECT COUNT(*) FROM hd_incident_v1 WHERE investigation=?1",
+                [id],
+                |r| r.get(0),
+            )?;
+            assert_eq!(scoped, 1, "each case retains its own observation");
+        }
+        let integrity: String = db.query_row(
+            "PRAGMA integrity_check", [], |r| r.get(0)
+        )?;
+        assert_eq!(integrity, "ok");
+        let fk_violations: i64 = db.query_row(
+            "SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| r.get(0)
+        )?;
+        assert_eq!(fk_violations, 0);
+        Ok(())
+    }
+
 }
