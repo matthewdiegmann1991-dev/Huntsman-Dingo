@@ -36,9 +36,8 @@ fn classify_v4(ip: Ipv4Addr) -> (&'static str, bool) {
     if a[0] == 198 && (a[1] == 18 || a[1] == 19) {
         return ("benchmarking", false);
     }
-    if a[0] == 192 && a[1] == 0 && a[2] == 0
-        || a[0] == 192 && a[1] == 88 && a[2] == 99
-        || a[0] == 192 && a[1] == 0 && a[2] == 0 {
+    if (a[0] == 192 && a[1] == 0 && a[2] == 0)
+        || (a[0] == 192 && a[1] == 88 && a[2] == 99) {
         return ("special_purpose", false);
     }
     ("public_candidate", true)
