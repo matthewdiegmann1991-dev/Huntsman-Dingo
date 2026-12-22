@@ -514,9 +514,7 @@ mod tests {
             } else {
                 "example.com".to_string()
             };
-            let request = format!(
-                "GET /api/ip-intel?{query} HTTP/1.1\r\nHost: {host}\r\n\r\n"
-            );
+            let request = format!("GET /api/ip-intel?{query} HTTP/1.1\r\nHost: {host}\r\n\r\n");
             let client = std::thread::spawn(move || -> std::io::Result<Vec<u8>> {
                 let mut stream = TcpStream::connect(address)?;
                 stream.write_all(request.as_bytes())?;
@@ -538,7 +536,10 @@ mod tests {
             ("ip=", "400 Bad Request"),
         ] {
             let response = exchange(query, true)?;
-            assert!(response.starts_with(&format!("HTTP/1.1 {expected}")), "{query}");
+            assert!(
+                response.starts_with(&format!("HTTP/1.1 {expected}")),
+                "{query}"
+            );
         }
         assert!(exchange("ip=127.0.0.1", false)?.starts_with("HTTP/1.1 404 Not Found"));
         Ok(())
