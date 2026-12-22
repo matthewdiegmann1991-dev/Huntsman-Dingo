@@ -1,0 +1,13 @@
+subsystem,implementation_status,verification_status,completion_percent,evidence_sha,blocker,next_action
+Rust workspace,PARTIAL,CI_PASS,,e95eb81f300ecb88418922678fb8e8e05646de47,Native current HEAD not tested,Run native workspace gates
+CLI,PARTIAL,NOT_TESTED,,e95eb81f300ecb88418922678fb8e8e05646de47,Current native acceptance missing,Enumerate and test commands
+HTTP API,PARTIAL,NOT_TESTED,,e95eb81f300ecb88418922678fb8e8e05646de47,Runtime smoke missing,Test loopback endpoints
+Mobile Web UI,PARTIAL,NOT_TESTED,,e95eb81f300ecb88418922678fb8e8e05646de47,Android Chrome acceptance missing,Test dashboard and touch graph
+OSINT modules,PARTIAL,NOT_TESTED,,e95eb81f300ecb88418922678fb8e8e05646de47,Module inventory incomplete,Inventory and test modules
+Evidence and SQLite,PARTIAL,NOT_TESTED,,e95eb81f300ecb88418922678fb8e8e05646de47,PR integration unresolved,Test persistence and imports
+Graph and transforms,PARTIAL,NOT_TESTED,,e95eb81f300ecb88418922678fb8e8e05646de47,PR overlap unresolved,Reconcile graph candidates
+Historical consolidation,PARTIAL,NOT_TESTED,,,Accessible source inventory incomplete,Inspect historical repositories
+Termux installation,PARTIAL,NOT_TESTED,,,Current release installation unverified,Run native acceptance
+Source archive,IMPLEMENTED,VERIFIED,,e95eb81f300ecb88418922678fb8e8e05646de47,,Repeat archive on final release
+SpiderFoot parity,UNKNOWN,NOT_TESTED,,,Capability matrix not benchmarked,Run comparable workflows
+Maltego parity,UNKNOWN,NOT_TESTED,,,Capability matrix not benchmarked,Run graph workflow comparison
