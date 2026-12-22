@@ -206,7 +206,11 @@
         </section>
         <section class="panel" id="entities">
           <h2>Entity relationships</h2>
-          <div class="empty">Graph visualization is not connected to a backend.</div>
+          <label>Investigation <select id="graph-case"><option value="">Select an investigation</option></select></label>
+          <button id="graph-load" type="button">Load relationships</button>
+          <p id="graph-status" role="status">Select an investigation to load persisted relationships.</p>
+          <ul id="graph-nodes"></ul>
+          <ul id="graph-edges"></ul>
         </section>
         <section class="panel" id="tools">
           <h2>Local tools</h2>
@@ -346,12 +350,60 @@
           return item;
         });
         list.replaceChildren(...items);
+        const selector = document.getElementById('graph-case');
+        const previous = selector.value;
+        selector.replaceChildren(new Option('Select an investigation', ''));
+        for (const record of data) {
+          if (!Number.isSafeInteger(record.id) || record.id <= 0) continue;
+          selector.add(new Option(`#${record.id} · ${record.title}`, String(record.id)));
+        }
+        if ([...selector.options].some(option => option.value === previous)) selector.value = previous;
         status.textContent = items.length ? 'Most recent local investigations' : 'No local investigations';
       } catch (error) {
         list.replaceChildren();
         status.textContent = error.message || 'Local store unavailable';
       }
     }
+
+    async function refreshGraph() {
+      const selector = document.getElementById('graph-case');
+      const status = document.getElementById('graph-status');
+      const nodes = document.getElementById('graph-nodes');
+      const edges = document.getElementById('graph-edges');
+      const button = document.getElementById('graph-load');
+      nodes.replaceChildren();
+      edges.replaceChildren();
+      if (!/^[1-9][0-9]*$/.test(selector.value)) {
+        status.textContent = 'Select an investigation first.';
+        return;
+      }
+      button.disabled = true;
+      status.textContent = 'Loading persisted relationships…';
+      try {
+        const response = await fetch('/api/graph?investigation_id=' + encodeURIComponent(selector.value), {cache: 'no-store'});
+        const graph = await response.json();
+        if (!response.ok) throw new Error(graph.error || `HTTP ${response.status}`);
+        if (graph.is_synthetic || !Array.isArray(graph.nodes) || !Array.isArray(graph.edges)) {
+          throw new Error('Unexpected graph response');
+        }
+        for (const node of graph.nodes.slice(0, 256)) {
+          const item = document.createElement('li');
+          item.textContent = `${node.kind}: ${node.label} · Source: ${node.source_tool}`;
+          nodes.append(item);
+        }
+        for (const edge of graph.edges.slice(0, 256)) {
+          const item = document.createElement('li');
+          item.textContent = `${edge.source} → ${edge.relation} → ${edge.target} · Source: ${edge.source_origin}`;
+          edges.append(item);
+        }
+        status.textContent = `${nodes.children.length} entities, ${edges.children.length} relationships${graph.truncated ? ' (truncated)' : ''}`;
+      } catch (error) {
+        status.textContent = error.message || 'Graph unavailable';
+      } finally {
+        button.disabled = false;
+      }
+    }
+    document.getElementById('graph-load').onclick = refreshGraph;
 
     document.getElementById('case-create').onclick = async () => {
       const title = document.getElementById('case-title');
@@ -367,8 +419,11 @@
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
         document.getElementById('page-case').value = result.id;
+        document.getElementById('graph-case').value = String(result.id);
         title.value = '';
         await refreshInvestigations();
+        document.getElementById('graph-case').value = String(result.id);
+        await refreshGraph();
       } catch (error) {
         status.textContent = error.message || 'Investigation creation failed';
       } finally {
