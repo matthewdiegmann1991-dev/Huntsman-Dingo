@@ -34,8 +34,14 @@ fn dependent(records: &[Record]) -> Verdict {
             .or_default()
             .insert(record.supports);
     }
-    let yes = by_source.values().filter(|votes| votes.len() == 1 && votes.contains(&true)).count();
-    let no = by_source.values().filter(|votes| votes.len() == 1 && votes.contains(&false)).count();
+    let yes = by_source
+        .values()
+        .filter(|votes| votes.len() == 1 && votes.contains(&true))
+        .count();
+    let no = by_source
+        .values()
+        .filter(|votes| votes.len() == 1 && votes.contains(&false))
+        .count();
     match yes.cmp(&no) {
         std::cmp::Ordering::Greater => Verdict::Yes,
         std::cmp::Ordering::Less => Verdict::No,
@@ -44,19 +50,51 @@ fn dependent(records: &[Record]) -> Verdict {
 }
 
 fn unseen_cases() -> Vec<(&'static str, Verdict, Vec<Record>)> {
-    let r = |id, source, supports| Record { id, source, supports };
+    let r = |id, source, supports| Record {
+        id,
+        source,
+        supports,
+    };
     vec![
-        ("copied_false", Verdict::No, vec![r("u1", "copy", true), r("u2", "copy", true), r("u3", "copy", true), r("u4", "original", false)]),
-        ("independent_true", Verdict::Yes, vec![r("u5", "first", true), r("u6", "second", true), r("u7", "third", false)]),
-        ("conflicting_root", Verdict::Abstain, vec![r("u8", "shared", true), r("u9", "shared", false)]),
-        ("unopposed_false", Verdict::No, vec![r("u10", "first", false), r("u11", "second", false)]),
+        (
+            "copied_false",
+            Verdict::No,
+            vec![
+                r("u1", "copy", true),
+                r("u2", "copy", true),
+                r("u3", "copy", true),
+                r("u4", "original", false),
+            ],
+        ),
+        (
+            "independent_true",
+            Verdict::Yes,
+            vec![
+                r("u5", "first", true),
+                r("u6", "second", true),
+                r("u7", "third", false),
+            ],
+        ),
+        (
+            "conflicting_root",
+            Verdict::Abstain,
+            vec![r("u8", "shared", true), r("u9", "shared", false)],
+        ),
+        (
+            "unopposed_false",
+            Verdict::No,
+            vec![r("u10", "first", false), r("u11", "second", false)],
+        ),
     ]
 }
 
 #[test]
 fn synthetic_unseen_cases_are_distinct_and_preserved() {
     let cases = unseen_cases();
-    let ids: Vec<_> = cases.iter().flat_map(|(_, _, rows)| rows.iter().map(|r| r.id)).collect();
+    let ids: Vec<_> = cases
+        .iter()
+        .flat_map(|(_, _, rows)| rows.iter().map(|r| r.id))
+        .collect();
     let unique: BTreeSet<_> = ids.iter().copied().collect();
     assert_eq!(ids.len(), 11);
     assert_eq!(unique.len(), ids.len());
