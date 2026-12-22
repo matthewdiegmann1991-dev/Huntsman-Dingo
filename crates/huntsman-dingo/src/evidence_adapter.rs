@@ -39,7 +39,7 @@ fn valid_source(s: &str) -> bool {
         .split(['/', '?', '#'])
         .next()
         .unwrap_or("");
-    if authority.is_empty() || authority.len() > 253 || authority.contains(['@', ':', '%', '\\']) {
+    if authority.is_empty() || authority.len() > 253 || authority.chars().any(|c| matches!(c, '@' | ':' | '%' | '\\')) {
         return false;
     }
     let labels: Vec<&str> = authority.split('.').collect();
