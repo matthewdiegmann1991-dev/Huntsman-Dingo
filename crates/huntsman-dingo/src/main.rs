@@ -212,7 +212,13 @@ fn create_investigation_http(
             return bad(s);
         }
         s.set_read_timeout(Some(remaining))?;
-        let count = s.read(&mut bytes[offset..])?;
+        let count = match s.read(&mut bytes[offset..]) {
+            Ok(count) => count,
+            Err(error) if matches!(error.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock) => {
+                return bad(s);
+            }
+            Err(error) => return Err(error),
+        };
         if count == 0 {
             return bad(s);
         }
