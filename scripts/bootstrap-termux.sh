@@ -31,8 +31,12 @@ if [[ -e "$target" ]]; then
   esac
   [[ "$(git -C "$target" symbolic-ref --quiet --short HEAD)" == main ]] ||
     fail 'Checkout is not on main'
-  [[ -z "$(git -C "$target" status --porcelain)" ]] ||
-    fail 'Local modifications or untracked files preserved; manual reconciliation required'
+  if [[ -n "$(git -C "$target" status --porcelain)" ]]; then
+    printf 'BLOCKED: checkout contains local changes; no files were changed by bootstrap.\n' >&2
+    git -C "$target" status --short --untracked-files=all >&2
+    printf 'Inspect the paths above. Preserve them outside the checkout before retrying.\n' >&2
+    exit 77
+  fi
 else
   [[ ! -e "$target" ]] || fail 'Target path unavailable'
 fi
