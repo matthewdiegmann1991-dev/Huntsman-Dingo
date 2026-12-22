@@ -45,8 +45,65 @@ verify_source() {
 
 verify_source
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
-cargo test --workspace --locked
-cargo build --workspace --locked --release
+# Persistent logs and independent heartbeat make long Android builds observable.
+progress_dir="$HOME/.local/state/huntsman-dingo/install-logs"
+mkdir -p "$progress_dir"
+progress_stamp="$(date -u +%Y%m%dT%H%M%SZ)-$"
+progress_pid=''
+progress_stage=''
+progress_started=0
+progress_log=''
+stop_progress() {
+  if [[ -n "$progress_pid" ]]; then
+    kill "$progress_pid" 2>/dev/null || :
+    wait "$progress_pid" 2>/dev/null || :
+    progress_pid=''
+  fi
+}
+interrupt_progress() {
+  local code="$1"
+  trap - INT TERM HUP
+  if [[ -n "$progress_pid" ]]; then
+    kill -TERM "$progress_pid" 2>/dev/null || :
+    wait "$progress_pid" 2>/dev/null || :
+  fi
+  printf 'INTERRUPTED stage=%s log=%s\n' "$progress_stage" "$progress_log" >&2
+  exit "$code"
+}
+trap 'interrupt_progress 130' INT
+trap 'interrupt_progress 143' TERM
+trap 'interrupt_progress 129' HUP
+run_cargo_stage() {
+  local stage="$1" rc=0 elapsed=0 interval=20
+  shift
+  progress_stage="$stage"
+  progress_started="$SECONDS"
+  progress_log="$progress_dir/$progress_stamp-$stage.log"
+  printf 'STAGE_START=%s at=%s log=%s\n' "$stage" "$(date -Is)" "$progress_log"
+  "$@" >"$progress_log" 2>&1 &
+  progress_pid=$!
+  while kill -0 "$progress_pid" 2>/dev/null; do
+    sleep "$interval" &
+    wait "$!" || :
+    if kill -0 "$progress_pid" 2>/dev/null; then
+      elapsed=$((SECONDS - progress_started))
+      printf 'BUILD_ACTIVE stage=%s elapsed_seconds=%s pid=%s log=%s\n' \
+        "$stage" "$elapsed" "$progress_pid" "$progress_log"
+      tail -n 2 "$progress_log" 2>/dev/null || :
+    fi
+  done
+  wait "$progress_pid" || rc=$?
+  progress_pid=''
+  elapsed=$((SECONDS - progress_started))
+  printf 'STAGE_END=%s exit=%s elapsed_seconds=%s log=%s\n' \
+    "$stage" "$rc" "$elapsed" "$progress_log"
+  if (( rc != 0 )); then
+    tail -n 60 "$progress_log" >&2 || :
+    return "$rc"
+  fi
+}
+run_cargo_stage tests cargo test --workspace --locked
+run_cargo_stage release cargo build --workspace --locked --release
 verify_source
 
 install_home=$HOME
