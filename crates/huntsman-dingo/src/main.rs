@@ -290,9 +290,7 @@ fn investigation_http_rejects_truncated_and_malformed_bodies() -> std::io::Resul
     ];
     for request in requests {
         let mut socket = TcpStream::connect(("127.0.0.1", port))?;
-        socket
-            .set_read_timeout(Some(Duration::from_secs(5)))
-            ?;
+        socket.set_read_timeout(Some(Duration::from_secs(5)))?;
         socket.write_all(request.as_bytes())?;
         socket.shutdown(Shutdown::Write)?;
         let (stream, _) = listener.accept()?;
