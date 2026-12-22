@@ -16,28 +16,43 @@ pub fn inspect(raw: &str) -> Result<String, String> {
         "source": "local-iana-special-purpose-classification",
         "geolocation": null,
         "external_lookup_performed": false
-    }).to_string())
+    })
+    .to_string())
 }
 
 fn classify_v4(ip: Ipv4Addr) -> (&'static str, bool) {
     let a = ip.octets();
-    if ip.is_unspecified() { return ("unspecified", false); }
-    if ip.is_loopback() { return ("loopback", false); }
-    if ip.is_private() { return ("private", false); }
-    if ip.is_link_local() { return ("link_local", false); }
-    if ip.is_multicast() { return ("multicast", false); }
-    if a[0] == 0 || a[0] >= 240 { return ("reserved", false); }
-    if a[0] == 100 && (64..=127).contains(&a[1]) { return ("shared_address_space", false); }
+    if ip.is_unspecified() {
+        return ("unspecified", false);
+    }
+    if ip.is_loopback() {
+        return ("loopback", false);
+    }
+    if ip.is_private() {
+        return ("private", false);
+    }
+    if ip.is_link_local() {
+        return ("link_local", false);
+    }
+    if ip.is_multicast() {
+        return ("multicast", false);
+    }
+    if a[0] == 0 || a[0] >= 240 {
+        return ("reserved", false);
+    }
+    if a[0] == 100 && (64..=127).contains(&a[1]) {
+        return ("shared_address_space", false);
+    }
     if a[0] == 192 && a[1] == 0 && a[2] == 2
         || a[0] == 198 && a[1] == 51 && a[2] == 100
-        || a[0] == 203 && a[1] == 0 && a[2] == 113 {
+        || a[0] == 203 && a[1] == 0 && a[2] == 113
+    {
         return ("documentation", false);
     }
     if a[0] == 198 && (a[1] == 18 || a[1] == 19) {
         return ("benchmarking", false);
     }
-    if (a[0] == 192 && a[1] == 0 && a[2] == 0)
-        || (a[0] == 192 && a[1] == 88 && a[2] == 99) {
+    if (a[0] == 192 && a[1] == 0 && a[2] == 0) || (a[0] == 192 && a[1] == 88 && a[2] == 99) {
         return ("special_purpose", false);
     }
     ("public_candidate", true)
@@ -45,16 +60,30 @@ fn classify_v4(ip: Ipv4Addr) -> (&'static str, bool) {
 
 fn classify_v6(ip: Ipv6Addr) -> (&'static str, bool) {
     let a = ip.octets();
-    if ip.is_unspecified() { return ("unspecified", false); }
-    if ip.is_loopback() { return ("loopback", false); }
-    if ip.is_multicast() { return ("multicast", false); }
-    if a[0] & 0xfe == 0xfc { return ("unique_local", false); }
-    if a[0] == 0xfe && a[1] & 0xc0 == 0x80 { return ("link_local", false); }
+    if ip.is_unspecified() {
+        return ("unspecified", false);
+    }
+    if ip.is_loopback() {
+        return ("loopback", false);
+    }
+    if ip.is_multicast() {
+        return ("multicast", false);
+    }
+    if a[0] & 0xfe == 0xfc {
+        return ("unique_local", false);
+    }
+    if a[0] == 0xfe && a[1] & 0xc0 == 0x80 {
+        return ("link_local", false);
+    }
     if a[0] == 0x20 && a[1] == 0x01 && a[2] == 0x0d && a[3] == 0xb8 {
         return ("documentation", false);
     }
-    if ip.to_ipv4_mapped().is_some() { return ("ipv4_mapped", false); }
-    if a[0] & 0xe0 != 0x20 { return ("reserved", false); }
+    if ip.to_ipv4_mapped().is_some() {
+        return ("ipv4_mapped", false);
+    }
+    if a[0] & 0xe0 != 0x20 {
+        return ("reserved", false);
+    }
     ("public_candidate", true)
 }
 
