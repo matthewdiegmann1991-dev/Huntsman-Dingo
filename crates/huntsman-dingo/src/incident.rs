@@ -1367,11 +1367,10 @@ mod tests {
             (2, 1, 1)
         );
         for version in ["8.11.0", "8.17.0", "9.0.0"] {
-            let record =
-                serde_json::json!(
-                    Ecs::parse(log.replace("8.11.0", version).as_bytes())
-                        .map_err(|_| rusqlite::Error::InvalidQuery)?
-                );
+            let record = serde_json::json!(
+                Ecs::parse(log.replace("8.11.0", version).as_bytes())
+                    .map_err(|_| rusqlite::Error::InvalidQuery)?
+            );
             assert_eq!(record["event"]["syslog"]["priority"], 34);
             assert_eq!(record["event"]["severity"], 0);
             assert_eq!(record["ignored_fields"], 2);
