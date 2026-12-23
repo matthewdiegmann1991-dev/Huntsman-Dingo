@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 use crate::investigations::with_db;
 use huntsman_dingo::core::domain::TypedId;
 use rusqlite::{Connection, params};
@@ -1137,13 +1139,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cef_omits_free_text_and_counts_it() {
+    fn cef_omits_free_text_and_counts_it() -> Result<(), Box<dyn std::error::Error>> {
         let line = b"CEF:0|Vendor|Product|1|Class|Synthetic incident notice|5|externalId=example-1 rt=1700000000000";
-        let parsed = Cef::parse(line).expect("valid bounded CEF fixture");
-        let json = serde_json::to_value(&parsed).expect("serialize CEF observation");
+        let parsed = Cef::parse(line).map_err(|_| "invalid bounded CEF fixture")?;
+        let json = serde_json::to_value(&parsed)?;
         assert!(json["source_event"].get("name").is_none());
         assert_eq!(json["ignored_fields"], 1);
         assert!(!json.to_string().contains("Synthetic incident notice"));
+        Ok(())
     }
 
     #[test]
@@ -1224,10 +1227,12 @@ mod tests {
             (stats.inserted, stats.duplicates, stats.rejected),
             (1, 2, 1)
         );
-        let record = serde_json::json!(Owned::parse(json.as_bytes()).unwrap());
+        let record = serde_json::json!(
+            Owned::parse(json.as_bytes()).map_err(|_| rusqlite::Error::InvalidQuery)?
+        );
         assert!(
             relationships(&record)
-                .unwrap()
+                .ok_or(rusqlite::Error::InvalidQuery)?
                 .contains(&"service:Mail".to_owned())
         );
         assert!(Owned::parse(row.replace("Org", "a@b").as_bytes()).is_err());
@@ -1262,8 +1267,10 @@ mod tests {
         db.execute_batch("CREATE TABLE investigations(id INTEGER PRIMARY KEY); INSERT INTO investigations VALUES(1),(2);")?;
         let old = "owned-v1,I1,2024-01-01,Org,Mail,exposed,unknown,open,R1,1";
         let new = old.replace("open,R1,1", "resolved,R1,2");
-        let status = |row: &str| {
-            let item = serde_json::json!(Owned::parse(row.as_bytes()).unwrap());
+        let status = |row: &str| -> rusqlite::Result<&'static str> {
+            let item = serde_json::json!(
+                Owned::parse(row.as_bytes()).map_err(|_| rusqlite::Error::InvalidQuery)?
+            );
             assessment(&db, 1, Owned::PROVIDER, &item)
         };
         ingest::<Owned>(&db, 1, new.as_bytes())?;
@@ -1283,7 +1290,9 @@ mod tests {
         let db = Connection::open_in_memory()?;
         db.execute_batch("CREATE TABLE investigations(id INTEGER PRIMARY KEY); INSERT INTO investigations VALUES(1);")?;
         let row = r#"{"type":"incident","spec_version":"2.1","id":"incident--12345678-1234-4123-8123-123456789012","name":"private text","created":"2024-01-01T00:00:00.000Z","modified":"2024-01-02T00:00:00.000Z","confidence":72,"revoked":false}"#;
-        let item = serde_json::json!(Stix::parse(row.as_bytes()).unwrap());
+        let item = serde_json::json!(
+            Stix::parse(row.as_bytes()).map_err(|_| rusqlite::Error::InvalidQuery)?
+        );
         assert!(item.get("breach_date").is_none());
         assert!(!item.to_string().contains("private text"));
         for invalid in [
@@ -1301,7 +1310,9 @@ mod tests {
             assessment(&db, 1, Stix::PROVIDER, &item)?,
             "Historical report"
         );
-        let revoked = serde_json::json!(Stix::parse(next.as_bytes()).unwrap());
+        let revoked = serde_json::json!(
+            Stix::parse(next.as_bytes()).map_err(|_| rusqlite::Error::InvalidQuery)?
+        );
         assert_eq!(
             assessment(&db, 1, Stix::PROVIDER, &revoked)?,
             "Revoked report"
@@ -1356,8 +1367,10 @@ mod tests {
             (2, 1, 1)
         );
         for version in ["8.11.0", "8.17.0", "9.0.0"] {
-            let record =
-                serde_json::json!(Ecs::parse(log.replace("8.11.0", version).as_bytes()).unwrap());
+            let record = serde_json::json!(
+                Ecs::parse(log.replace("8.11.0", version).as_bytes())
+                    .map_err(|_| rusqlite::Error::InvalidQuery)?
+            );
             assert_eq!(record["event"]["syslog"]["priority"], 34);
             assert_eq!(record["event"]["severity"], 0);
             assert_eq!(record["ignored_fields"], 2);
@@ -1377,6 +1390,67 @@ mod tests {
         ] {
             assert!(Ecs::parse(bad.as_bytes()).is_err());
         }
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn disk_investigation_import_and_graph_survive_database_reopen()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use std::{fs, os::unix::fs::DirBuilderExt, time::SystemTime};
+
+        let nonce = SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos();
+        let dir =
+            std::env::temp_dir().join(format!("dingo-integration-{}-{nonce}", std::process::id()));
+        fs::DirBuilder::new().mode(0o700).create(&dir)?;
+        let path = dir.join("fixture.sqlite3");
+        let source = br#"{"Name":"Example","BreachDate":"2024-02-29","IsVerified":true,"DataClasses":["Names"]}"#;
+
+        {
+            let db = Connection::open(&path)?;
+            db.execute_batch(
+                "PRAGMA foreign_keys=ON;
+                 CREATE TABLE investigations(
+                     id INTEGER PRIMARY KEY,
+                     title TEXT NOT NULL
+                 );",
+            )?;
+            db.execute(
+                "INSERT INTO investigations(title) VALUES(?1)",
+                ["Synthetic integration fixture"],
+            )?;
+            let id = db.last_insert_rowid();
+            assert_eq!(id, 1);
+            assert_eq!(upload_batch(&db, id, source, "hibp")?.inserted, 1);
+            let graph = crate::graph_api::persisted_incident_graph(&db, 1, None, None)?
+                .ok_or("missing investigation graph")?;
+            assert!(!graph.is_synthetic);
+            assert!(!graph.nodes.is_empty());
+        }
+
+        {
+            let db =
+                Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+            let count: i64 = db.query_row(
+                "SELECT COUNT(*) FROM hd_incident_v1 WHERE investigation=1",
+                [],
+                |row| row.get(0),
+            )?;
+            assert_eq!(count, 1);
+            let graph = crate::graph_api::persisted_incident_graph(&db, 1, None, None)?
+                .ok_or("missing reopened graph")?;
+            assert!(!graph.is_synthetic);
+            assert!(!graph.nodes.is_empty());
+            let title: String =
+                db.query_row("SELECT title FROM investigations WHERE id=1", [], |row| {
+                    row.get(0)
+                })?;
+            assert_eq!(title, "Synthetic integration fixture");
+        }
+
+        fs::remove_dir_all(dir)?;
         Ok(())
     }
 
@@ -1485,7 +1559,9 @@ mod tests {
             (1, 1, 1)
         );
         let log = format!("<34>1 2024-01-01T00:00:01.000Z host app - - - {row}");
-        let item = serde_json::json!(Cef::parse(log.as_bytes()).unwrap());
+        let item = serde_json::json!(
+            Cef::parse(log.as_bytes()).map_err(|_| rusqlite::Error::InvalidQuery)?
+        );
         assert_eq!(item["source_event"]["receipt_ms"], 1704067200000_i64);
         assert_eq!(item["source_event"]["syslog"]["priority"], 34);
         assert!(!item.to_string().contains("Private"));
@@ -1508,7 +1584,9 @@ mod tests {
         let row = r#"{"metadata":{"version":"1.3.0","uid":"I1","product":{"vendor_name":"Example","name":"Agent"}},"category_uid":2,"class_uid":2005,"type_uid":200503,"activity_id":3,"status_id":5,"severity_id":4,"time":1704067200000,"is_suspected_breach":true,"finding_info_list":[{"uid":"F1","title":"private"}],"comment":"secret"}"#;
         let stats = upload_batch(&db, 1, row.as_bytes(), "ocsf")?;
         assert_eq!((stats.inserted, stats.ignored_fields), (1, 2));
-        let item = serde_json::json!(Ocsf::parse(row.as_bytes()).unwrap());
+        let item = serde_json::json!(
+            Ocsf::parse(row.as_bytes()).map_err(|_| rusqlite::Error::InvalidQuery)?
+        );
         assert_eq!(item["source_event"]["suspected"], true);
         assert_eq!(item["source_event"]["findings"][0], "F1");
         assert_eq!(
