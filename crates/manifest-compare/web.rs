@@ -129,9 +129,15 @@ mod tests {
         let addr = listener.local_addr().expect("listener has local address");
         let mut client = TcpStream::connect(addr).expect("connect loopback test client");
         write!(client,"POST {path} HTTP/1.1\r\nHost: {addr}\r\nOrigin: http://{}\r\nContent-Type: {mime}\r\nContent-Length: {}\r\n\r\n{body}",if origin.is_empty(){addr.to_string()}else{origin.into()},body.len()).expect("write test HTTP request");
-        handle(listener.accept().expect("accept loopback test client").0, &addr.to_string()).expect("handle test HTTP request");
+        handle(
+            listener.accept().expect("accept loopback test client").0,
+            &addr.to_string(),
+        )
+        .expect("handle test HTTP request");
         let mut out = String::new();
-        client.read_to_string(&mut out).expect("read test HTTP response");
+        client
+            .read_to_string(&mut out)
+            .expect("read test HTTP response");
         out
     }
     #[test]
