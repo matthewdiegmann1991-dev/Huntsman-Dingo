@@ -118,7 +118,8 @@ mod tests {
     fn parity() {
         assert_eq!(
             compare(include_bytes!("case.json")).expect("valid comparison fixture"),
-            serde_json::from_str::<Value>(include_str!("expected.json")).expect("valid expected fixture")
+            serde_json::from_str::<Value>(include_str!("expected.json"))
+                .expect("valid expected fixture")
         )
     }
     #[test]
@@ -173,7 +174,10 @@ mod tests {
         assert_eq!(result["artifact_conflicts"], json!([]));
         let mut output = Vec::new();
         emit(&mut output, &result).expect("write to memory succeeds");
-        assert_eq!(serde_json::from_slice::<Value>(&output).expect("emitted JSON is valid"), result);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output).expect("emitted JSON is valid"),
+            result
+        );
     }
 
     #[test]
