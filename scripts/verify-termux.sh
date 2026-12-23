@@ -6,7 +6,7 @@ command -v sha256sum >/dev/null
 [[ "$(uname -m)" == aarch64 && "$EUID" != 0 ]]
 [[ "${PREFIX:-}" == /data/data/com.termux/files/usr ]]
 [[ -n "$(getprop ro.build.version.release)" ]]
-for x in awk curl grep mktemp; do
+for x in awk curl grep mktemp cmp; do
   command -v "$x" >/dev/null || { echo "BLOCKED: missing prerequisite $x" >&2; exit 3; }
 done
 if command -v llvm-readelf >/dev/null; then
@@ -42,6 +42,15 @@ if [[ -n "$stage_home" ]]; then
     { echo 'FAIL: staged revision/tree mismatch' >&2; exit 5; }
   (cd "$install_bin"; sha256sum -c "$stage_home/staged-sha256.txt") ||
     { echo 'FAIL: staged file hashes differ' >&2; exit 5; }
+  # Confirm that staged files are the exact artifacts built from this checkout.
+  for name in huntsman-dingo manifest-compare hse-node doctor dingo_ui huntsman-service; do
+    source_file="${CARGO_TARGET_DIR:-target}/release/$name"
+    [[ "$name" != huntsman-service ]] || source_file="$root/scripts/huntsman-service.sh"
+    [[ -f "$source_file" && -f "$install_bin/$name" ]] ||
+      { echo "FAIL: missing build or staged artifact: $name" >&2; exit 5; }
+    cmp -s -- "$source_file" "$install_bin/$name" ||
+      { echo "FAIL: staged artifact differs from checkout build: $name" >&2; exit 5; }
+  done
   remote="$local_head"
 else
   install_bin="$HOME/.local/bin"
