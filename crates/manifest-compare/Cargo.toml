@@ -12,3 +12,4 @@ name = "manifest-compare"
 path = "main.rs"
 
 [lints]
+workspace = true
