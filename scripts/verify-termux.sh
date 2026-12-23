@@ -18,7 +18,11 @@ else
   exit 3
 fi
 root="$(git rev-parse --show-toplevel)"
-[[ "$(git -C "$root" remote get-url origin)" == "$repo" ]]
+origin="$(git -C "$root" remote get-url origin)"
+case "$origin" in
+  https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo|https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo.git|git@github.com:matthewdiegmann1991-dev/Huntsman-Dingo.git) ;;
+  *) echo 'BLOCKED: origin is not canonical Huntsman-Dingo' >&2; exit 3 ;;
+esac
 [[ -z "$(git -C "$root" status --porcelain)" ]] || { echo "Verification requires a clean checkout" >&2; exit 4; }
 mode="${HUNTSMAN_VERIFY_MODE:-online}"
 [[ "$mode" == online || "$mode" == offline ]] || {
