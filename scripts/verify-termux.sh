@@ -44,7 +44,9 @@ if [[ -n "$stage_home" ]]; then
     { echo 'FAIL: staged file hashes differ' >&2; exit 5; }
   # Confirm that staged files are the exact artifacts built from this checkout.
   for name in huntsman-dingo manifest-compare hse-node doctor dingo_ui huntsman-service; do
-    source_file="${CARGO_TARGET_DIR:-target}/release/$name"
+    target_dir="${CARGO_TARGET_DIR:-$root/target}"
+    [[ "$target_dir" == /* ]] || target_dir="$root/$target_dir"
+    source_file="$target_dir/release/$name"
     [[ "$name" != huntsman-service ]] || source_file="$root/scripts/huntsman-service.sh"
     [[ -f "$source_file" && -f "$install_bin/$name" ]] ||
       { echo "FAIL: missing build or staged artifact: $name" >&2; exit 5; }
