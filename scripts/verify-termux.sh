@@ -73,7 +73,7 @@ else
   [[ -f "$receipt" ]] || { echo 'Missing installation receipt' >&2; exit 5; }
   recorded="$(cat -- "$receipt")"
   observed="$(
-    printf '%s\\n' "$remote"
+    printf '%s\n' "$remote"
     cd "$install_bin"
     sha256sum huntsman-dingo manifest-compare hse-node doctor dingo_ui huntsman-service
   )" || { echo 'Could not hash installed files' >&2; exit 5; }
