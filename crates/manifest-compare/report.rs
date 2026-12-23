@@ -75,9 +75,10 @@ fn escaped() {
     assert_eq!(esc("<&>"), "&lt;&amp;&gt;");
 }
 #[test]
-fn report_counts() {
-    let r = compare(include_bytes!("case.json")).unwrap();
+fn report_counts() -> Result<(), String> {
+    let r = compare(include_bytes!("case.json"))?;
     let html = render(&r);
     assert_eq!(html.matches("<article>").count(), 5);
     assert!(html.contains("Rows [0,1]"));
+    Ok(())
 }
