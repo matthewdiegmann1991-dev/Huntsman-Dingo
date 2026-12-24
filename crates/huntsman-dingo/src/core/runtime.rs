@@ -128,8 +128,12 @@ pub fn parse_df_pk_available_kb(output: &str) -> Option<u64> {
 }
 
 pub fn read_free_disk_kb(path: &Path) -> Option<u64> {
-    let target = if path.exists() { path } else { Path::new(".") };
-    let out = Command::new("df").arg("-Pk").arg(target).output().ok()?;
+    let out = Command::new("df")
+        .arg("-Pk")
+        .arg("--")
+        .arg(path)
+        .output()
+        .ok()?;
     if !out.status.success() {
         return None;
     }
