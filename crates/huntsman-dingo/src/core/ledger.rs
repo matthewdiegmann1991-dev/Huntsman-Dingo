@@ -24,11 +24,22 @@ fn escape_json(input: &str) -> String {
     out
 }
 
-fn extract_json_str<'a>(line: &'a str, key: &str) -> Option<&'a str> {
-    let needle = format!("\"{key}\":\"");
-    let rest = line.split_once(&needle)?.1;
-    let end = rest.find('"')?;
-    Some(&rest[..end])
+#[derive(serde::Deserialize)]
+struct LedgerFields {
+    id: String,
+    digest_sha256: String,
+}
+
+fn parse_ledger_fields(line: &str) -> Option<LedgerFields> {
+    // A JSON array can deserialize positionally into a struct; require an object.
+    if !line.trim_start().starts_with('{') {
+        return None;
+    }
+    let fields: LedgerFields = serde_json::from_str(line).ok()?;
+    if fields.id.trim().is_empty() || !is_sha256_hex(&fields.digest_sha256) {
+        return None;
+    }
+    Some(fields)
 }
 
 fn is_sha256_hex(s: &str) -> bool {
@@ -59,18 +70,28 @@ pub fn format_evidence_ndjson(record: &EvidenceRecord) -> Result<String, &'stati
 
 pub fn append_evidence(path: &Path, record: &EvidenceRecord) -> Result<bool, String> {
     let line = format_evidence_ndjson(record).map_err(str::to_string)?;
-    let target_id = escape_json(&record.id.to_string());
-    if path.exists() {
+    let target_id = record.id.to_string();
+    let needs_separator = if path.exists() {
         let existing = fs::read_to_string(path).map_err(|e| e.to_string())?;
-        if existing
-            .lines()
-            .any(|l| extract_json_str(l, "id") == Some(target_id.as_str()))
-        {
+        let mut duplicate = false;
+        for (index, row) in existing.lines().enumerate() {
+            if row.trim().is_empty() {
+                continue;
+            }
+            let fields = parse_ledger_fields(row)
+                .ok_or_else(|| format!("malformed ledger record at line {}", index + 1))?;
+            duplicate |= fields.id == target_id;
+        }
+        if duplicate {
             return Ok(false);
         }
-    } else if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
+        !existing.is_empty() && !existing.ends_with('\n')
+    } else {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        false
+    };
 
     let mut opts = OpenOptions::new();
     opts.create(true).append(true);
@@ -79,7 +100,8 @@ pub fn append_evidence(path: &Path, record: &EvidenceRecord) -> Result<bool, Str
         opts.mode(0o600);
     }
     let mut file = opts.open(path).map_err(|e| e.to_string())?;
-    writeln!(file, "{line}").map_err(|e| e.to_string())?;
+    let separator = if needs_separator { "\n" } else { "" };
+    writeln!(file, "{separator}{line}").map_err(|e| e.to_string())?;
     file.sync_all().map_err(|e| e.to_string())?;
     Ok(true)
 }
@@ -95,14 +117,9 @@ pub fn verify_ledger(path: &Path) -> Result<LedgerStats, String> {
         if trimmed.is_empty() {
             continue;
         }
-        if trimmed.starts_with('{')
-            && trimmed.ends_with('}')
-            && let Some(id) = extract_json_str(trimmed, "id")
-            && let Some(digest) = extract_json_str(trimmed, "digest_sha256")
-            && is_sha256_hex(digest)
-        {
+        if let Some(fields) = parse_ledger_fields(trimmed) {
             valid_lines += 1;
-            seen.insert(id.to_string());
+            seen.insert(fields.id);
         } else {
             malformed_lines += 1;
         }
@@ -183,6 +200,94 @@ mod tests {
             })
         );
         let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn verify_requires_structural_json_and_top_level_fields() {
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let path = env::temp_dir().join(format!("huntsman-ledger-structure-{ts}.ndjson"));
+        let digest = "a".repeat(64);
+        let content = [
+            format!(r#"{{"id":"ev:1","digest_sha256":"{digest}"}}"#),
+            format!(r#"{{ "id" : "ev:2", "digest_sha256" : "{digest}" }}"#),
+            format!(r#"{{"id":"ev:3","digest_sha256":"{digest}",}}"#),
+            format!(r#"{{"nested":{{"id":"ev:4","digest_sha256":"{digest}"}}}}"#),
+            format!(r#"{{"id":"ev:5","id":"ev:6","digest_sha256":"{digest}"}}"#),
+            format!(r#"{{"id":"ev:7","digest_sha256":"short","digest_sha256":"{digest}"}}"#),
+            format!(r#"["ev:8","{digest}"]"#),
+            format!(r#"{{"id":"","digest_sha256":"{digest}"}}"#),
+        ]
+        .join("\n");
+        assert!(fs::write(&path, content).is_ok());
+        let result = verify_ledger(&path);
+        let _ = fs::remove_file(&path);
+        assert_eq!(
+            result.ok(),
+            Some(LedgerStats {
+                valid_lines: 2,
+                malformed_lines: 6,
+                unique_ids: 2,
+            })
+        );
+    }
+
+    #[test]
+    fn append_refuses_malformed_existing_ledger_without_writing() {
+        let Some(rec) = sample_record("1") else {
+            panic!("valid synthetic record required");
+        };
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let path = env::temp_dir().join(format!("huntsman-ledger-append-{ts}.ndjson"));
+        let original = format!(
+            r#"{{"nested":{{"id":"ev:1","digest_sha256":"{}"}}}}"#,
+            "a".repeat(64)
+        );
+        assert!(fs::write(&path, &original).is_ok());
+        let result = append_evidence(&path, &rec);
+        let unchanged = fs::read_to_string(&path).ok();
+        let _ = fs::remove_file(&path);
+        assert!(result.is_err());
+        assert_eq!(unchanged.as_deref(), Some(original.as_str()));
+    }
+
+    #[test]
+    fn append_preserves_valid_unterminated_line_and_decoded_id() {
+        let Some(record) = sample_record("2") else {
+            panic!("valid synthetic record required");
+        };
+        let Some(duplicate) = sample_record("1") else {
+            panic!("valid synthetic record required");
+        };
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let path = env::temp_dir().join(format!("huntsman-ledger-boundary-{ts}.ndjson"));
+        let original = format!(
+            r#"{{ "id" : "ev:1", "digest_sha256" : "{}" }}"#,
+            "a".repeat(64)
+        );
+        assert!(fs::write(&path, &original).is_ok());
+        assert_eq!(append_evidence(&path, &duplicate).ok(), Some(false));
+        assert_eq!(append_evidence(&path, &record).ok(), Some(true));
+        let content = fs::read_to_string(&path).ok();
+        let result = verify_ledger(&path).ok();
+        let _ = fs::remove_file(&path);
+        assert!(content.is_some_and(|text| text.starts_with(&format!("{original}\n"))));
+        assert_eq!(
+            result,
+            Some(LedgerStats {
+                valid_lines: 2,
+                malformed_lines: 0,
+                unique_ids: 2,
+            })
+        );
     }
 
     #[test]
