@@ -129,8 +129,11 @@ fn inspect_repo(repo_dir: &Path) -> RepoReport {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "unknown".to_string());
-    let dirty = run_git_cmd(repo_dir, &["status", "--porcelain", "--untracked-files=all"])
-        .map(|s| !s.trim().is_empty());
+    let dirty = run_git_cmd(
+        repo_dir,
+        &["status", "--porcelain", "--untracked-files=all"],
+    )
+    .map(|s| !s.trim().is_empty());
     RepoReport {
         path: repo_dir.to_string_lossy().to_string(),
         head_short,
