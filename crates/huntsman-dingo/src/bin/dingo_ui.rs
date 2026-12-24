@@ -519,6 +519,39 @@ mod tests {
     }
 
     #[test]
+    fn console_accepts_only_unambiguous_loopback_authority() -> io::Result<()> {
+        for (version, headers, expected) in [
+            ("HTTP/1.1", "Host: {addr}\r\n", 200),
+            ("HTTP/1.1", "Host: LOCALHOST:{port}\r\n", 200),
+            ("HTTP/1.1", "Host: localhost\r\n", 200),
+            ("HTTP/1.0", "", 200),
+            ("HTTP/1.1", "Host: example.invalid\r\n", 400),
+            ("HTTP/1.1", "", 400),
+            ("HTTP/1.1", "Host: {addr}\r\nHost: {addr}\r\n", 400),
+            ("HTTP/1.1", "Host: 127.0.0.1:0\r\n", 400),
+            ("HTTP/1.0", "Host: example.invalid\r\n", 400),
+            ("HTTP/1.1", "Host : {addr}\r\n", 400),
+        ] {
+            let listener = TcpListener::bind(("127.0.0.1", 0))?;
+            let addr = listener.local_addr()?;
+            let mut client = TcpStream::connect(addr)?;
+            client.set_read_timeout(Some(Duration::from_secs(3)))?;
+            let headers = headers
+                .replace("{addr}", &addr.to_string())
+                .replace("{port}", &addr.port().to_string());
+            write!(client, "GET /health {version}\r\n{headers}\r\n")?;
+            handle_client(listener.accept()?.0);
+            let mut response = String::new();
+            client.read_to_string(&mut response)?;
+            assert!(
+                response.starts_with(&format!("HTTP/1.1 {expected} ")),
+                "{version} {headers:?}: {response}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn parses_cli_port_argument() {
         assert_eq!(
             parse_port_arg(vec!["--port".to_string(), "18870".to_string()]),
