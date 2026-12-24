@@ -10,16 +10,53 @@ const PAGE: &str = r#"<!doctype html><html lang="en"><meta charset="utf-8"><meta
 type Reply = (u16, &'static str, String);
 const JSON: &str = "application/json";
 const HTML: &str = "text/html";
+const HEADER_LIMIT: Duration = Duration::from_secs(5);
+const REQUEST_LIMIT: Duration = Duration::from_secs(8);
+const IDLE_LIMIT: Duration = Duration::from_secs(3);
+
+fn remaining_read_budget(elapsed: Duration, limit: Duration) -> Result<Duration, u16> {
+    limit
+        .checked_sub(elapsed)
+        .filter(|remaining| !remaining.is_zero())
+        .map(|remaining| remaining.min(IDLE_LIMIT))
+        .ok_or(408)
+}
+
+fn read_budget(s: &TcpStream, start: Instant, limit: Duration) -> Result<(), u16> {
+    let timeout = remaining_read_budget(start.elapsed(), limit)?;
+    s.set_read_timeout(Some(timeout)).map_err(|_| 400u16)
+}
+
+fn read_error(e: io::Error) -> u16 {
+    match e.kind() {
+        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => 408,
+        _ => 400,
+    }
+}
+
+// RFC 9110 field-name is a nonempty HTTP token.
+fn valid_field_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
+}
+
+fn valid_field_value(value: &str) -> bool {
+    !value.bytes().any(|b| (b < 0x20 && b != b'\t') || b == 0x7f)
+}
 
 fn request(s: &TcpStream, host: &str) -> Result<Reply, u16> {
     let mut reader = BufReader::new(s);
     let mut header = Vec::new();
     let start = Instant::now();
     while !header.ends_with(b"\r\n\r\n") {
-        if header.len() >= 8192 || start.elapsed() > Duration::from_secs(5) {
+        if header.len() >= 8192 {
             return Err(431);
         }
-        let buf = reader.fill_buf().map_err(|_| 400u16)?;
+        read_budget(s, start, HEADER_LIMIT)?;
+        let buf = reader.fill_buf().map_err(read_error)?;
+        remaining_read_budget(start.elapsed(), HEADER_LIMIT)?;
         if buf.is_empty() {
             return Err(400);
         }
@@ -40,9 +77,10 @@ fn request(s: &TcpStream, host: &str) -> Result<Reply, u16> {
     let mut fields = std::collections::BTreeMap::new();
     for line in lines.filter(|l| !l.is_empty()) {
         let (key, val) = line.split_once(':').ok_or(400u16)?;
-        if key.trim() != key
+        if !valid_field_name(key)
+            || !valid_field_value(val)
             || fields
-                .insert(key.to_ascii_lowercase(), val.trim())
+                .insert(key.to_ascii_lowercase(), val.trim_matches([' ', '\t']))
                 .is_some()
         {
             return Err(400);
@@ -69,17 +107,21 @@ fn request(s: &TcpStream, host: &str) -> Result<Reply, u16> {
     if get("content-type").split(';').next() != Some(if form { "text/plain" } else { JSON }) {
         return Err(415);
     }
-    let n = get("content-length").parse::<usize>().map_err(|_| 411u16)?;
+    // RFC 9110 Content-Length uses decimal digits, not a signed integer.
+    let length = fields.get("content-length").copied().ok_or(411u16)?;
+    if length.is_empty() || !length.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(400);
+    }
+    let n = length.parse::<usize>().map_err(|_| 413u16)?;
     if n > 65536 + if form { 7 } else { 0 } {
         return Err(413);
     }
     let mut body = vec![0; n];
     let mut pos = 0;
     while pos < n {
-        if start.elapsed() > Duration::from_secs(8) {
-            return Err(408);
-        }
-        let count = reader.read(&mut body[pos..]).map_err(|_| 400u16)?;
+        read_budget(s, start, REQUEST_LIMIT)?;
+        let count = reader.read(&mut body[pos..]).map_err(read_error)?;
+        remaining_read_budget(start.elapsed(), REQUEST_LIMIT)?;
         if count == 0 {
             return Err(400);
         }
@@ -168,5 +210,60 @@ mod tests {
                 exchange("/compare", origin, mime, "[]").starts_with(&format!("HTTP/1.1 {code} "))
             );
         }
+    }
+    // Exercise only the local parser on a disposable loopback socket.
+    fn raw_post(fields: &str, body: &str) -> Result<String, Box<dyn std::error::Error>> {
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let addr = listener.local_addr()?;
+        let mut client = TcpStream::connect(addr)?;
+        write!(
+            client,
+            "POST /compare HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\n{fields}\r\n{body}"
+        )?;
+        client.shutdown(std::net::Shutdown::Write)?;
+        handle(listener.accept()?.0, &addr.to_string())?;
+        let mut out = String::new();
+        client.read_to_string(&mut out)?;
+        Ok(out)
+    }
+
+    #[test]
+    fn rejects_malformed_header_names_and_lengths() -> Result<(), Box<dyn std::error::Error>> {
+        for (fields, status) in [
+            ("Content-Length: +2\r\n", 400),
+            ("Content-Length: -2\r\n", 400),
+            ("Content-Length: \r\n", 400),
+            ("Content-Length: 2x\r\n", 400),
+            ("Content-Length: 2\r\nBad Name: x\r\n", 400),
+            ("Content-Length: 2\r\n: x\r\n", 400),
+            ("Content-Length: 99999999999999999999999999\r\n", 413),
+            ("Content-Length: 65537\r\n", 413),
+            ("", 411),
+            ("Content-Length: 0002\r\nX-Test: a\tb\r\n", 422),
+        ] {
+            let response = raw_post(fields, "[]")?;
+            assert!(
+                response.starts_with(&format!("HTTP/1.1 {status} ")),
+                "{status}: {response}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn request_budget_cannot_exceed_deadline_or_idle_limit() {
+        assert_eq!(
+            remaining_read_budget(Duration::ZERO, HEADER_LIMIT),
+            Ok(IDLE_LIMIT)
+        );
+        assert_eq!(
+            remaining_read_budget(Duration::from_millis(4900), HEADER_LIMIT),
+            Ok(Duration::from_millis(100))
+        );
+        assert_eq!(remaining_read_budget(HEADER_LIMIT, HEADER_LIMIT), Err(408));
+        assert_eq!(
+            remaining_read_budget(Duration::from_secs(9), REQUEST_LIMIT),
+            Err(408)
+        );
     }
 }
