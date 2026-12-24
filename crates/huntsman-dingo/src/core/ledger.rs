@@ -186,6 +186,60 @@ mod tests {
     }
 
     #[test]
+    fn verify_requires_structural_json_and_top_level_fields() {
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let path = env::temp_dir().join(format!("huntsman-ledger-structure-{ts}.ndjson"));
+        let digest = "a".repeat(64);
+        let content = [
+            format!(r#"{{"id":"ev:1","digest_sha256":"{digest}"}}"#),
+            format!(r#"{{ "id" : "ev:2", "digest_sha256" : "{digest}" }}"#),
+            format!(r#"{{"id":"ev:3","digest_sha256":"{digest}",}}"#),
+            format!(r#"{{"nested":{{"id":"ev:4","digest_sha256":"{digest}"}}}}"#),
+            format!(r#"{{"id":"ev:5","id":"ev:6","digest_sha256":"{digest}"}}"#),
+            format!(r#"{{"id":"ev:7","digest_sha256":"short","digest_sha256":"{digest}"}}"#),
+            format!(r#"["ev:8","{digest}"]"#),
+            format!(r#"{{"id":"","digest_sha256":"{digest}"}}"#),
+        ]
+        .join("\n");
+        assert!(fs::write(&path, content).is_ok());
+        let result = verify_ledger(&path);
+        let _ = fs::remove_file(&path);
+        assert_eq!(
+            result.ok(),
+            Some(LedgerStats {
+                valid_lines: 2,
+                malformed_lines: 6,
+                unique_ids: 2,
+            })
+        );
+    }
+
+    #[test]
+    fn append_refuses_malformed_existing_ledger_without_writing() {
+        let Some(rec) = sample_record("1") else {
+            panic!("valid synthetic record required");
+        };
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let path = env::temp_dir().join(format!("huntsman-ledger-append-{ts}.ndjson"));
+        let original = format!(
+            r#"{{"nested":{{"id":"ev:1","digest_sha256":"{}"}}}}"#,
+            "a".repeat(64)
+        );
+        assert!(fs::write(&path, &original).is_ok());
+        let result = append_evidence(&path, &rec);
+        let unchanged = fs::read_to_string(&path).ok();
+        let _ = fs::remove_file(&path);
+        assert!(result.is_err());
+        assert_eq!(unchanged.as_deref(), Some(original.as_str()));
+    }
+
+    #[test]
     fn rejects_invalid_digest() {
         let Some(mut rec) = sample_record("bad_digest") else {
             return;
