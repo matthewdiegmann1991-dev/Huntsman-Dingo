@@ -98,8 +98,7 @@ fn inspect_lock(lock: &Path) -> String {
         _ => return "LOCK_OWNER_MALFORMED_OR_UNAVAILABLE".into(),
     }
     let mut record = String::new();
-    let result = fs::File::open(&owner)
-        .and_then(|file| file.take(257).read_to_string(&mut record));
+    let result = fs::File::open(&owner).and_then(|file| file.take(257).read_to_string(&mut record));
     if result.is_err() || record.len() > 256 {
         return "LOCK_OWNER_MALFORMED_OR_UNAVAILABLE".into();
     }
