@@ -32,6 +32,11 @@ logfile_for() {
   fi
 }
 
+# The log is local service state, not an arbitrary file or stream.
+log_path_safe() {
+  [[ ! -L "$1" ]] && [[ ! -e "$1" || -f "$1" ]]
+}
+
 binary_for() {
   local name="$1"
   local candidate
@@ -145,8 +150,12 @@ start_named() {
   local pidfile logfile binary pid token helper
   pidfile="$(pidfile_for "$name" "$port")"
   logfile="$(logfile_for "$name" "$port")"
-  if [[ -L "$pidfile" || -L "$pidfile.identity" || -L "$logfile" ]]; then
+  if [[ -L "$pidfile" || -L "$pidfile.identity" ]]; then
     echo "Refusing service state symlink: $name" >&2
+    return 1
+  fi
+  if ! log_path_safe "$logfile"; then
+    echo "UNSAFE_LOG_PATH: $logfile" >&2
     return 1
   fi
   if alive "$name" "$pidfile"; then
@@ -366,6 +375,14 @@ case "$cmd" in
     ;;
   logs)
     logfile="$(logfile_for huntsman-dingo "$port")"
-    tail -n 40 "$logfile" 2>/dev/null || echo 'No logs'
+    if ! log_path_safe "$logfile"; then
+      echo "UNSAFE_LOG_PATH: $logfile" >&2
+      exit 1
+    fi
+    if [[ -e "$logfile" ]]; then
+      tail -n 40 -- "$logfile"
+    else
+      echo 'No logs'
+    fi
     ;;
 esac

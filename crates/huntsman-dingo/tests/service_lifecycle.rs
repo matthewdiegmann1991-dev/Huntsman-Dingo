@@ -114,6 +114,38 @@ fn read_only_service_commands_do_not_create_or_chmod_state()
 }
 
 #[test]
+fn service_log_rejects_symlink_and_nonregular_paths() -> Result<(), Box<dyn std::error::Error>> {
+    let fixture = Fixture::new()?;
+    let log = fixture.0.join("instance-8080.log");
+    let target = fixture.0.join("unrelated-fixture.txt");
+    fs::write(&target, "unrelated synthetic content\n")?;
+    symlink(&target, &log)?;
+    let out = fixture.invoke(&["logs", "8080"])?;
+    assert!(!out.status.success(), "log command followed a symlink");
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("unrelated synthetic content"));
+    assert!(fs::symlink_metadata(&log)?.file_type().is_symlink());
+    fs::remove_file(&log)?;
+    assert_eq!(
+        fs::read_to_string(&target)?,
+        "unrelated synthetic content\n"
+    );
+    fs::create_dir(&log)?;
+    let out = fixture.invoke(&["logs", "8080"])?;
+    assert!(!out.status.success(), "nonregular log accepted");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("UNSAFE_LOG_PATH"));
+    let start = fixture.invoke(&["start", "8080"])?;
+    assert!(!start.status.success());
+    assert!(String::from_utf8_lossy(&start.stderr).contains("UNSAFE_LOG_PATH"));
+    assert!(!fixture.0.join("instance-8080.pid").exists());
+    assert!(log.is_dir());
+    fs::remove_dir(&log)?;
+    fs::write(&log, "synthetic service log\n")?;
+    expect_launcher(fixture.invoke(&["logs", "8080"])?, "synthetic service log");
+    assert_eq!(fs::read_to_string(&log)?, "synthetic service log\n");
+    Ok(())
+}
+
+#[test]
 fn refuses_unverified_live_pid_without_signalling_it() -> Result<(), Box<dyn std::error::Error>> {
     let fixture = Fixture::new()?;
     let mut child = OwnedChild(Command::new("sleep").arg("30").spawn()?);
