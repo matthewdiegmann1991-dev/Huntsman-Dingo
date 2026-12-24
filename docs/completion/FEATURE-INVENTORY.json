@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "baseline": "300aeb707b714841d7a34c7111b0d8ed2a4e6efe",
-  "note": "The original feature requirements baseline is retained. The tracked-tree snapshot is a separate exact historical inventory; neither membership nor targeted review establishes whole-file acceptance or physical Android verification.",
+  "note": "Original feature requirements baseline retained; F015–F017 make existing archive, managed service and historical consolidation obligations explicit. Current evidence snapshot is a historical exact commit, not the later tracking-only commit. CI_PASS means only the specified hosted scope; VERIFIED source archive is not device release acceptance. No project-wide completion percentage is established.",
   "features": [
     {
       "id": "F001",
@@ -17,81 +17,178 @@
         "crates/manifest-compare/Cargo.toml",
         "crates/manifest-compare/xtask/Cargo.toml"
       ],
-      "test_files": [],
-      "evidence": [
-        "https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/actions/runs/51615165565/job/159536973406"
+      "test_files": [
+        "crates/manifest-compare/xtask/main.rs"
       ],
-      "next_action": "Hosted workspace checks passed with 130 tests at the pinned snapshot. Physical Android compilation and runtime remain untested."
+      "evidence": [
+        "https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/actions/runs/51643986901/job/159633362659"
+      ],
+      "evidence_sha": "b67673713256023182d9885cdb08f08d901f175c",
+      "evidence_scope": "Four workspace members; hosted formatting, locked metadata, check, lint, 144 tests and release build passed.",
+      "native_acceptance": "NOT_TESTED",
+      "next_action": "Run exact-revision physical Android build gates. Retain separate native result."
     },
     {
       "id": "F002",
       "description": "CLI",
-      "implementation_status": "UNKNOWN",
-      "verification_status": "NOT_TESTED",
-      "source_files": [],
-      "test_files": [],
-      "evidence": [],
-      "next_action": "Inventory actual implementation and acceptance tests"
+      "implementation_status": "PARTIAL",
+      "verification_status": "CI_PASS",
+      "source_files": [
+        "crates/huntsman-dingo/src/main.rs",
+        "crates/huntsman-dingo/src/bin/doctor.rs",
+        "crates/huntsman-dingo/src/bin/dingo_ui.rs",
+        "crates/manifest-compare/cli.rs"
+      ],
+      "test_files": [
+        "crates/huntsman-dingo/src/main.rs",
+        "crates/huntsman-dingo/src/bin/doctor.rs",
+        "crates/huntsman-dingo/src/bin/dingo_ui.rs",
+        "crates/manifest-compare/cli.rs"
+      ],
+      "evidence": [
+        "https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/actions/runs/51643986901/job/159633362659"
+      ],
+      "evidence_sha": "b67673713256023182d9885cdb08f08d901f175c",
+      "evidence_scope": "Hosted CLI flag, argument, exact JSON/HTML fixture and output-failure tests passed; not all CLI commands or target runtime.",
+      "native_acceptance": "NOT_TESTED",
+      "next_action": "Inventory and exercise documented CLI commands and negative cases on physical Termux."
     },
     {
       "id": "F003",
       "description": "HTTP API",
-      "implementation_status": "UNKNOWN",
-      "verification_status": "NOT_TESTED",
-      "source_files": [],
-      "test_files": [],
-      "evidence": [],
-      "next_action": "Inventory actual implementation and acceptance tests"
+      "implementation_status": "PARTIAL",
+      "verification_status": "CI_PASS",
+      "source_files": [
+        "crates/huntsman-dingo/src/main.rs",
+        "crates/huntsman-dingo/src/bin/dingo_ui.rs",
+        "crates/manifest-compare/web.rs",
+        "crates/hse-node/src/main.rs"
+      ],
+      "test_files": [
+        "crates/huntsman-dingo/tests/loopback_http_contract.rs",
+        "crates/huntsman-dingo/src/bin/dingo_ui.rs",
+        "crates/manifest-compare/web.rs"
+      ],
+      "evidence": [
+        "https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/actions/runs/51643986901/job/159633362659"
+      ],
+      "evidence_sha": "b67673713256023182d9885cdb08f08d901f175c",
+      "evidence_scope": "Hosted owned-loopback health/status/service identity/UI, bounded request handling and local authority tests passed; no claim of complete route coverage.",
+      "native_acceptance": "NOT_TESTED",
+      "next_action": "Map remaining local route contracts; verify exact owned service and CLI/API agreement on device."
     },
     {
       "id": "F004",
       "description": "Mobile Web UI",
-      "implementation_status": "UNKNOWN",
-      "verification_status": "NOT_TESTED",
-      "source_files": [],
-      "test_files": [],
-      "evidence": [],
-      "next_action": "Inventory actual implementation and acceptance tests"
+      "implementation_status": "PARTIAL",
+      "verification_status": "CI_PASS",
+      "source_files": [
+        "crates/huntsman-dingo/web/index.html",
+        "crates/huntsman-dingo/src/bin/dingo_ui.rs",
+        "crates/manifest-compare/report.rs",
+        "crates/manifest-compare/web.rs",
+        "crates/hse-node/src/main.rs"
+      ],
+      "test_files": [
+        "crates/huntsman-dingo/tests/loopback_http_contract.rs",
+        "crates/huntsman-dingo/src/bin/dingo_ui.rs",
+        "crates/manifest-compare/cli.rs",
+        "crates/hse-node/src/main.rs"
+      ],
+      "evidence": [
+        "https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/actions/runs/51643986901/job/159633362659"
+      ],
+      "evidence_sha": "b67673713256023182d9885cdb08f08d901f175c",
+      "evidence_scope": "Hosted HTTP dashboard content, static UI assertions, offline HTML byte parity and visibility checks passed. No actual Android Chrome render.",
+      "native_acceptance": "NOT_TESTED",
+      "next_action": "Confirm current dashboard and local API in physical same-phone Chrome; test documented local workflows."
     },
     {
       "id": "F005",
       "description": "OSINT module registry",
-      "implementation_status": "UNKNOWN",
-      "verification_status": "NOT_TESTED",
-      "source_files": [],
-      "test_files": [],
-      "evidence": [],
-      "next_action": "Inventory actual implementation and acceptance tests"
+      "implementation_status": "PARTIAL",
+      "verification_status": "CI_PASS",
+      "source_files": [
+        "crates/huntsman-dingo/src/core/mod.rs",
+        "crates/huntsman-dingo/src/core/runtime.rs",
+        "crates/huntsman-dingo/src/main.rs"
+      ],
+      "test_files": [
+        "crates/huntsman-dingo/src/main.rs",
+        "crates/huntsman-dingo/src/bin/dingo_ui.rs"
+      ],
+      "evidence": [
+        "https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/actions/runs/51643986901/job/159633362659"
+      ],
+      "evidence_sha": "b67673713256023182d9885cdb08f08d901f175c",
+      "evidence_scope": "Hosted tests establish compiled module listing and consolidated local tool discovery, not independent provider collection or coverage.",
+      "native_acceptance": "NOT_TESTED",
+      "next_action": "Map permitted source contracts and actual callers. Keep unavailable or disallowed acquisition separately scoped."
     },
     {
       "id": "F006",
       "description": "Scan orchestration",
-      "implementation_status": "UNKNOWN",
-      "verification_status": "NOT_TESTED",
-      "source_files": [],
-      "test_files": [],
-      "evidence": [],
-      "next_action": "Inventory actual implementation and acceptance tests"
+      "implementation_status": "PARTIAL",
+      "verification_status": "CI_PASS",
+      "source_files": [
+        "crates/huntsman-dingo/src/core/scheduler.rs",
+        "crates/huntsman-dingo/src/core/recovery.rs"
+      ],
+      "test_files": [
+        "crates/huntsman-dingo/src/core/scheduler.rs",
+        "crates/huntsman-dingo/src/core/recovery.rs"
+      ],
+      "evidence": [
+        "https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/actions/runs/51643986901/job/159633362659"
+      ],
+      "evidence_sha": "b67673713256023182d9885cdb08f08d901f175c",
+      "evidence_scope": "Hosted bounded queue, duplicate scheduling, cancellation and failure/retry class unit tests passed; durable end-to-end execution not established.",
+      "native_acceptance": "NOT_TESTED",
+      "next_action": "Verify integration of scheduler, persistence and recovery on approved synthetic inputs; do not treat unit functions as connected jobs."
     },
     {
       "id": "F007",
       "description": "SQLite evidence persistence",
-      "implementation_status": "UNKNOWN",
-      "verification_status": "NOT_TESTED",
-      "source_files": [],
-      "test_files": [],
-      "evidence": [],
-      "next_action": "Inventory actual implementation and acceptance tests"
+      "implementation_status": "PARTIAL",
+      "verification_status": "CI_PASS",
+      "source_files": [
+        "crates/huntsman-dingo/src/investigations.rs",
+        "crates/huntsman-dingo/src/core/ledger.rs",
+        "crates/huntsman-dingo/src/core/domain.rs"
+      ],
+      "test_files": [
+        "crates/huntsman-dingo/src/investigations.rs",
+        "crates/huntsman-dingo/src/core/ledger.rs",
+        "crates/huntsman-dingo/src/core/domain.rs"
+      ],
+      "evidence": [
+        "https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/actions/runs/51643986901/job/159633362659"
+      ],
+      "evidence_sha": "b67673713256023182d9885cdb08f08d901f175c",
+      "evidence_scope": "Hosted SQLite investigation reopen and bounded result tests; separate offline NDJSON structural/digest/conflict and concurrent append tests passed. Combined evidence-to-SQLite pipeline not established.",
+      "native_acceptance": "NOT_TESTED",
+      "next_action": "Verify investigation-specific synthetic persistence, rollback, export and restart on physical Android; distinguish SQLite and NDJSON stores."
     },
     {
       "id": "F008",
       "description": "Entity graph",
-      "implementation_status": "UNKNOWN",
-      "verification_status": "NOT_TESTED",
-      "source_files": [],
-      "test_files": [],
-      "evidence": [],
-      "next_action": "Inventory actual implementation and acceptance tests"
+      "implementation_status": "PARTIAL",
+      "verification_status": "CI_PASS",
+      "source_files": [
+        "crates/huntsman-dingo/src/core/graph.rs",
+        "crates/huntsman-dingo/src/graph_api.rs"
+      ],
+      "test_files": [
+        "crates/huntsman-dingo/src/core/graph.rs",
+        "crates/huntsman-dingo/src/graph_api.rs"
+      ],
+      "evidence": [
+        "https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/actions/runs/51643986901/job/159633362659"
+      ],
+      "evidence_sha": "b67673713256023182d9885cdb08f08d901f175c",
+      "evidence_scope": "Hosted bounded graph traversal, conflict disposition, explicitly opted-in fixture and scoped persisted graph tests passed.",
+      "native_acceptance": "NOT_TESTED",
+      "next_action": "Reconcile only eligible local synthetic graph contracts and verify UI/CLI/API/persistence end-to-end; no private-person correlation."
     },
     {
       "id": "F009",
@@ -101,42 +198,69 @@
       "source_files": [],
       "test_files": [],
       "evidence": [],
-      "next_action": "Inventory actual implementation and acceptance tests"
+      "evidence_sha": "b67673713256023182d9885cdb08f08d901f175c",
+      "evidence_scope": "No generic transform-engine acceptance established by this inspection.",
+      "native_acceptance": "NOT_TESTED",
+      "next_action": "Establish authorised local transformation requirements and existing interfaces before implementation."
     },
     {
       "id": "F010",
       "description": "Import and export",
-      "implementation_status": "UNKNOWN",
-      "verification_status": "NOT_TESTED",
-      "source_files": [],
-      "test_files": [],
-      "evidence": [],
-      "next_action": "Inventory actual implementation and acceptance tests"
+      "implementation_status": "PARTIAL",
+      "verification_status": "CI_PASS",
+      "source_files": [
+        "crates/huntsman-dingo/src/core/ingest.rs",
+        "crates/manifest-compare/main.rs",
+        "crates/manifest-compare/report.rs",
+        "crates/manifest-compare/cli.rs"
+      ],
+      "test_files": [
+        "crates/huntsman-dingo/src/core/ingest.rs",
+        "crates/manifest-compare/main.rs",
+        "crates/manifest-compare/cli.rs",
+        "crates/manifest-compare/report.rs"
+      ],
+      "evidence": [
+        "https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/actions/runs/51643986901/job/159633362659"
+      ],
+      "evidence_sha": "b67673713256023182d9885cdb08f08d901f175c",
+      "evidence_scope": "Hosted input bounds, path checks and offline declared-digest JSON/HTML comparison passed. Full generic import/export pipeline not demonstrated.",
+      "native_acceptance": "NOT_TESTED",
+      "next_action": "Verify supported authorised local intake and export with synthetic fixtures and traceable schemas."
     },
     {
       "id": "F011",
       "description": "Termux installation",
       "implementation_status": "PARTIAL",
-      "verification_status": "NOT_TESTED",
+      "verification_status": "CI_PASS",
       "source_files": [
         "scripts/bootstrap-termux.sh",
         "scripts/first-install-termux.sh",
         "scripts/install-termux.sh",
         "scripts/reconcile-termux-checkout.sh",
-        "scripts/huntsman-service.sh"
+        "scripts/huntsman-service.sh",
+        "scripts/verify-termux.sh"
       ],
       "test_files": [
-        "scripts/test-install-recovery.sh"
+        "scripts/test-install-recovery.sh",
+        "scripts/test-bootstrap-status.sh",
+        "scripts/test-pinned-bootstrap.sh"
       ],
       "evidence": [
-        "https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/pull/50"
+        "https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/actions/runs/51643986915/job/159633458515",
+        "https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/pull/50",
+        "https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/pull/58",
+        "https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/pull/59"
       ],
-      "next_action": "Git-only and fake-executable deployment regression fixtures passed for the scoped repair; verify actual device installation and source/binary identity separately."
+      "evidence_sha": "b67673713256023182d9885cdb08f08d901f175c",
+      "evidence_scope": "Current hosted bootstrap source-status and pinned-bootstrap policy regressions; prior installer rollback and package-preparation synthetic fixtures. Not physical installation.",
+      "native_acceptance": "NOT_TESTED",
+      "next_action": "Run exact current first install or rollback-safe operator-authorised native installation and verify installed binary/source identity."
     },
     {
       "id": "F012",
       "description": "Physical Android acceptance",
-      "implementation_status": "UNKNOWN",
+      "implementation_status": "PARTIAL",
       "verification_status": "NOT_TESTED",
       "source_files": [
         "scripts/check-termux-candidate.sh",
@@ -149,7 +273,10 @@
       "evidence": [
         "https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/pull/52"
       ],
-      "next_action": "Source-inspection fixture passed; run actual native gate, installed runtime and Chrome on physical rootless Termux for exact-revision acceptance."
+      "evidence_sha": "b67673713256023182d9885cdb08f08d901f175c",
+      "evidence_scope": "Native checker source-validation fixture at PR52; no current physical gate receipt.",
+      "native_acceptance": "NOT_TESTED",
+      "next_action": "Run exact clean checkout gate, installed owned loopback runtime, CLI, Chrome, persistence and RSS on physical rootless Termux."
     },
     {
       "id": "F013",
@@ -159,7 +286,10 @@
       "source_files": [],
       "test_files": [],
       "evidence": [],
-      "next_action": "Inventory actual implementation and acceptance tests"
+      "evidence_sha": "b67673713256023182d9885cdb08f08d901f175c",
+      "evidence_scope": "No comparable authorised benchmark established.",
+      "native_acceptance": "NOT_TESTED",
+      "next_action": "Define a like-for-like local synthetic capability benchmark before claiming parity."
     },
     {
       "id": "F014",
@@ -169,16 +299,79 @@
       "source_files": [],
       "test_files": [],
       "evidence": [],
-      "next_action": "Inventory actual implementation and acceptance tests"
+      "evidence_sha": "b67673713256023182d9885cdb08f08d901f175c",
+      "evidence_scope": "No comparable authorised benchmark established.",
+      "native_acceptance": "NOT_TESTED",
+      "next_action": "Define a like-for-like local synthetic graph/transform benchmark before claiming parity."
+    },
+    {
+      "id": "F015",
+      "description": "Commit-specific source archive",
+      "implementation_status": "IMPLEMENTED",
+      "verification_status": "VERIFIED",
+      "source_files": [
+        "scripts/archive-verified-source.py",
+        ".github/workflows/source-archive.yml"
+      ],
+      "test_files": [
+        "scripts/archive-verified-source.py"
+      ],
+      "evidence": [
+        "https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/actions/runs/51643986959/job/159633323034"
+      ],
+      "evidence_sha": "b67673713256023182d9885cdb08f08d901f175c",
+      "evidence_scope": "Hosted archive verifier matched all 76 tracked files, exact commit, modes and inner SHA-256 cbf1a495ed5103a9836e33c91c5f1ed89db9f4ee90111e3fb479e26a370c0e91; artifact 17791547534. Not an installed binary.",
+      "native_acceptance": "NOT_TESTED",
+      "next_action": "Reverify each published revision; device extraction remains separate."
+    },
+    {
+      "id": "F016",
+      "description": "Managed service lifecycle and runtime diagnostics",
+      "implementation_status": "PARTIAL",
+      "verification_status": "CI_PASS",
+      "source_files": [
+        "scripts/huntsman-service.sh",
+        "crates/huntsman-dingo/src/service_identity.rs",
+        "crates/huntsman-dingo/src/core/runtime.rs",
+        "crates/huntsman-dingo/src/bin/doctor.rs"
+      ],
+      "test_files": [
+        "crates/huntsman-dingo/tests/service_lifecycle.rs",
+        "crates/huntsman-dingo/src/core/runtime.rs",
+        "crates/huntsman-dingo/src/bin/doctor.rs"
+      ],
+      "evidence": [
+        "https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/actions/runs/51643986901/job/159633362659"
+      ],
+      "evidence_sha": "b67673713256023182d9885cdb08f08d901f175c",
+      "evidence_scope": "Hosted owned service lifecycle start/stop/restart, lock, occupied port and runtime parser tests passed; no native sustained resource measurement.",
+      "native_acceptance": "NOT_TESTED",
+      "next_action": "Run exact device lifecycle, rollback and resource gates while preserving production installation."
+    },
+    {
+      "id": "F017",
+      "description": "Historical source consolidation",
+      "implementation_status": "PARTIAL",
+      "verification_status": "NOT_TESTED",
+      "source_files": [],
+      "test_files": [],
+      "evidence": [
+        "https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/tree/b67673713256023182d9885cdb08f08d901f175c",
+        "https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/pull/27"
+      ],
+      "evidence_sha": "b67673713256023182d9885cdb08f08d901f175c",
+      "evidence_scope": "Current tracked tree inventoried. Open historical candidates and deliberately retired components must be reconciled selectively; current membership does not establish missing requirements.",
+      "native_acceptance": "NOT_TESTED",
+      "next_action": "Review compatible contributions individually with path/blob provenance, caller and acceptance evidence; no wholesale import."
     }
   ],
   "tracked_tree_snapshot": {
-    "commit": "0a88e1f1dfadb9324daacabd8220908d326608ce",
-    "git_tree_sha": "ce3e9f2c55c32ffbe64e4bfa8945dbe45306d4cf",
-    "source": "https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/tree/0a88e1f1dfadb9324daacabd8220908d326608ce",
-    "tracked_files": 74,
-    "targeted_review_paths": 8,
-    "inventory_only_paths": 66,
+    "commit": "b67673713256023182d9885cdb08f08d901f175c",
+    "git_tree_sha": "a6b72ba5517692c8a97821df5939caea8b28d239",
+    "source": "https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/tree/b67673713256023182d9885cdb08f08d901f175c",
+    "tracked_files": 76,
+    "targeted_review_paths": 15,
+    "inventory_only_paths": 61,
     "native_acceptance": "NOT_TESTED",
     "review_definitions": {
       "INVENTORIED_ONLY": "Path, mode, Git blob and size observed in the pinned tree; no review completion asserted.",
@@ -197,8 +390,8 @@
       {
         "path": ".github/workflows/ci.yml",
         "mode": "100644",
-        "git_blob_sha": "1789c98e789840092f4ca94f137d8c683c08612b",
-        "size_bytes": 2002,
+        "git_blob_sha": "e00eca209cefbf3c6eee1bc63d5a73043253fc9a",
+        "size_bytes": 2335,
         "category": "hosted_workflow",
         "review_status": "INVENTORIED_ONLY"
       },
@@ -293,23 +486,28 @@
       {
         "path": "crates/huntsman-dingo/src/bin/dingo_ui.rs",
         "mode": "100644",
-        "git_blob_sha": "63d7ec3c69585b736887378bbab3766b96d8f134",
-        "size_bytes": 17648,
+        "git_blob_sha": "36ac8d98719a8a6398492b6140fa2345adfe9741",
+        "size_bytes": 20558,
         "category": "rust_source",
         "review_status": "TARGETED_REVIEW",
         "review": {
-          "commit": "4d9438774c4203e1f67a4ef29a82e940f3729716",
-          "scope": "Bounded local HTTP console request parsing; hosted workspace tests.",
-          "evidence": "https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/pull/38"
+          "commit": "7f46c4ddb6e0a45194808ce1a50f9c719edc9af7",
+          "scope": "Local console authority validation; ten owned loopback cases",
+          "evidence": "https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/pull/66"
         }
       },
       {
         "path": "crates/huntsman-dingo/src/bin/doctor.rs",
         "mode": "100644",
-        "git_blob_sha": "bb615e8672b28e3ca96312152a3a6c110fbda0b1",
-        "size_bytes": 11368,
+        "git_blob_sha": "abfd8e3dab932d4ddc310d48d204b86c7fbea3a1",
+        "size_bytes": 13238,
         "category": "rust_source",
-        "review_status": "INVENTORIED_ONLY"
+        "review_status": "TARGETED_REVIEW",
+        "review": {
+          "commit": "ebe0e3558aa12e971471be143c66dc310e3f35c6",
+          "scope": "Read-only Git status and hidden untracked configuration regression",
+          "evidence": "https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/pull/55"
+        }
       },
       {
         "path": "crates/huntsman-dingo/src/core/domain.rs",
@@ -338,10 +536,15 @@
       {
         "path": "crates/huntsman-dingo/src/core/ledger.rs",
         "mode": "100644",
-        "git_blob_sha": "882425be65051dc78980e9ab784a4663eb4726e5",
-        "size_bytes": 6235,
+        "git_blob_sha": "b7807c60607ec4fe4d99e032aae13221bdcd19ce",
+        "size_bytes": 18086,
         "category": "rust_source",
-        "review_status": "INVENTORIED_ONLY"
+        "review_status": "TARGETED_REVIEW",
+        "review": {
+          "commit": "b67673713256023182d9885cdb08f08d901f175c",
+          "scope": "Integrated offline ledger structure, digest conflict and concurrency regression coverage at current hosted revision",
+          "evidence": "https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/pull/62"
+        }
       },
       {
         "path": "crates/huntsman-dingo/src/core/mod.rs",
@@ -362,14 +565,14 @@
       {
         "path": "crates/huntsman-dingo/src/core/runtime.rs",
         "mode": "100644",
-        "git_blob_sha": "0335e61091a25579612326b2f79ca99e583cce0b",
-        "size_bytes": 10760,
+        "git_blob_sha": "ed383292c58bdce1ed5c26c7e7b1061ea8fea582",
+        "size_bytes": 12014,
         "category": "rust_source",
         "review_status": "TARGETED_REVIEW",
         "review": {
-          "commit": "5730c3f67de10c73439923a41bc800b2da5570fd",
-          "scope": "Runtime disk-space parser regression; hosted workspace test.",
-          "evidence": "https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/pull/44"
+          "commit": "ccb255b6d103841b56a8a0a85acec79e58639ba4",
+          "scope": "Exact requested-path free-space diagnostic; hosted regression",
+          "evidence": "https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/pull/65"
         }
       },
       {
@@ -519,10 +722,15 @@
       {
         "path": "crates/manifest-compare/cli.rs",
         "mode": "100644",
-        "git_blob_sha": "ca9264939a7eeb76eb37fa1d1e7817f1d3f21f86",
-        "size_bytes": 2635,
+        "git_blob_sha": "2fe58a7b30b8029258d4029b4bcfd3ed3c909aac",
+        "size_bytes": 4315,
         "category": "rust_source",
-        "review_status": "INVENTORIED_ONLY"
+        "review_status": "TARGETED_REVIEW",
+        "review": {
+          "commit": "9953195d6122aea8d1ec36fc3715c1b5bda00ce9",
+          "scope": "Exact CLI fixtures and output error propagation",
+          "evidence": "https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/pull/56"
+        }
       },
       {
         "path": "crates/manifest-compare/expected.json",
@@ -615,8 +823,8 @@
       {
         "path": "docs/completion/FEATURE-INVENTORY.json",
         "mode": "100644",
-        "git_blob_sha": "aec70a47ffeff30076df193aa3639d5832b43755",
-        "size_bytes": 4508,
+        "git_blob_sha": "2a975d350fbe4935384723b844ff411a1cd6d4be",
+        "size_bytes": 29481,
         "category": "documentation",
         "review_status": "INVENTORIED_ONLY"
       },
@@ -708,10 +916,15 @@
       {
         "path": "scripts/bootstrap-termux.sh",
         "mode": "100644",
-        "git_blob_sha": "c1fac7745855bfd69878b6f54bfee237d064b65a",
-        "size_bytes": 3011,
+        "git_blob_sha": "769b816850fcf33ed1c3dd2ceb242579e6437f29",
+        "size_bytes": 3202,
         "category": "tooling",
-        "review_status": "INVENTORIED_ONLY"
+        "review_status": "TARGETED_REVIEW",
+        "review": {
+          "commit": "20180a7b9d9b768dcd45891686a3fd921996e696",
+          "scope": "Bootstrap source-status gates with dedicated hosted regression",
+          "evidence": "https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/pull/54"
+        }
       },
       {
         "path": "scripts/check-termux-candidate.sh",
@@ -729,10 +942,15 @@
       {
         "path": "scripts/first-install-termux.sh",
         "mode": "100644",
-        "git_blob_sha": "19739a0193893993001a7ee86705f8faa8de7bca",
-        "size_bytes": 1482,
+        "git_blob_sha": "45f1f2aef61646044fd816e491352b7f669fad83",
+        "size_bytes": 1691,
         "category": "tooling",
-        "review_status": "INVENTORIED_ONLY"
+        "review_status": "TARGETED_REVIEW",
+        "review": {
+          "commit": "d8bb7c3d1751acbdcabd99a26406fe330adce8e4",
+          "scope": "Fresh dependency order and pinned bootstrap integrity",
+          "evidence": "https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/pull/59"
+        }
       },
       {
         "path": "scripts/huntsman-service.sh",
@@ -777,6 +995,19 @@
         }
       },
       {
+        "path": "scripts/test-bootstrap-status.sh",
+        "mode": "100644",
+        "git_blob_sha": "f82df7889b34e147426b97f78c269f7af01b65f8",
+        "size_bytes": 1696,
+        "category": "test_or_fixture",
+        "review_status": "TARGETED_REVIEW",
+        "review": {
+          "commit": "20180a7b9d9b768dcd45891686a3fd921996e696",
+          "scope": "Bootstrap source-status fixture linkage",
+          "evidence": "https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/pull/54"
+        }
+      },
+      {
         "path": "scripts/test-install-recovery.sh",
         "mode": "100644",
         "git_blob_sha": "084c3fac4dff8e8bd786453720ec8e408c959d77",
@@ -803,6 +1034,19 @@
         }
       },
       {
+        "path": "scripts/test-pinned-bootstrap.sh",
+        "mode": "100644",
+        "git_blob_sha": "6504e7d529da6e31be4c51992ead3bb244ab4933",
+        "size_bytes": 938,
+        "category": "test_or_fixture",
+        "review_status": "TARGETED_REVIEW",
+        "review": {
+          "commit": "d8bb7c3d1751acbdcabd99a26406fe330adce8e4",
+          "scope": "Pinned bootstrap integrity fixture",
+          "evidence": "https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/pull/59"
+        }
+      },
+      {
         "path": "scripts/validate-completion.py",
         "mode": "100644",
         "git_blob_sha": "a226b923efd31157be7d48b144a937aed25471cf",
@@ -819,5 +1063,18 @@
         "review_status": "INVENTORIED_ONLY"
       }
     ]
+  },
+  "evidence_snapshot": {
+    "commit": "b67673713256023182d9885cdb08f08d901f175c",
+    "git_tree_sha": "a6b72ba5517692c8a97821df5939caea8b28d239",
+    "tracked_files": 76,
+    "hosted_workspace_tests_passed": 144,
+    "hosted_workspace_tests_failed": 0,
+    "hosted_checks_passed": 3,
+    "hosted_workspace_evidence": "https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/actions/runs/51643986901/job/159633362659",
+    "hosted_policy_evidence": "https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/actions/runs/51643986915/job/159633458515",
+    "source_archive_evidence": "https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/actions/runs/51643986959/job/159633323034",
+    "native_acceptance": "NOT_TESTED",
+    "completion_percentage": null
   }
 }
