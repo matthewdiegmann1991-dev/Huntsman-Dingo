@@ -302,7 +302,10 @@ fn handle(mut s: TcpStream, port: u16) -> std::io::Result<()> {
             }
         }
         "GET /api/investigations HTTP/1.1" if case_request_allowed(&req, port) => {
-            match investigations::list_json() {
+            let started = Instant::now();
+            let result = investigations::list_json();
+            metrics::record_module(matches!(result, Ok(Some(_))), started.elapsed());
+            match result {
                 Ok(Some(body)) => send(&mut s, "200 OK", "application/json", &body),
                 Ok(None) => send(
                     &mut s,
@@ -328,7 +331,9 @@ fn handle(mut s: TcpStream, port: u16) -> std::io::Result<()> {
         {
             let query = line.split_ascii_whitespace().nth(1).unwrap_or("/api/graph");
             let raw = query.split_once('?').map_or("", |(_, q)| q);
+            let started = Instant::now();
             let (code, typ, body) = graph_api::serve_persisted_graph_response(raw);
+            metrics::record_module(code == 200, started.elapsed());
             let status = match code {
                 200 => "200 OK",
                 403 => "403 Forbidden",
