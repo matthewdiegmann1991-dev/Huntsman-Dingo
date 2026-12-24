@@ -31,7 +31,10 @@ if [[ -e "$target" ]]; then
   esac
   [[ "$(git -C "$target" symbolic-ref --quiet --short HEAD)" == main ]] ||
     fail 'Checkout is not on main'
-  if [[ -n "$(git -C "$target" status --porcelain)" ]]; then
+  if ! status="$(git -C "$target" status --porcelain --untracked-files=all)"; then
+    fail "Unable to inspect checkout status"
+  fi
+  if [[ -n "$status" ]]; then
     printf 'BLOCKED: checkout contains local changes; no files were changed by bootstrap.\n' >&2
     git -C "$target" status --short --untracked-files=all >&2
     printf 'Inspect the paths above. Preserve them outside the checkout before retrying.\n' >&2
@@ -50,8 +53,9 @@ git -C "$target" merge --ff-only "$remote_sha" ||
   fail 'Divergent history preserved; manual reconciliation required'
 [[ "$(git -C "$target" rev-parse HEAD)" == "$remote_sha" ]] ||
   fail 'Checkout did not reach expected commit'
-[[ -z "$(git -C "$target" status --porcelain)" ]] ||
-  fail 'Checkout changed unexpectedly'
+status="$(git -C "$target" status --porcelain --untracked-files=all)" ||
+  fail 'Unable to inspect checkout after update'
+[[ -z "$status" ]] || fail 'Checkout changed unexpectedly'
 [[ "$(git ls-remote --exit-code "$repo" refs/heads/main | cut -f1)" == "$remote_sha" ]] ||
   fail 'Published main moved; retry after reviewing new commit'
 cd "$target"

@@ -42,6 +42,9 @@ jobs:
           bash -n scripts/*.sh
           ! grep -n 'staywatch' scripts/*.sh
 
+      - name: Bootstrap source-status regression
+        run: bash scripts/test-bootstrap-status.sh
+
       - name: Rust policy invariants (crates/huntsman-dingo/src)
         run: |
           set -euo pipefail
