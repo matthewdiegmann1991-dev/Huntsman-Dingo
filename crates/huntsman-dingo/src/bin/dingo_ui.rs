@@ -322,6 +322,42 @@ fn parse_request_line(raw: &str) -> Option<(&str, &str)> {
     Some((method, path))
 }
 
+// Accept only local authorities. HTTP/1.1 requires one Host header;
+// preserve HTTP/1.0 clients without Host, but reject foreign or duplicate values.
+fn valid_request_authority(raw: &str, port: u16) -> bool {
+    let Some((request_line, headers)) = raw.split_once("\r\n") else {
+        return false;
+    };
+    let mut host = None;
+    for line in headers.split("\r\n").take_while(|line| !line.is_empty()) {
+        let Some((name, value)) = line.split_once(':') else {
+            return false;
+        };
+        if name.is_empty()
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
+            || value.bytes().any(|b| (b < 0x20 && b != b'\t') || b == 0x7f)
+        {
+            return false;
+        }
+        if name.eq_ignore_ascii_case("host")
+            && host.replace(value.trim_matches([' ', '\t'])).is_some()
+        {
+            return false;
+        }
+    }
+    match host {
+        Some(value) => {
+            value == "127.0.0.1"
+                || value.eq_ignore_ascii_case("localhost")
+                || value == format!("127.0.0.1:{port}")
+                || value.eq_ignore_ascii_case(&format!("localhost:{port}"))
+        }
+        None => request_line.ends_with(" HTTP/1.0"),
+    }
+}
+
 fn route_request(method: &str, raw_path: &str) -> (u16, &'static str, &'static str, String, bool) {
     let is_head = method == "HEAD";
     if method != "GET" && !is_head {
@@ -410,11 +446,15 @@ fn handle_client(mut stream: TcpStream) {
     };
     let req = String::from_utf8_lossy(&header);
     match parse_request_line(&req) {
-        Some((method, path)) => {
+        Some((method, path))
+            if stream
+                .local_addr()
+                .is_ok_and(|addr| valid_request_authority(&req, addr.port())) =>
+        {
             let (code, reason, ctype, body, is_head) = route_request(method, path);
             write_response(&mut stream, code, reason, ctype, &body, is_head);
         }
-        None => write_response(
+        _ => write_response(
             &mut stream,
             400,
             "Bad Request",
