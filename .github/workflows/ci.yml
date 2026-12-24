@@ -54,6 +54,9 @@ jobs:
       - name: Native ELF header fixture regression
         run: bash scripts/test-elf-check.sh
 
+      - name: Native installed binding fixture regression
+        run: bash scripts/test-install-binding.sh
+
       - name: Rust policy invariants (crates/huntsman-dingo/src)
         run: |
           set -euo pipefail
