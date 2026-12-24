@@ -18,7 +18,7 @@ impl Drop for Server {
 }
 
 fn request(addr: SocketAddr, path: &str) -> std::io::Result<String> {
-    let stream = TcpStream::connect_timeout(&addr, Duration::from_millis(500))?;
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(500))?;
     stream.set_read_timeout(Some(Duration::from_secs(2)))?;
     stream.set_write_timeout(Some(Duration::from_secs(2)))?;
     write!(
