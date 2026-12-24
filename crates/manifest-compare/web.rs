@@ -167,13 +167,19 @@ pub fn serve() -> io::Result<()> {
 mod tests {
     use super::*;
     fn exchange(path: &str, origin: &str, mime: &str, body: &str) -> String {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        let mut client = TcpStream::connect(addr).unwrap();
-        write!(client,"POST {path} HTTP/1.1\r\nHost: {addr}\r\nOrigin: http://{}\r\nContent-Type: {mime}\r\nContent-Length: {}\r\n\r\n{body}",if origin.is_empty(){addr.to_string()}else{origin.into()},body.len()).unwrap();
-        handle(listener.accept().unwrap().0, &addr.to_string()).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind ephemeral loopback listener");
+        let addr = listener.local_addr().expect("listener has local address");
+        let mut client = TcpStream::connect(addr).expect("connect loopback test client");
+        write!(client,"POST {path} HTTP/1.1\r\nHost: {addr}\r\nOrigin: http://{}\r\nContent-Type: {mime}\r\nContent-Length: {}\r\n\r\n{body}",if origin.is_empty(){addr.to_string()}else{origin.into()},body.len()).expect("write test HTTP request");
+        handle(
+            listener.accept().expect("accept loopback test client").0,
+            &addr.to_string(),
+        )
+        .expect("handle test HTTP request");
         let mut out = String::new();
-        client.read_to_string(&mut out).unwrap();
+        client
+            .read_to_string(&mut out)
+            .expect("read test HTTP response");
         out
     }
     #[test]
@@ -182,7 +188,7 @@ mod tests {
         assert!(
             r.ends_with(
                 &crate::compare(include_bytes!("case.json"))
-                    .unwrap()
+                    .expect("valid API fixture")
                     .to_string()
             )
         );
@@ -196,7 +202,7 @@ mod tests {
             &format!("data={}\r\n", include_str!("case.json")),
         );
         assert!(r.ends_with(&crate::report::render(
-            &crate::compare(include_bytes!("case.json")).unwrap()
+            &crate::compare(include_bytes!("case.json")).expect("valid report fixture")
         )));
     }
     #[test]

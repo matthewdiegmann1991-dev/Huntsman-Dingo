@@ -61,12 +61,13 @@ mod tests {
     }
 
     #[test]
-    fn help_without_input() {
+    fn help_without_input() -> Result<(), Box<dyn std::error::Error>> {
         for flag in ["-h", "--help"] {
             let mut out = Vec::new();
-            run([flag.into()].into_iter(), NoInput, &mut out).unwrap();
+            run([flag.into()].into_iter(), NoInput, &mut out)?;
             assert!(out.starts_with(b"Usage:"));
         }
+        Ok(())
     }
 
     #[test]
