@@ -79,6 +79,50 @@ mod tests {
     }
 
     #[test]
+    fn exact_cli_fixtures() -> Result<(), Box<dyn std::error::Error>> {
+        let input = include_bytes!("case.json").as_slice();
+        let mut out = Vec::new();
+        run(std::iter::empty(), input, &mut out)?;
+        let actual: serde_json::Value = serde_json::from_slice(&out)?;
+        let expected: serde_json::Value = serde_json::from_str(include_str!("expected.json"))?;
+        assert_eq!(actual, expected);
+
+        out.clear();
+        run(["--html".into()].into_iter(), input, &mut out)?;
+        assert_eq!(out.as_slice(), include_bytes!("sample.html"));
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_manifest_produces_no_output() {
+        for flags in [vec![], vec!["--html"]] {
+            let args = flags.into_iter().map(OsString::from);
+            let mut out = Vec::new();
+            assert!(run(args, b"[]".as_slice(), &mut out).is_err());
+            assert!(out.is_empty());
+        }
+    }
+
+    #[test]
+    fn output_flush_errors_propagate() {
+        struct FailFlush;
+        impl Write for FailFlush {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Err(std::io::Error::other("fixture flush failure"))
+            }
+        }
+        for flags in [vec![], vec!["--html"], vec!["--help"]] {
+            let args = flags.into_iter().map(OsString::from);
+            let err = run(args, include_bytes!("case.json").as_slice(), FailFlush)
+                .expect_err("output flush failure must propagate");
+            assert_eq!(err.to_string(), "fixture flush failure");
+        }
+    }
+
+    #[test]
     fn server_mode() {
         assert_eq!(parse(["--serve".into()].into_iter()), Ok(Mode::Serve));
     }
