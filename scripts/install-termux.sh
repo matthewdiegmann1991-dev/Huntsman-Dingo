@@ -112,8 +112,18 @@ run_cargo_stage() {
     return "$rc"
   fi
 }
-run_cargo_stage tests cargo test --workspace --locked
-run_cargo_stage release cargo build --workspace --locked --release
+# Bind the Cargo invocation and installation source to the same native output path.
+native_target=aarch64-linux-android
+target_dir="${CARGO_TARGET_DIR:-$root/target}"
+mkdir -p -- "$target_dir" || fail 'Unable to create Cargo target directory'
+target_dir="$(CDPATH= cd -- "$target_dir" && pwd -P)" ||
+  fail 'Unable to resolve Cargo target directory'
+export CARGO_TARGET_DIR="$target_dir"
+release_dir="$target_dir/$native_target/release"
+cargo_target=(--target "$native_target" --target-dir "$target_dir")
+printf 'BUILD_TARGET=%s RELEASE_DIR=%q\n' "$native_target" "$release_dir"
+run_cargo_stage tests cargo test --workspace --locked "${cargo_target[@]}"
+run_cargo_stage release cargo build --workspace --locked --release "${cargo_target[@]}"
 verify_source
 
 install_home=$HOME
@@ -166,8 +176,13 @@ trap finish_install EXIT
 # Prepare every executable and retain the previous installation before replacing anything.
 mkdir "$stage/old"
 for name in "${files[@]}"; do
-  src="target/release/$name"
-  [[ "$name" != huntsman-service ]] || src=scripts/huntsman-service.sh
+  src="$release_dir/$name"
+  if [[ "$name" == huntsman-service ]]; then
+    src=scripts/huntsman-service.sh
+  else
+    [[ -x "$src" ]] || fail "Missing native executable: $name"
+  fi
+  [[ -f "$src" && ! -L "$src" ]] || fail "Invalid release artifact: $name"
   install -m 700 "$src" "$stage/$name"
   cmp -s "$src" "$stage/$name" || fail "Staged bytes differ: $name"
   if [[ -e "$dest/$name" || -L "$dest/$name" ]]; then

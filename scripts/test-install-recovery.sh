@@ -5,7 +5,8 @@ umask 077
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 tmp="$(mktemp -d)"
 trap 'rm -rf -- "$tmp"' EXIT
-mkdir -p "$tmp/scripts" "$tmp/target/release"
+release_dir="$tmp/build cache/aarch64-linux-android/release"
+mkdir -p "$tmp/scripts" "$tmp/target/release" "$release_dir"
 cp scripts/huntsman-service.sh "$tmp/scripts/"
 sed -n '/^install_home=/,$p' scripts/install-termux.sh > "$tmp/deploy"
 test -s "$tmp/deploy"
@@ -37,7 +38,11 @@ deploy() (
 fixture() {
   local name
   for name in huntsman-dingo manifest-compare hse-node doctor dingo_ui; do
-    printf '#!%s\n# %s\nexit 0\n' "$BASH" "$1" > "target/release/$name"
+    printf '#!%s\n# %s\nexit 0\n' "$BASH" "$1" > "$release_dir/$name"
+    chmod 700 "$release_dir/$name"
+    # Deliberately stale output at the old implicit path.
+    printf '#!%s\n# obsolete\nexit 0\n' "$BASH" > "target/release/$name"
+    chmod 700 "target/release/$name"
   done
 }
 
@@ -49,6 +54,7 @@ assert_original() {
 
 fixture first
 deploy production first >/dev/null
+cmp "$release_dir/huntsman-dingo" "$dest/huntsman-dingo"
 cp "$state/installed-receipt" "$tmp/original-receipt"
 cp "$state/installed-github-sha" "$tmp/original-sha"
 fixture second
@@ -74,13 +80,13 @@ done
 unset inject
 
 # Missing build output must fail before replacing any prior installation.
-mv -- target/release/doctor target/release/doctor.saved
+mv -- "$release_dir/doctor" "$release_dir/doctor.saved"
 set +e
 deploy production second > "$tmp/deployment.log" 2>&1
 rc=$?
 set -e
 [[ "$rc" != 0 ]] || exit 1
-mv -- target/release/doctor.saved target/release/doctor
+mv -- "$release_dir/doctor.saved" "$release_dir/doctor"
 assert_original
 
 # Staging must not alter the production installation or receipts.
@@ -92,6 +98,7 @@ assert_original
 
 # A subsequent successful production replacement advances both receipts.
 deploy production second >/dev/null
+cmp "$release_dir/huntsman-dingo" "$dest/huntsman-dingo"
 [[ "$(head -n 1 "$state/installed-receipt")" == second ]]
 [[ "$(cat "$state/installed-github-sha")" == second ]]
 (cd "$dest"; tail -n +2 "$state/installed-receipt" | sha256sum -c -)
