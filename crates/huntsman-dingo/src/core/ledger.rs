@@ -505,6 +505,4 @@ mod tests {
         let _ = fs::remove_file(&path);
         let _ = fs::remove_file(lock_database_path(&path));
     }
-
-
 }
