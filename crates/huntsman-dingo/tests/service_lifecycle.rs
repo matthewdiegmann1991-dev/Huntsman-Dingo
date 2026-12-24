@@ -68,6 +68,52 @@ impl Drop for OwnedChild {
 }
 
 #[test]
+fn read_only_service_commands_do_not_create_or_chmod_state()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = Fixture::new()?;
+    let state = fixture.0.join("absent-state");
+    let script =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scripts/huntsman-service.sh");
+    let invoke = |args: &[&str]| {
+        Command::new("bash")
+            .arg(&script)
+            .args(args)
+            .env("HOME", &fixture.0)
+            .env("HUNTSMAN_STATE_DIR", &state)
+            .env_remove("HUNTSMAN_INVESTIGATIONS_DB")
+            .env_remove("BASH_ENV")
+            .env_remove("ENV")
+            .output()
+    };
+    let commands: [(&[&str], i32, &str); 4] = [
+        (&["status", "8080"], 1, "STOPPED"),
+        (&["list"], 0, ""),
+        (&["logs", "8080"], 0, "No logs"),
+        (&["stack", "status"], 1, "STOPPED"),
+    ];
+    for &(args, code, expected) in &commands {
+        let out = invoke(args)?;
+        assert_eq!(out.status.code(), Some(code), "{args:?}");
+        assert!(String::from_utf8_lossy(&out.stdout).contains(expected));
+        assert!(!state.exists(), "read-only command created state: {args:?}");
+    }
+    fs::create_dir(&state)?;
+    fs::set_permissions(&state, fs::Permissions::from_mode(0o750))?;
+    for &(args, code, expected) in &commands {
+        let out = invoke(args)?;
+        assert_eq!(out.status.code(), Some(code), "{args:?}");
+        assert!(String::from_utf8_lossy(&out.stdout).contains(expected));
+        assert_eq!(
+            fs::metadata(&state)?.permissions().mode() & 0o777,
+            0o750,
+            "read-only command changed state permissions: {args:?}"
+        );
+        assert_eq!(fs::read_dir(&state)?.count(), 0);
+    }
+    Ok(())
+}
+
+#[test]
 fn refuses_unverified_live_pid_without_signalling_it() -> Result<(), Box<dyn std::error::Error>> {
     let fixture = Fixture::new()?;
     let mut child = OwnedChild(Command::new("sleep").arg("30").spawn()?);
