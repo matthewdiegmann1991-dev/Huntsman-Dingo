@@ -1,13 +1,13 @@
 subsystem,implementation_status,verification_status,completion_percent,evidence_sha,blocker,next_action
-Rust workspace,PARTIAL,CI_PASS,,e95eb81f300ecb88418922678fb8e8e05646de47,Native current HEAD not tested,Run native workspace gates
-CLI,PARTIAL,NOT_TESTED,,e95eb81f300ecb88418922678fb8e8e05646de47,Current native acceptance missing,Enumerate and test commands
-HTTP API,PARTIAL,NOT_TESTED,,e95eb81f300ecb88418922678fb8e8e05646de47,Runtime smoke missing,Test loopback endpoints
-Mobile Web UI,PARTIAL,NOT_TESTED,,e95eb81f300ecb88418922678fb8e8e05646de47,Android Chrome acceptance missing,Test dashboard and touch graph
-OSINT modules,PARTIAL,NOT_TESTED,,e95eb81f300ecb88418922678fb8e8e05646de47,Module inventory incomplete,Inventory and test modules
-Evidence and SQLite,PARTIAL,NOT_TESTED,,e95eb81f300ecb88418922678fb8e8e05646de47,PR integration unresolved,Test persistence and imports
-Graph and transforms,PARTIAL,NOT_TESTED,,e95eb81f300ecb88418922678fb8e8e05646de47,PR overlap unresolved,Reconcile graph candidates
-Historical consolidation,PARTIAL,NOT_TESTED,,,Accessible source inventory incomplete,Inspect historical repositories
-Termux installation,PARTIAL,NOT_TESTED,,,Current release installation unverified,Run native acceptance
-Source archive,IMPLEMENTED,VERIFIED,,e95eb81f300ecb88418922678fb8e8e05646de47,,Repeat archive on final release
-SpiderFoot parity,UNKNOWN,NOT_TESTED,,,Capability matrix not benchmarked,Run comparable workflows
-Maltego parity,UNKNOWN,NOT_TESTED,,,Capability matrix not benchmarked,Run graph workflow comparison
+Rust workspace,PARTIAL,CI_PASS,,6c52ab127be89afbd007e0c034ecba025e724dcf,Hosted Ubuntu source gates passed; native Android build and acceptance not tested,Run exact-revision native workspace gates when available; preserve the separate hosted result
+CLI,PARTIAL,NOT_TESTED,,,No exact-revision physical Android CLI acceptance evidence,Test documented local commands and negative paths on the intended device
+HTTP API,PARTIAL,NOT_TESTED,,,No exact-revision physical Android loopback runtime evidence,Verify local health and status endpoints with owned process identity and cleanup
+Mobile Web UI,PARTIAL,NOT_TESTED,,,No exact-revision same-phone Chrome acceptance,Confirm dashboard and local API connection in Chrome
+OSINT modules,PARTIAL,NOT_TESTED,,,Capability inventory and scope-specific acceptance incomplete,Reconcile documented authorised sources and synthetic fixtures; exclude private or unapproved data collection
+Evidence and SQLite,PARTIAL,NOT_TESTED,,,No exact-revision native persistence and recovery evidence,Test synthetic local records for restart persistence and error recovery
+Graph and transforms,PARTIAL,NOT_TESTED,,,Candidate overlap remains unresolved; no exact-revision native acceptance,Review eligible local synthetic graph fixtures and relevant dependencies before scoped integration
+Historical consolidation,PARTIAL,NOT_TESTED,,,Historical source inventory not yet reconciled to live main,Compare authorized source provenance; preserve unique benign contributions and avoid bulk merges
+Termux installation,PARTIAL,NOT_TESTED,,,Current revision not installed or accepted on the physical device,Verify installer output and exact binary identity separately from hosted CI
+Source archive,IMPLEMENTED,VERIFIED,,6c52ab127be89afbd007e0c034ecba025e724dcf,Hosted 68-file Git tree and portable checksum verified; physical extraction not tested,Re-run exact-commit archive and checksum for each published milestone
+SpiderFoot parity,UNKNOWN,NOT_TESTED,,,No like-for-like capability denominator or benchmark established,Define comparable authorised synthetic workflows and record independently verified outcomes
+Maltego parity,UNKNOWN,NOT_TESTED,,,No like-for-like capability denominator or benchmark established,Define comparable local synthetic graph workflows and record independently verified outcomes
