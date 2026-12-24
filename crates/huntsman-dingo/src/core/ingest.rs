@@ -134,5 +134,4 @@ mod tests {
             assert_eq!(redact_sensitive_lines(line), (line.to_string(), 0));
         }
     }
-
 }
