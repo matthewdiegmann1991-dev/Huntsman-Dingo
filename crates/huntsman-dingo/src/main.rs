@@ -351,7 +351,10 @@ fn handle(mut s: TcpStream, port: u16) -> std::io::Result<()> {
                     r#"{"error":"Invalid IP query"}"#,
                 )
             } else {
-                match ip_intelligence::inspect(value.unwrap_or("")) {
+                let started = Instant::now();
+                let result = ip_intelligence::inspect(value.unwrap_or(""));
+                metrics::record_module(result.is_ok(), started.elapsed());
+                match result {
                     Ok(body) => send(&mut s, "200 OK", "application/json", &body),
                     Err(_) => send(
                         &mut s,
