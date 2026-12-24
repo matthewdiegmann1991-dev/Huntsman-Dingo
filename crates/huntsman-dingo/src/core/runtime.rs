@@ -128,8 +128,12 @@ pub fn parse_df_pk_available_kb(output: &str) -> Option<u64> {
 }
 
 pub fn read_free_disk_kb(path: &Path) -> Option<u64> {
-    let target = if path.exists() { path } else { Path::new(".") };
-    let out = Command::new("df").arg("-Pk").arg(target).output().ok()?;
+    let out = Command::new("df")
+        .arg("-Pk")
+        .arg("--")
+        .arg(path)
+        .output()
+        .ok()?;
     if !out.status.success() {
         return None;
     }
@@ -319,6 +323,15 @@ mod tests {
         assert_eq!(parse_df_pk_available_kb(&malformed), None);
         let missing_capacity = format!("{header}/dev/a 100 20 80 bad /a\n");
         assert_eq!(parse_df_pk_available_kb(&missing_capacity), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn disk_check_does_not_substitute_current_filesystem() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let invalid = root.join("Cargo.toml").join("not-a-directory");
+        assert!(read_free_disk_kb(root).is_some());
+        assert_eq!(read_free_disk_kb(&invalid), None);
     }
 
     #[test]
