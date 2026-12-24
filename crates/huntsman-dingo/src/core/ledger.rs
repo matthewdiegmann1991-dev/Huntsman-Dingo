@@ -401,7 +401,13 @@ mod tests {
             })
             .collect();
         let results: Vec<_> = handles.into_iter().map(|handle| handle.join()).collect();
-        assert_eq!(results.iter().filter(|result| matches!(result, Ok(Ok(true)))).count(), 8);
+        assert_eq!(
+            results
+                .iter()
+                .filter(|result| matches!(result, Ok(Ok(true))))
+                .count(),
+            8
+        );
         assert_eq!(
             verify_ledger(&path).ok(),
             Some(LedgerStats {
