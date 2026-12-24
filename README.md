@@ -24,6 +24,24 @@ GitHub CI success proves installation on the physical device.
 main-branch bootstrap and cannot be merged without conflicts. Preserve that PR
 for provenance; review any unique behavior before selectively incorporating it.
 
+## First-install dependency preparation (candidate)
+
+The optional `scripts/first-install-termux.sh` prepares missing Termux packages
+and delegates repository integrity, fast-forward-only updates, build, installation,
+and verification to the maintained `scripts/bootstrap-termux.sh`. It does not
+replace the canonical bootstrap or overwrite local changes.
+
+After cloning the repository, run:
+
+```bash
+bash scripts/first-install-termux.sh
+```
+
+For an initial device with no checkout, the same script can be fetched directly
+from the canonical `main` branch after this change is merged. Downloading and
+running a remote script executes code from that branch; inspect the source first.
+A successful GitHub workflow is not evidence of physical Android acceptance.
+
 ## Members
 
 - `crates/huntsman-dingo` — consolidated CLI, local HTTP entrypoint, service discovery and mobile dashboard.
