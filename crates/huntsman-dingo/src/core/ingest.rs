@@ -117,4 +117,22 @@ mod tests {
         assert_eq!(count, 0);
         assert_eq!(clean, "status=verified\nsource=data.gov.au");
     }
+    #[test]
+    fn redacts_sensitive_fields_after_repeated_mentions_and_whitespace() {
+        for line in [
+            "password policy; password=synthetic",
+            "token\t=synthetic",
+            "API_KEY   : synthetic",
+            "secret note; SECRET : synthetic",
+            "authorization\t : synthetic",
+        ] {
+            let (clean, count) = redact_sensitive_lines(line);
+            assert_eq!(count, 1, "synthetic field must be removed");
+            assert_eq!(clean, "[REDACTED_SENSITIVE_FIELD]");
+        }
+        for line in ["password policy", "token status", "key rotation guidance"] {
+            assert_eq!(redact_sensitive_lines(line), (line.to_string(), 0));
+        }
+    }
+
 }
