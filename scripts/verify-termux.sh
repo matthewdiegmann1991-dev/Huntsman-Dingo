@@ -18,25 +18,34 @@ else
   exit 3
 fi
 root="$(git rev-parse --show-toplevel)"
-[[ "$(git -C "$root" remote get-url origin)" == "$repo" ]]
-[[ -z "$(git -C "$root" status --porcelain)" ]] || { echo "Verification requires a clean checkout" >&2; exit 4; }
 remote="$(git ls-remote "$repo" refs/heads/main | cut -f1)"
-[[ "$remote" == "$(git -C "$root" rev-parse HEAD)" ]]
-installed="$(cat "$HOME/.local/state/huntsman-dingo/installed-github-sha")"
-[[ "$installed" == "$remote" ]]
+[[ "$remote" =~ ^[0-9a-f]{40}$ ]] || { echo 'Could not resolve canonical main' >&2; exit 4; }
 binary="$HOME/.local/bin/huntsman-dingo"
-for name in huntsman-dingo manifest-compare hse-node; do
-  [[ -x "$HOME/.local/bin/$name" ]] || { echo "Missing installed binary: $name" >&2; exit 5; }
-done
 receipt="$HOME/.local/state/huntsman-dingo/installed-receipt"
 [[ -f "$receipt" ]] || { echo 'Missing installation receipt; reinstall the verified revision first' >&2; exit 5; }
 recorded="$(cat -- "$receipt")"
-observed="$(
-  printf '%s\n' "$remote"
-  cd "$HOME/.local/bin"
-  sha256sum huntsman-dingo manifest-compare hse-node doctor dingo_ui huntsman-service
-)" || { echo 'Could not hash installed files' >&2; exit 5; }
-[[ "$observed" == "$recorded" ]] || { echo 'Installed files do not match the revision receipt' >&2; exit 5; }
+
+# Compare both passes against the same pinned revision and original receipt.
+verify_install_binding() {
+  local origin actual status installed receipt_now observed name
+  origin="$(git -C "$root" remote get-url origin)" || return 1
+  actual="$(git -C "$root" rev-parse --verify HEAD)" || return 1
+  status="$(git -C "$root" status --porcelain --untracked-files=all)" || return 1
+  [[ "$origin" == "$repo" && "$actual" == "$remote" && -z "$status" ]] || return 1
+  installed="$(cat -- "$HOME/.local/state/huntsman-dingo/installed-github-sha")" || return 1
+  receipt_now="$(cat -- "$receipt")" || return 1
+  [[ "$installed" == "$remote" && "$receipt_now" == "$recorded" ]] || return 1
+  for name in huntsman-dingo manifest-compare hse-node doctor dingo_ui huntsman-service; do
+    [[ -f "$HOME/.local/bin/$name" && -x "$HOME/.local/bin/$name" ]] || return 1
+  done
+  observed="$(
+    cd -- "$HOME/.local/bin" || exit 1
+    printf '%s\n' "$remote"
+    sha256sum huntsman-dingo manifest-compare hse-node doctor dingo_ui huntsman-service
+  )" || return 1
+  [[ "$observed" == "$recorded" ]]
+}
+verify_install_binding || { echo 'FAIL: source or installed files do not match the initial revision receipt' >&2; exit 5; }
 # Android guide: https://developer.android.com/guide/practices/page-sizes
 # This checks executable PT_LOAD headers, not runtime support or shared libraries.
 check_elf() {
@@ -114,4 +123,6 @@ peak="$(LC_ALL=C awk '$1 == "VmHWM:" && $2 ~ /^[0-9]+$/ && $3 == "kB" { print $2
 [[ "$peak" =~ ^[1-9][0-9]{0,8}$ ]] || { echo 'BLOCKED: kernel peak RSS unavailable' >&2; exit 7; }
 printf 'SMOKE_PEAK_RSS_KIB=%s LIMIT_KIB=131072\n' "$peak"
 ((10#$peak <= 131072)) || { echo 'FAIL: peak RSS exceeded 128 MiB during smoke' >&2; exit 7; }
+verify_install_binding || { echo 'FAIL: source or installed files changed during smoke' >&2; exit 5; }
+printf 'SOURCE_AND_INSTALLED_BINDING_PASS github=%s\n' "$remote"
 printf 'HTTP_SMOKE_PASS Android=%s arch=%s github=%s port=%s; Chrome and sustained load not tested\n' "$(getprop ro.build.version.release)" "$(uname -m)" "$remote" "$port"
