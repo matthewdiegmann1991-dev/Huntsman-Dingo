@@ -13,6 +13,14 @@ step() {
   return "$rc"
 }
 
+verify_checkout() {
+  local expected="$1" actual status
+  actual="$(git rev-parse --verify HEAD)" || fail 'Unable to resolve checkout HEAD.'
+  [[ "$actual" == "$expected" ]] || fail 'Checkout HEAD does not match the requested SHA.'
+  status="$(git status --porcelain --untracked-files=all)" || fail 'Unable to inspect checkout status.'
+  [[ -z "$status" ]] || fail 'Checkout must be clean, including untracked files.'
+}
+
 [[ $# == 1 && $1 =~ ^[0-9a-f]{40}$ ]] || fail 'Pass the exact 40-character candidate commit SHA.'
 [[ "$(uname -m)" == aarch64 && "${PREFIX:-}" == /data/data/com.termux/files/usr && "$EUID" != 0 ]] ||
   fail 'Run in the rootless Android AArch64 Termux app.'
@@ -29,8 +37,7 @@ case "$origin" in
   https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo|https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo.git|git@github.com:matthewdiegmann1991-dev/Huntsman-Dingo.git) ;;
   *) fail 'Origin does not identify the canonical Huntsman-Dingo repository.' ;;
 esac
-[[ "$(git rev-parse --verify HEAD)" == "$1" ]] || fail 'HEAD does not match the requested SHA.'
-[[ -z "$(git status --porcelain)" ]] || fail 'Checkout must be clean, including untracked files.'
+verify_checkout "$1"
 [[ "$(rustc -vV)" == *$'\nhost: aarch64-linux-android\n'* ]] ||
   fail 'Rust toolchain must run natively on AArch64 Android.'
 printf '%s CANDIDATE %s Android=%s\n' "$(stamp)" "$1" "$android"
@@ -77,6 +84,5 @@ for binary in huntsman-dingo manifest-compare hse-node doctor dingo_ui xtask; do
   [[ -f "$file" && -x "$file" && ! -L "$file" ]] || fail "Missing regular release executable: $file"
   step sha256sum "$file"
 done
-[[ "$(git rev-parse --verify HEAD)" == "$1" && -z "$(git status --porcelain)" ]] ||
-  fail 'Checkout changed during the gate; do not accept these results.'
+verify_checkout "$1"
 printf '%s CANDIDATE_CARGO_PASS=%s (browser, installed runtime and memory not tested)\n' "$(stamp)" "$1"
