@@ -29,7 +29,7 @@ From a clean, exact canonical checkout on physical unrooted Android AArch64 Term
 
 ```bash
 bash scripts/run-native-candidate.sh "$(git rev-parse HEAD)"
-cargo test --locked -p huntsman-dingo --release --test loopback_http_contract native_candidate_endurance_600s -- --ignored --nocapture
+cargo test --locked -p huntsman-dingo --release --target aarch64-linux-android --test loopback_http_contract native_candidate_endurance_600s -- --ignored --nocapture
 ```
 
 Preserve the complete output, exact commit, target directory, executable hash, exit code and AEST timestamps. Missing kernel memory counters or a missed sample fail the test. The test does not install, replace or certify the installed executable, and is not Chrome rendering, full SQLite integrity or full release acceptance. Reconcile source and candidate hashes separately before promotion.

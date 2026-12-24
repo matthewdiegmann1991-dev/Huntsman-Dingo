@@ -243,10 +243,8 @@ mod endurance {
         let nonce = SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)?
             .as_nanos();
-        let directory = std::env::temp_dir().join(format!(
-            "dingo-endurance-{}-{nonce}",
-            std::process::id()
-        ));
+        let directory =
+            std::env::temp_dir().join(format!("dingo-endurance-{}-{nonce}", std::process::id()));
         fs::DirBuilder::new().mode(0o700).create(&directory)?;
         let scratch = Scratch(directory);
         let binary = env!("CARGO_BIN_EXE_huntsman-dingo");
@@ -277,9 +275,9 @@ mod endurance {
         let owner = pid.to_string();
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
-            if request(addr, "/api/service").is_ok_and(|reply| {
-                body(&reply).is_ok_and(|value| value == owner)
-            }) {
+            if request(addr, "/api/service")
+                .is_ok_and(|reply| body(&reply).is_ok_and(|value| value == owner))
+            {
                 break;
             }
             if server.0.try_wait()?.is_some() || Instant::now() >= deadline {
@@ -319,8 +317,7 @@ mod endurance {
         }
         let end = start + Duration::from_secs(u64::from(slots));
         thread::sleep(end.saturating_duration_since(Instant::now()));
-        if start.elapsed() < Duration::from_secs(u64::from(slots))
-            || server.0.try_wait()?.is_some()
+        if start.elapsed() < Duration::from_secs(u64::from(slots)) || server.0.try_wait()?.is_some()
         {
             return Err("endurance duration or final process check failed".into());
         }
