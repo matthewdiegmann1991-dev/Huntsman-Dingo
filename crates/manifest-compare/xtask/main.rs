@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 use std::fs;
 use std::io::{self, Write};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Instant;
 
@@ -15,6 +16,18 @@ fn check(command: &mut Command) -> io::Result<()> {
     Ok(())
 }
 
+fn validate_root(root: &Path) -> io::Result<()> {
+    if !root.join("Cargo.toml").is_file()
+        || !root.join("Cargo.lock").is_file()
+        || !root
+            .join("crates/manifest-compare/xtask/Cargo.toml")
+            .is_file()
+    {
+        return Err(io::Error::other("run from the canonical workspace root"));
+    }
+    Ok(())
+}
+
 fn main() -> io::Result<()> {
     if !std::env::args_os().skip(1).eq(["gate", "full"]) {
         return Err(io::Error::other(
@@ -22,14 +35,14 @@ fn main() -> io::Result<()> {
         ));
     }
     let root = std::env::current_dir()?;
-    if !root.join("xtask/Cargo.toml").is_file() || !root.join("Cargo.lock").is_file() {
-        return Err(io::Error::other("run from the extracted workspace root"));
-    }
+    validate_root(&root)?;
     let target = root.join("target").join("verification");
     eprintln!("Workspace {root:?} target {target:?}");
-    let input = fs::read("case.json")?;
-    let expected_html = fs::read("sample.html")?;
-    let expected_json: serde_json::Value = serde_json::from_slice(&fs::read("expected.json")?)?;
+    let fixtures = root.join("crates/manifest-compare");
+    let input = fs::read(fixtures.join("case.json"))?;
+    let expected_html = fs::read(fixtures.join("sample.html"))?;
+    let expected_json: serde_json::Value =
+        serde_json::from_slice(&fs::read(fixtures.join("expected.json"))?)?;
     if input.len() > 65536 {
         return Err(io::Error::other("fixture exceeds input limit"));
     }
@@ -86,6 +99,27 @@ fn main() -> io::Result<()> {
             }
         }
     }
-    println!("PASS host workspace and release fixtures. Physical device checks are separate.");
+    println!("PASS workspace build gates and release fixtures. Runtime acceptance is separate.");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn canonical_root_and_fixtures() -> io::Result<()> {
+        let member = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let root = member.join("../../..").canonicalize()?;
+        validate_root(&root)?;
+        assert!(validate_root(member).is_err());
+        let fixtures = root.join("crates/manifest-compare");
+        let input = fs::read(fixtures.join("case.json"))?;
+        assert!(input.len() <= 65536);
+        let _: serde_json::Value = serde_json::from_slice(&input)?;
+        let _: serde_json::Value =
+            serde_json::from_slice(&fs::read(fixtures.join("expected.json"))?)?;
+        assert!(fs::read(fixtures.join("sample.html"))?.starts_with(b"<!doctype html>"));
+        Ok(())
+    }
 }

@@ -30,7 +30,7 @@ for provenance; review any unique behavior before selectively incorporating it.
 - `crates/manifest-compare` — bounded manifest comparison, HTML reporting and local HTTP interface on port `18866`.
 - `crates/hse-node` — local HTTP telemetry/recon engine.
 
-The historical manifest-compare `xtask` sources are retained at `crates/manifest-compare/xtask` but not integrated as a workspace member yet.
+The workspace verification command is `cargo run --locked -p xtask -- gate full` from the repository root. It runs the locked workspace checks and release build, then compares the manifest-compare JSON and HTML CLI outputs against the retained fixtures. On Termux, use an available native compiler and cached dependencies if running offline. This does not itself establish physical Android runtime or Chrome acceptance.
 
 ## Android Termux (unrooted)
 
