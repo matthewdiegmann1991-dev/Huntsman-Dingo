@@ -198,3 +198,167 @@ fn local_case_cli_http_and_restart_persistence() -> Result<(), Box<dyn Error>> {
     verify(next_addr)?;
     Ok(())
 }
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+mod endurance {
+    use super::*;
+    use huntsman_dingo::core::runtime::{RSS_CEILING_KB, parse_proc_status_kb};
+    use std::{fs, os::unix::fs::DirBuilderExt, path::PathBuf, time::SystemTime};
+
+    struct Scratch(PathBuf);
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn body(response: &str) -> Result<&str, Box<dyn Error>> {
+        let (headers, payload) = response.split_once("\r\n\r\n").ok_or("HTTP framing")?;
+        if !headers.starts_with("HTTP/1.1 200 OK\r\n") {
+            return Err("HTTP status not 200".into());
+        }
+        let size = headers
+            .lines()
+            .find_map(|line| line.strip_prefix("Content-Length: "))
+            .ok_or("missing Content-Length")?
+            .parse::<usize>()?;
+        if size != payload.len() {
+            return Err("incorrect Content-Length".into());
+        }
+        Ok(payload)
+    }
+
+    fn memory(pid: u32) -> Result<(u64, u64), Box<dyn Error>> {
+        let text = fs::read_to_string(format!("/proc/{pid}/status"))
+            .map_err(|e| format!("BLOCKED: owned child memory unavailable: {e}"))?;
+        let rss = parse_proc_status_kb(&text, "VmRSS:").ok_or("BLOCKED: VmRSS unavailable")?;
+        let hwm = parse_proc_status_kb(&text, "VmHWM:").ok_or("BLOCKED: VmHWM unavailable")?;
+        if rss == 0 || hwm < rss || hwm > RSS_CEILING_KB {
+            return Err(format!("invalid or excessive memory rss={rss} hwm={hwm}").into());
+        }
+        Ok((rss, hwm))
+    }
+
+    fn run(slots: u32) -> Result<(), Box<dyn Error>> {
+        let nonce = SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos();
+        let directory =
+            std::env::temp_dir().join(format!("dingo-endurance-{}-{nonce}", std::process::id()));
+        fs::DirBuilder::new().mode(0o700).create(&directory)?;
+        let scratch = Scratch(directory);
+        let binary = env!("CARGO_BIN_EXE_huntsman-dingo");
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        let addr = listener.local_addr()?;
+        drop(listener);
+        let command = |args: &[&str]| {
+            let mut cmd = Command::new(binary);
+            cmd.args(args)
+                .env("HUNTSMAN_STATE_DIR", &scratch.0)
+                .env_remove("HUNTSMAN_INVESTIGATIONS_DB")
+                .stdin(Stdio::null());
+            cmd
+        };
+        let cli = command(&["status"]).output()?;
+        if !cli.status.success() {
+            return Err("candidate CLI status failed".into());
+        }
+        let expected: serde_json::Value = serde_json::from_slice(&cli.stdout)?;
+        let port = addr.port().to_string();
+        let mut server = Server(
+            command(&["serve", &port])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()?,
+        );
+        let pid = server.0.id();
+        let owner = pid.to_string();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if request(addr, "/api/service")
+                .is_ok_and(|reply| body(&reply).is_ok_and(|value| value == owner))
+            {
+                break;
+            }
+            if server.0.try_wait()?.is_some() || Instant::now() >= deadline {
+                return Err("owned endurance server did not start".into());
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        let start = Instant::now();
+        let mut peak = 0;
+        let mut requests = 0;
+        for slot in 0..slots {
+            let due = start + Duration::from_secs(u64::from(slot));
+            let expires = due + Duration::from_secs(1);
+            thread::sleep(due.saturating_duration_since(Instant::now()));
+            if Instant::now() >= expires {
+                return Err(format!("MISSED_SLOT={slot} requests={requests}").into());
+            }
+            if server.0.try_wait()?.is_some() {
+                return Err(format!("child exited at slot={slot}").into());
+            }
+            let identity = request(addr, "/api/service")?;
+            requests += 1;
+            if body(&identity)? != owner {
+                return Err(format!("identity changed at slot={slot}").into());
+            }
+            let status = request(addr, "/api/status")?;
+            requests += 1;
+            if serde_json::from_str::<serde_json::Value>(body(&status)?)? != expected {
+                return Err(format!("status mismatch at slot={slot}").into());
+            }
+            let (rss, hwm) = memory(pid)?;
+            peak = peak.max(hwm);
+            if Instant::now() >= expires {
+                return Err(format!("MISSED_SLOT={slot} requests={requests}").into());
+            }
+            println!("slot={slot} requests={requests} rss_kib={rss} hwm_kib={hwm}");
+        }
+        let end = start + Duration::from_secs(u64::from(slots));
+        thread::sleep(end.saturating_duration_since(Instant::now()));
+        if start.elapsed() < Duration::from_secs(u64::from(slots)) || server.0.try_wait()?.is_some()
+        {
+            return Err("endurance duration or final process check failed".into());
+        }
+        peak = peak.max(memory(pid)?.1);
+        let elapsed = start.elapsed().as_millis();
+        server.0.kill()?;
+        server.0.wait()?;
+        if TcpStream::connect_timeout(&addr, Duration::from_millis(100)).is_ok() {
+            return Err("owned listener release not confirmed".into());
+        }
+        println!(
+            "CANDIDATE_LOOPBACK_PASS slots={slots} requests={requests} failures=0 missed_slots=0 elapsed_ms={elapsed} peak_hwm_kib={peak}"
+        );
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn owned_loopback_endurance_short_contract() -> Result<(), Box<dyn Error>> {
+        run(2)
+    }
+
+    #[test]
+    #[ignore = "operator-only 600-second physical Android candidate gate"]
+    fn native_candidate_endurance_600s() -> Result<(), Box<dyn Error>> {
+        if !cfg!(all(target_os = "android", target_arch = "aarch64"))
+            || std::env::var("PREFIX").as_deref() != Ok("/data/data/com.termux/files/usr")
+        {
+            return Err("BLOCKED: native Android AArch64 Termux required".into());
+        }
+        let uid = Command::new("id").arg("-u").output()?;
+        let android = Command::new("getprop")
+            .arg("ro.build.version.release")
+            .output()?;
+        if !uid.status.success()
+            || String::from_utf8(uid.stdout)?.trim().parse::<u32>()? == 0
+            || !android.status.success()
+            || String::from_utf8(android.stdout)?.trim().is_empty()
+        {
+            return Err("BLOCKED: unrooted Android runtime required".into());
+        }
+        run(600)
+    }
+}
