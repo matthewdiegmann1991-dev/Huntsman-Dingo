@@ -27,8 +27,7 @@ fn request(addr: SocketAddr, path: &str) -> std::io::Result<String> {
     )?;
     let mut response = Vec::new();
     stream.take(256 * 1024).read_to_end(&mut response)?;
-    String::from_utf8(response)
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+    String::from_utf8(response).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
 }
 
 #[test]
