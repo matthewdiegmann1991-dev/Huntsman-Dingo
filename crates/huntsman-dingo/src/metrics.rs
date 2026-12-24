@@ -75,9 +75,15 @@ pub fn render() -> String {
     out.push_str("# HELP huntsman_http_errors_total HTTP 4xx and 5xx responses\n# TYPE huntsman_http_errors_total counter\n");
     out.push_str(&format!("huntsman_http_errors_total {errors}\n"));
     out.push_str("# HELP huntsman_http_client_errors_total HTTP 4xx responses\n# TYPE huntsman_http_client_errors_total counter\n");
-    out.push_str(&format!("huntsman_http_client_errors_total {}\n", CLIENT_ERRORS.load(Ordering::Relaxed)));
+    out.push_str(&format!(
+        "huntsman_http_client_errors_total {}\n",
+        CLIENT_ERRORS.load(Ordering::Relaxed)
+    ));
     out.push_str("# HELP huntsman_http_server_errors_total HTTP 5xx responses\n# TYPE huntsman_http_server_errors_total counter\n");
-    out.push_str(&format!("huntsman_http_server_errors_total {}\n", SERVER_ERRORS.load(Ordering::Relaxed)));
+    out.push_str(&format!(
+        "huntsman_http_server_errors_total {}\n",
+        SERVER_ERRORS.load(Ordering::Relaxed)
+    ));
     out.push_str("# HELP huntsman_http_active_requests In-flight HTTP requests\n# TYPE huntsman_http_active_requests gauge\n");
     out.push_str(&format!("huntsman_http_active_requests {active}\n"));
     out.push_str("# HELP huntsman_http_request_duration_seconds Completed request duration\n# TYPE huntsman_http_request_duration_seconds histogram\n");
@@ -97,7 +103,9 @@ pub fn render() -> String {
         "huntsman_http_request_duration_seconds_sum {}\n",
         Duration::from_micros(DURATION_US.load(Ordering::Relaxed)).as_secs_f64()
     ));
-    out.push_str(&format!("huntsman_http_request_duration_seconds_count {requests}\n"));
+    out.push_str(&format!(
+        "huntsman_http_request_duration_seconds_count {requests}\n"
+    ));
     out.push_str("# HELP huntsman_module_executions_total Completed incident ingestion operations\n# TYPE huntsman_module_executions_total counter\n");
     out.push_str(&format!(
         "huntsman_module_executions_total {}\n",
@@ -121,8 +129,16 @@ mod tests {
     #[test]
     fn histogram_consistency() {
         let output = render();
-        let count = output.lines().find_map(|line| line.strip_prefix("huntsman_http_request_duration_seconds_count ")).and_then(|v| v.parse::<u64>().ok());
-        let infinite = output.lines().find_map(|line| line.strip_prefix("huntsman_http_request_duration_seconds_bucket{le=\"+Inf\"} ")).and_then(|v| v.parse::<u64>().ok());
+        let count = output
+            .lines()
+            .find_map(|line| line.strip_prefix("huntsman_http_request_duration_seconds_count "))
+            .and_then(|v| v.parse::<u64>().ok());
+        let infinite = output
+            .lines()
+            .find_map(|line| {
+                line.strip_prefix("huntsman_http_request_duration_seconds_bucket{le=\"+Inf\"} ")
+            })
+            .and_then(|v| v.parse::<u64>().ok());
         assert_eq!(count, infinite);
     }
     #[test]
