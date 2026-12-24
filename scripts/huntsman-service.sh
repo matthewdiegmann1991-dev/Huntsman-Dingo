@@ -4,10 +4,6 @@ umask 077
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 STATE="${HUNTSMAN_STATE_DIR:-$HOME/.local/state/huntsman-dingo}"
-if [[ "${1:-}" != lock-status ]]; then
-  mkdir -p "$STATE"
-  chmod 700 "$STATE"
-fi
 DEFAULT_PORT=8080
 
 usage() {
@@ -100,6 +96,10 @@ release_mutation() {
 
 lock_mutation() {
   local lock="$STATE/.service-mutation.lock" helper token
+  # Initialise state only for commands that acquire the mutation lock.
+  # Explicit checks are required because callers use conditional execution.
+  mkdir -p "$STATE" || return 1
+  chmod 700 "$STATE" || return 1
   if ! mkdir -- "$lock" 2>/dev/null; then
     echo "SERVICE_LOCKED: $lock (use lock-status to inspect; do not clear an unverified lock)" >&2
     return 1
