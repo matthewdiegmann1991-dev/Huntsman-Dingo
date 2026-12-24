@@ -20,7 +20,9 @@ pub fn enabled() -> bool {
 pub struct Guard(std::time::Instant);
 impl Guard {
     pub fn begin() -> Option<Self> {
-        if !enabled() { return None; }
+        if !enabled() {
+            return None;
+        }
         ACTIVE.fetch_add(1, Ordering::Relaxed);
         Some(Self(std::time::Instant::now()))
     }
@@ -37,13 +39,22 @@ impl Drop for Guard {
     }
 }
 pub fn record_module(success: bool, elapsed: Duration) {
-    if !enabled() { return; }
+    if !enabled() {
+        return;
+    }
     MODULE_RUNS.fetch_add(1, Ordering::Relaxed);
-    if !success { MODULE_FAILURES.fetch_add(1, Ordering::Relaxed); }
-    MODULE_DURATION_US.fetch_add(elapsed.as_micros().min(u64::MAX as u128) as u64, Ordering::Relaxed);
+    if !success {
+        MODULE_FAILURES.fetch_add(1, Ordering::Relaxed);
+    }
+    MODULE_DURATION_US.fetch_add(
+        elapsed.as_micros().min(u64::MAX as u128) as u64,
+        Ordering::Relaxed,
+    );
 }
 pub fn record_error() {
-    if enabled() { ERRORS.fetch_add(1, Ordering::Relaxed); }
+    if enabled() {
+        ERRORS.fetch_add(1, Ordering::Relaxed);
+    }
 }
 pub fn render() -> String {
     let mut out = String::with_capacity(1400);
@@ -60,18 +71,33 @@ pub fn render() -> String {
     let mut cumulative = 0;
     for (i, limit) in LIMITS_US.iter().enumerate() {
         cumulative += BUCKETS[i].load(Ordering::Relaxed);
-        out.push_str(&format!("huntsman_http_request_duration_seconds_bucket{{le=\"{}\"}} {cumulative}\n", *limit as f64 / 1_000_000.0));
+        out.push_str(&format!(
+            "huntsman_http_request_duration_seconds_bucket{{le=\"{}\"}} {cumulative}\n",
+            *limit as f64 / 1_000_000.0
+        ));
     }
     cumulative += BUCKETS[5].load(Ordering::Relaxed);
     out.push_str(&format!("huntsman_http_request_duration_seconds_bucket{{le=\"+Inf\"}} {cumulative}\n"));
-    out.push_str(&format!("huntsman_http_request_duration_seconds_sum {}\n", Duration::from_micros(DURATION_US.load(Ordering::Relaxed)).as_secs_f64()));
+    out.push_str(&format!(
+        "huntsman_http_request_duration_seconds_sum {}\n",
+        Duration::from_micros(DURATION_US.load(Ordering::Relaxed)).as_secs_f64()
+    ));
     out.push_str(&format!("huntsman_http_request_duration_seconds_count {requests}\n"));
     out.push_str("# HELP huntsman_module_executions_total Completed incident ingestion operations\n# TYPE huntsman_module_executions_total counter\n");
-    out.push_str(&format!("huntsman_module_executions_total {}\n", MODULE_RUNS.load(Ordering::Relaxed)));
+    out.push_str(&format!(
+        "huntsman_module_executions_total {}\n",
+        MODULE_RUNS.load(Ordering::Relaxed)
+    ));
     out.push_str("# HELP huntsman_module_failures_total Failed incident ingestion operations\n# TYPE huntsman_module_failures_total counter\n");
-    out.push_str(&format!("huntsman_module_failures_total {}\n", MODULE_FAILURES.load(Ordering::Relaxed)));
+    out.push_str(&format!(
+        "huntsman_module_failures_total {}\n",
+        MODULE_FAILURES.load(Ordering::Relaxed)
+    ));
     out.push_str("# HELP huntsman_module_duration_seconds_total Total incident ingestion execution time\n# TYPE huntsman_module_duration_seconds_total counter\n");
-    out.push_str(&format!("huntsman_module_duration_seconds_total {}\n", Duration::from_micros(MODULE_DURATION_US.load(Ordering::Relaxed)).as_secs_f64()));
+    out.push_str(&format!(
+        "huntsman_module_duration_seconds_total {}\n",
+        Duration::from_micros(MODULE_DURATION_US.load(Ordering::Relaxed)).as_secs_f64()
+    ));
     out
 }
 #[cfg(test)]
