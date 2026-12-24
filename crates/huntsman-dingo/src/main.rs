@@ -4,6 +4,7 @@ mod graph_api;
 mod incident;
 mod investigations;
 mod ip_intelligence;
+mod service_identity;
 
 use std::{
     env,
@@ -391,6 +392,7 @@ fn run(a: &[String]) -> Result<(), String> {
             println!("{STATUS}");
             Ok(())
         }
+        [c, pid, binary] if c == "service-identity" => service_identity::command(pid, binary),
         [c] if c == "serve" => serve(DEFAULT_PORT).map_err(|e| e.to_string()),
         [c, p] if c == "serve" => {
             let p: u16 = p.parse().map_err(|_| "invalid port")?;
@@ -415,7 +417,7 @@ fn run(a: &[String]) -> Result<(), String> {
             }
             Ok(())
         }
-        _ => Err("usage: huntsman-dingo status | serve [port] | resolve <hostname> | ip-inspect <ip-address> | investigation-create <title> | incident-import-hibp <case-id> | incident-import-owned <case-id> | incident-import-catalogue <case-id> | incident-import-stix <case-id> | incident-import-page <case-id> | incident-import-ecs <case-id> | incident-import-cef <case-id> | incident-import-ocsf <case-id>".into()),
+        _ => Err("usage: huntsman-dingo status | serve [port] | service-identity <pid> <binary> | resolve <hostname> | ip-inspect <ip-address> | investigation-create <title> | incident-import-hibp <case-id> | incident-import-owned <case-id> | incident-import-catalogue <case-id> | incident-import-stix <case-id> | incident-import-page <case-id> | incident-import-ecs <case-id> | incident-import-cef <case-id> | incident-import-ocsf <case-id>".into()),
     }
 }
 fn main() -> ExitCode {
