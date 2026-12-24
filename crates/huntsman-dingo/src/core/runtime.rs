@@ -2,7 +2,7 @@
 
 use std::env;
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::{self, Read};
 use std::net::{SocketAddr, TcpStream};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
@@ -127,17 +127,20 @@ pub fn classify_private_mode(mode: u32) -> (String, bool) {
     (octal, ok)
 }
 
+fn classify_metadata_error(error: &io::Error) -> MetaReport {
+    let missing = error.kind() == io::ErrorKind::NotFound;
+    MetaReport {
+        status: if missing { "missing" } else { "unavailable" }.to_string(),
+        mode_octal: "none".to_string(),
+        ok: missing,
+    }
+}
+
 /// Inspects only filesystem metadata for keys.json. Never opens or reads file contents.
 pub fn inspect_keys_metadata(path: &Path) -> MetaReport {
     let meta = match fs::symlink_metadata(path) {
         Ok(m) => m,
-        Err(_) => {
-            return MetaReport {
-                status: "missing".to_string(),
-                mode_octal: "none".to_string(),
-                ok: true,
-            };
-        }
+        Err(error) => return classify_metadata_error(&error),
     };
     if meta.file_type().is_symlink() {
         return MetaReport {
@@ -176,13 +179,7 @@ pub fn inspect_keys_metadata(path: &Path) -> MetaReport {
 pub fn inspect_dir_metadata(path: &Path) -> MetaReport {
     let meta = match fs::symlink_metadata(path) {
         Ok(m) => m,
-        Err(_) => {
-            return MetaReport {
-                status: "missing".to_string(),
-                mode_octal: "none".to_string(),
-                ok: true,
-            };
-        }
+        Err(error) => return classify_metadata_error(&error),
     };
     if meta.file_type().is_symlink() || !meta.is_dir() {
         return MetaReport {
@@ -281,6 +278,34 @@ mod tests {
         assert!(is_elf_magic(b"\x7fELF\x02"));
         assert!(!is_elf_magic(b"#!/b"));
         assert!(!is_elf_magic(b"\x7fE"));
+    }
+
+    #[test]
+    fn metadata_errors_distinguish_absence_from_failed_inspection() {
+        let missing = classify_metadata_error(&io::Error::from(io::ErrorKind::NotFound));
+        assert_eq!(missing.status, "missing");
+        assert!(missing.ok);
+        for kind in [
+            io::ErrorKind::PermissionDenied,
+            io::ErrorKind::NotADirectory,
+            io::ErrorKind::Other,
+        ] {
+            let report = classify_metadata_error(&io::Error::from(kind));
+            assert_eq!(report.status, "unavailable");
+            assert!(!report.ok);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cannot_inspect_child_of_regular_file() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("Cargo.toml")
+            .join("unreachable");
+        for report in [inspect_keys_metadata(&path), inspect_dir_metadata(&path)] {
+            assert_eq!(report.status, "unavailable");
+            assert!(!report.ok);
+        }
     }
 
     #[test]
