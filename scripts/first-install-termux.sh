@@ -16,11 +16,15 @@ done
 pkg-config --exists sqlite3 || fail 'SQLite development files unavailable'
 [[ "$(rustc -vV)" == *$'\nhost: aarch64-linux-android\n'* ]] ||
   fail 'Native Android Rust compiler required'
+bootstrap_commit='4075f33ef0cd8e7135399552ad4f399e29272cdf'
+bootstrap_blob='769b816850fcf33ed1c3dd2ceb242579e6437f29'
 tmp="$(mktemp)"
 trap 'rm -f -- "$tmp"' EXIT
 curl --proto '=https' --tlsv1.2 -fsSL --retry 2 \
-  'https://raw.githubusercontent.com/matthewdiegmann1991-dev/Huntsman-Dingo/main/scripts/bootstrap-termux.sh' -o "$tmp" ||
+  "https://raw.githubusercontent.com/matthewdiegmann1991-dev/Huntsman-Dingo/$bootstrap_commit/scripts/bootstrap-termux.sh" -o "$tmp" ||
   fail 'Unable to fetch canonical bootstrap'
 [[ -s "$tmp" ]] || fail 'Empty bootstrap response'
+[[ "$(git hash-object -- "$tmp")" == "$bootstrap_blob" ]] ||
+  fail 'Bootstrap integrity mismatch; refusing execution'
 bash -n "$tmp" || fail 'Downloaded bootstrap has invalid shell syntax'
 bash "$tmp"
