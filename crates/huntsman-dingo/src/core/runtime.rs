@@ -282,9 +282,8 @@ mod tests {
     #[test]
     fn df_parser_handles_whitespace_paths_and_rejects_ambiguous_records() {
         let header = "Filesystem 1024-blocks Used Available Capacity Mounted on\n";
-        let spaced = format!(
-            "{header}/dev/mapper/my disk 100000 40000 60000 40% /mnt/my volume 1 2 3\n"
-        );
+        let spaced =
+            format!("{header}/dev/mapper/my disk 100000 40000 60000 40% /mnt/my volume 1 2 3\n");
         assert_eq!(parse_df_pk_available_kb(&spaced), Some(60_000));
         let multiple = format!("{header}/dev/a 100 20 80 20% /a\n/dev/b 200 40 160 20% /b\n");
         assert_eq!(parse_df_pk_available_kb(&multiple), None);
