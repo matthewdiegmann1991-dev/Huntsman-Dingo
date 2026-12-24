@@ -21,7 +21,10 @@ fn request(addr: SocketAddr, path: &str) -> std::io::Result<String> {
     let stream = TcpStream::connect_timeout(&addr, Duration::from_millis(500))?;
     stream.set_read_timeout(Some(Duration::from_secs(2)))?;
     stream.set_write_timeout(Some(Duration::from_secs(2)))?;
-    write!(\n        stream,\n        "GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"\n    )?;
+    write!(
+        stream,
+        "GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
+    )?;
     let mut response = Vec::new();
     stream.take(256 * 1024).read_to_end(&mut response)?;
     String::from_utf8(response)
@@ -61,7 +64,10 @@ fn loopback_status_service_identity_and_ui() -> Result<(), Box<dyn Error>> {
 
     let service = request(addr, "/api/service")?;
     assert!(service.starts_with("HTTP/1.1 200 OK\r\n"));
-    let body = service\n        .split_once("\r\n\r\n")\n        .ok_or("missing response header terminator")?\n        .1;
+    let body = service
+        .split_once("\r\n\r\n")
+        .ok_or("missing response header terminator")?
+        .1;
     assert_eq!(body, server.0.id().to_string());
 
     let ui = request(addr, "/")?;
