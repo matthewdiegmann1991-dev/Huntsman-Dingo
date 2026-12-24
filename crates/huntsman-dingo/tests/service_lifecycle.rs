@@ -46,7 +46,10 @@ impl Fixture {
 impl Drop for Fixture {
     fn drop(&mut self) {
         if self.1.load(Ordering::Relaxed) {
-            eprintln!("preserved unconfirmed lifecycle fixture: {}", self.0.display());
+            eprintln!(
+                "preserved unconfirmed lifecycle fixture: {}",
+                self.0.display()
+            );
         } else {
             let _ = fs::remove_dir_all(&self.0);
         }
