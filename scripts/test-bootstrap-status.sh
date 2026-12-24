@@ -1,6 +1,15 @@
 #!/usr/bin/env bash
 # Host-independent regression checks for bootstrap source-status enforcement.
 set -Eeuo pipefail
+# Verify the production bootstrap still uses the tested fail-closed status gates.
+bootstrap="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/bootstrap-termux.sh"
+[[ -f "$bootstrap" ]] || { echo 'FAIL: production bootstrap missing'; exit 1; }
+[[ "$(grep -Fc 'status --porcelain --untracked-files=all' "$bootstrap")" -eq 2 ]] ||
+  { echo 'FAIL: production bootstrap status gates changed'; exit 1; }
+grep -Fq 'fail "Unable to inspect checkout status"' "$bootstrap" ||
+  { echo 'FAIL: pre-update status error is not rejected'; exit 1; }
+grep -Fq "fail 'Unable to inspect checkout after update'" "$bootstrap" ||
+  { echo 'FAIL: post-update status error is not rejected'; exit 1; }
 tmp="$(mktemp -d)"
 trap 'rm -rf -- "$tmp"' EXIT
 git -C "$tmp" init -q
