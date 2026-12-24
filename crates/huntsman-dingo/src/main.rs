@@ -562,6 +562,43 @@ mod tests {
     }
 
     #[test]
+    fn metrics_http_host_isolation_and_opt_in_contract() -> Result<(), Box<dyn std::error::Error>> {
+        fn exchange(host_ok: bool) -> Result<String, Box<dyn std::error::Error>> {
+            let listener = TcpListener::bind("127.0.0.1:0")?;
+            let address = listener.local_addr()?;
+            let host = if host_ok {
+                format!("127.0.0.1:{}", address.port())
+            } else {
+                "example.com".to_string()
+            };
+            let request = format!("GET /metrics HTTP/1.1\\r\\nHost: {host}\\r\\n\\r\\n");
+            let client = std::thread::spawn(move || -> std::io::Result<Vec<u8>> {
+                let mut stream = TcpStream::connect(address)?;
+                stream.write_all(request.as_bytes())?;
+                stream.shutdown(std::net::Shutdown::Write)?;
+                let mut response = Vec::new();
+                stream.read_to_end(&mut response)?;
+                Ok(response)
+            });
+            let (stream, _) = listener.accept()?;
+            handle(stream, address.port())?;
+            Ok(String::from_utf8(client.join().map_err(|_| "client thread panicked")??)?)
+        }
+
+        let rejected = exchange(false)?;
+        assert!(rejected.starts_with("HTTP/1.1 404 Not Found"));
+        let accepted = exchange(true)?;
+        if metrics::enabled() {
+            assert!(accepted.starts_with("HTTP/1.1 200 OK"));
+            assert!(accepted.contains("text/plain; version=0.0.4"));
+            assert!(accepted.contains("# TYPE huntsman_http_request_duration_seconds histogram"));
+        } else {
+            assert!(accepted.starts_with("HTTP/1.1 404 Not Found"));
+        }
+        Ok(())
+    }
+
+    #[test]
     fn health_check_requires_successful_http_response() {
         assert_eq!(http_status(b"HTTP/1.1 200 OK\r\n"), Some(200));
         assert_eq!(http_status(b"HTTP/1.0 503 Unavailable\r\n"), Some(503));
