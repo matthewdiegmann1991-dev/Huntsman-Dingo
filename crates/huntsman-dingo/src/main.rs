@@ -4,6 +4,7 @@ mod graph_api;
 mod incident;
 mod investigations;
 mod ip_intelligence;
+mod metrics;
 
 use std::{
     env,
@@ -225,6 +226,7 @@ fn import_requires_same_origin_and_bounded_length() {
 }
 
 fn handle(mut s: TcpStream, port: u16) -> std::io::Result<()> {
+    let _metrics_guard = metrics::Guard::begin();
     let timeout = Duration::from_secs(3);
     s.set_write_timeout(Some(timeout))?;
     let deadline = Instant::now() + timeout;
@@ -264,6 +266,9 @@ fn handle(mut s: TcpStream, port: u16) -> std::io::Result<()> {
         | "POST /api/incidents/catalogue HTTP/1.1"
         | "POST /api/incidents/stix HTTP/1.1"
         | "POST /api/incidents/import HTTP/1.1" => upload_page(&mut s, port, &b[..n], deadline),
+        "GET /metrics HTTP/1.1" | "GET /metrics HTTP/1.0" if metrics::enabled() && case_request_allowed(&req, port) => {
+            send(&mut s, "200 OK", "text/plain; version=0.0.4; charset=utf-8", &metrics::render())
+        }
         "GET / HTTP/1.1" | "GET / HTTP/1.0" => {
             send(&mut s, "200 OK", "text/html; charset=utf-8", UI)
         }
