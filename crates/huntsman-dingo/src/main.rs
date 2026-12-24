@@ -609,7 +609,7 @@ mod tests {
             let metric = "huntsman_http_client_errors_total ";
             let previous = counter(&before, metric).ok_or("missing 4xx counter")?;
             let current = counter(&after, metric).ok_or("missing 4xx counter")?;
-            assert!(current >= previous + 1);
+            assert!(current > previous);
         }
         let accepted = exchange(true)?;
         if metrics::enabled() {
