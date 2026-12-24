@@ -106,17 +106,17 @@ pub fn render() -> String {
     out.push_str(&format!(
         "huntsman_http_request_duration_seconds_count {cumulative}\n"
     ));
-    out.push_str("# HELP huntsman_module_executions_total Completed incident ingestion operations\n# TYPE huntsman_module_executions_total counter\n");
+    out.push_str("# HELP huntsman_module_executions_total Completed instrumented operations\n# TYPE huntsman_module_executions_total counter\n");
     out.push_str(&format!(
         "huntsman_module_executions_total {}\n",
         MODULE_RUNS.load(Ordering::Relaxed)
     ));
-    out.push_str("# HELP huntsman_module_failures_total Failed incident ingestion operations\n# TYPE huntsman_module_failures_total counter\n");
+    out.push_str("# HELP huntsman_module_failures_total Failed instrumented operations\n# TYPE huntsman_module_failures_total counter\n");
     out.push_str(&format!(
         "huntsman_module_failures_total {}\n",
         MODULE_FAILURES.load(Ordering::Relaxed)
     ));
-    out.push_str("# HELP huntsman_module_duration_seconds_total Total incident ingestion execution time\n# TYPE huntsman_module_duration_seconds_total counter\n");
+    out.push_str("# HELP huntsman_module_duration_seconds_total Total instrumented operation execution time\n# TYPE huntsman_module_duration_seconds_total counter\n");
     out.push_str(&format!(
         "huntsman_module_duration_seconds_total {}\n",
         Duration::from_micros(MODULE_DURATION_US.load(Ordering::Relaxed)).as_secs_f64()
