@@ -2,7 +2,7 @@
 
 use crate::core::domain::EvidenceRecord;
 use rusqlite::{Connection, TransactionBehavior};
-use std::collections::HashSet;
+use std::collections::{HashMap, hash_map::Entry};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 #[cfg(unix)]
@@ -42,6 +42,24 @@ fn parse_ledger_fields(line: &str) -> Option<LedgerFields> {
         return None;
     }
     Some(fields)
+}
+
+fn register_digest(
+    seen: &mut HashMap<String, String>,
+    fields: LedgerFields,
+    line_number: usize,
+) -> Result<(), String> {
+    match seen.entry(fields.id) {
+        Entry::Vacant(entry) => {
+            entry.insert(fields.digest_sha256);
+        }
+        Entry::Occupied(entry) => {
+            if !entry.get().eq_ignore_ascii_case(&fields.digest_sha256) {
+                return Err(format!("conflicting ledger digest at line {line_number}"));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn is_sha256_hex(s: &str) -> bool {
@@ -106,16 +124,19 @@ fn append_evidence_locked(path: &Path, record: &EvidenceRecord) -> Result<bool, 
     let target_id = record.id.to_string();
     let needs_separator = if path.exists() {
         let existing = fs::read_to_string(path).map_err(|e| e.to_string())?;
-        let mut duplicate = false;
+        let mut seen = HashMap::new();
         for (index, row) in existing.lines().enumerate() {
             if row.trim().is_empty() {
                 continue;
             }
             let fields = parse_ledger_fields(row)
                 .ok_or_else(|| format!("malformed ledger record at line {}", index + 1))?;
-            duplicate |= fields.id == target_id;
+            register_digest(&mut seen, fields, index + 1)?;
         }
-        if duplicate {
+        if let Some(digest) = seen.get(&target_id) {
+            if !digest.eq_ignore_ascii_case(&record.digest_sha256) {
+                return Err("conflicting digest for existing ledger id".into());
+            }
             return Ok(false);
         }
         !existing.is_empty() && !existing.ends_with('\n')
@@ -143,16 +164,16 @@ pub fn verify_ledger(path: &Path) -> Result<LedgerStats, String> {
     let content = fs::read_to_string(path).map_err(|e| e.to_string())?;
     let mut valid_lines = 0_usize;
     let mut malformed_lines = 0_usize;
-    let mut seen = HashSet::new();
+    let mut seen = HashMap::new();
 
-    for line in content.lines() {
+    for (index, line) in content.lines().enumerate() {
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
         }
         if let Some(fields) = parse_ledger_fields(trimmed) {
             valid_lines += 1;
-            seen.insert(fields.id);
+            register_digest(&mut seen, fields, index + 1)?;
         } else {
             malformed_lines += 1;
         }
@@ -304,7 +325,7 @@ mod tests {
         let path = env::temp_dir().join(format!("huntsman-ledger-boundary-{ts}.ndjson"));
         let original = format!(
             r#"{{ "id" : "ev:1", "digest_sha256" : "{}" }}"#,
-            "a".repeat(64)
+            "b".repeat(64)
         );
         assert!(fs::write(&path, &original).is_ok());
         assert_eq!(append_evidence(&path, &duplicate).ok(), Some(false));
@@ -323,6 +344,64 @@ mod tests {
         );
     }
 
+    #[test]
+    fn append_rejects_same_id_with_different_digest() {
+        let Some(record) = sample_record("conflict") else {
+            panic!("valid synthetic record required");
+        };
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let path = env::temp_dir().join(format!("huntsman-ledger-conflict-{ts}.ndjson"));
+        assert_eq!(append_evidence(&path, &record).ok(), Some(true));
+        let original = fs::read(&path).ok();
+        let mut candidate = record.clone();
+        candidate.digest_sha256 = "B".repeat(64);
+        let identical_digest = append_evidence(&path, &candidate);
+        candidate.digest_sha256 = "c".repeat(64);
+        let conflict = append_evidence(&path, &candidate);
+        let after = fs::read(&path).ok();
+        let _ = fs::remove_file(&path);
+        assert_eq!(identical_digest.ok(), Some(false));
+        assert!(conflict.is_err());
+        assert!(original.is_some());
+        assert_eq!(original, after);
+    }
+
+    #[test]
+    fn existing_digest_conflict_blocks_verification_and_append() {
+        let Some(record) = sample_record("other") else {
+            panic!("valid synthetic record required");
+        };
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let path = env::temp_dir().join(format!("huntsman-ledger-existing-conflict-{ts}.ndjson"));
+        let original = format!(
+            "{{\"id\":\"ev:1\",\"digest_sha256\":\"{}\"}}\n{{\"id\":\"ev:1\",\"digest_sha256\":\"{}\"}}\n",
+            "a".repeat(64),
+            "b".repeat(64)
+        );
+        assert!(fs::write(&path, &original).is_ok());
+        let verification = verify_ledger(&path);
+        let append_result = append_evidence(&path, &record);
+        let after = fs::read_to_string(&path).ok();
+        let _ = fs::remove_file(&path);
+        assert!(verification.is_err());
+        assert!(append_result.is_err());
+        assert_eq!(after.as_deref(), Some(original.as_str()));
+    }
+
+    #[test]
+    fn rejects_invalid_digest() {
+        let Some(mut rec) = sample_record("bad_digest") else {
+            return;
+        };
+        rec.digest_sha256 = "not-hex".to_string();
+        assert!(format_evidence_ndjson(&rec).is_err());
+    }
     #[test]
     fn concurrent_duplicate_ids_are_serialized() {
         use std::sync::{Arc, Barrier};
