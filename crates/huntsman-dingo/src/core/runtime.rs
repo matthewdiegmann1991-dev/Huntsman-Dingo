@@ -76,12 +76,17 @@ pub fn unix_timestamp_utc() -> u64 {
 }
 
 pub fn parse_proc_status_kb(status_text: &str, key: &str) -> Option<u64> {
-    for line in status_text.lines() {
-        if let Some(rest) = line.strip_prefix(key) {
-            return rest.split_whitespace().next()?.parse::<u64>().ok();
-        }
+    let mut matches = status_text.lines().filter_map(|line| line.strip_prefix(key));
+    let mut fields = matches.next()?.split_whitespace();
+    let digits = fields.next()?;
+    if !digits.bytes().all(|b| b.is_ascii_digit())
+        || fields.next()? != "kB"
+        || fields.next().is_some()
+        || matches.next().is_some()
+    {
+        return None;
     }
-    None
+    digits.parse::<u64>().ok()
 }
 
 pub fn read_self_memory_kb() -> (Option<u64>, Option<u64>) {
