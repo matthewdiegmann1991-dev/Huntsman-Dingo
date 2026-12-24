@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 use crate::core::domain::EvidenceRecord;
+use rusqlite::{Connection, TransactionBehavior};
 use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -8,7 +9,6 @@ use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use rusqlite::{Connection, TransactionBehavior};
 
 fn escape_json(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
@@ -83,8 +83,10 @@ pub fn append_evidence(path: &Path, record: &EvidenceRecord) -> Result<bool, Str
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     let mut lock = Connection::open(lock_database_path(path)).map_err(|e| e.to_string())?;
-    lock.busy_timeout(Duration::from_secs(30)).map_err(|e| e.to_string())?;
-    let transaction = lock.transaction_with_behavior(TransactionBehavior::Immediate)
+    lock.busy_timeout(Duration::from_secs(30))
+        .map_err(|e| e.to_string())?;
+    let transaction = lock
+        .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| e.to_string())?;
     let result = append_evidence_locked(path, record)?;
     transaction.commit().map_err(|e| e.to_string())?;
@@ -323,7 +325,10 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
-        let path = env::temp_dir().join(format!("huntsman-ledger-race-{}-{ts}.ndjson", std::process::id()));
+        let path = env::temp_dir().join(format!(
+            "huntsman-ledger-race-{}-{ts}.ndjson",
+            std::process::id()
+        ));
         let barrier = Arc::new(Barrier::new(8));
         let handles: Vec<_> = (0..8)
             .map(|_| {
@@ -337,13 +342,28 @@ mod tests {
             })
             .collect();
         let results: Vec<_> = handles.into_iter().map(|handle| handle.join()).collect();
-        assert_eq!(results.iter().filter(|result| matches!(result, Ok(Ok(true)))).count(), 1);
-        assert_eq!(results.iter().filter(|result| matches!(result, Ok(Ok(false)))).count(), 7);
-        assert_eq!(verify_ledger(&path).ok(), Some(LedgerStats {
-            valid_lines: 1,
-            malformed_lines: 0,
-            unique_ids: 1,
-        }));
+        assert_eq!(
+            results
+                .iter()
+                .filter(|result| matches!(result, Ok(Ok(true))))
+                .count(),
+            1
+        );
+        assert_eq!(
+            results
+                .iter()
+                .filter(|result| matches!(result, Ok(Ok(false))))
+                .count(),
+            7
+        );
+        assert_eq!(
+            verify_ledger(&path).ok(),
+            Some(LedgerStats {
+                valid_lines: 1,
+                malformed_lines: 0,
+                unique_ids: 1,
+            })
+        );
         let _ = fs::remove_file(&path);
         let _ = fs::remove_file(lock_database_path(&path));
     }
