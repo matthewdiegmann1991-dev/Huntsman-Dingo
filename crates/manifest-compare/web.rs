@@ -37,9 +37,9 @@ fn read_error(e: io::Error) -> u16 {
 // RFC 9110 field-name is a nonempty HTTP token.
 fn valid_field_name(name: &str) -> bool {
     !name.is_empty()
-        && name.bytes().all(|b| {
-            b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b)
-        })
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
 }
 
 fn valid_field_value(value: &str) -> bool {
@@ -266,5 +266,4 @@ mod tests {
             Err(408)
         );
     }
-
 }
