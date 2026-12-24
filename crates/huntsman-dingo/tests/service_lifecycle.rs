@@ -4,7 +4,8 @@
 use std::fs;
 use std::io;
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -40,6 +41,8 @@ impl Fixture {
             .env("HOME", &self.0)
             .env("HUNTSMAN_STATE_DIR", &self.0)
             .env_remove("HUNTSMAN_INVESTIGATIONS_DB")
+            .env_remove("BASH_ENV")
+            .env_remove("ENV")
             .output()
     }
 }
@@ -356,6 +359,125 @@ fn occupied_port_failure_allows_safe_retry() -> Result<(), Box<dyn std::error::E
     );
     expect_launcher(
         fixture.invoke(&["status", &port])?,
+        "RUNNING service=huntsman-dingo",
+    );
+    expect_launcher(
+        fixture.invoke(&["stop", &port])?,
+        "STOPPED service=huntsman-dingo",
+    );
+    assert!(!pidfile.exists());
+    assert!(!sidecar.exists());
+    assert!(!lock.exists());
+    assert!(TcpStream::connect_timeout(&address, Duration::from_millis(50)).is_err());
+    Ok(())
+}
+
+#[test]
+fn interrupted_preflight_recovers_when_owner_is_known() -> Result<(), Box<dyn std::error::Error>> {
+    let fixture = Fixture::new()?;
+    let binary = PathBuf::from(env!("CARGO_BIN_EXE_huntsman-dingo"));
+    let bin_dir = fixture.0.join(".local/bin");
+    fs::create_dir_all(&bin_dir)?;
+    let helper = bin_dir.join("huntsman-dingo");
+    let bash = Command::new("bash")
+        .args(["-c", "command -v bash"])
+        .env_remove("BASH_ENV")
+        .output()?;
+    assert!(bash.status.success());
+    let shell = String::from_utf8(bash.stdout)?;
+    let shell = shell.trim();
+    assert!(shell.starts_with('/') && !shell.contains(char::is_whitespace));
+
+    // A bounded fixture shim pauses the actual launcher in its preflight.
+    // It never launches a service and always reports failure.
+    fs::write(
+        &helper,
+        format!(
+            "#!{shell}\nprintf 'ready\\n' > \"$HUNTSMAN_STATE_DIR/preflight-ready\"\n\
+             for _ in {{1..100}}; do\n\
+               [[ -f \"$HUNTSMAN_STATE_DIR/preflight-release\" ]] && break\n\
+               sleep 0.05\n\
+             done\n\
+             printf 'done\\n' > \"$HUNTSMAN_STATE_DIR/preflight-done\"\nexit 1\n"
+        ),
+    )?;
+    fs::set_permissions(&helper, fs::Permissions::from_mode(0o700))?;
+
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+    let address = listener.local_addr()?;
+    let port = address.port().to_string();
+    assert_ne!(port, "8080");
+    drop(listener);
+    let _guard = LauncherGuard {
+        fixture: &fixture,
+        port: port.clone(),
+    };
+    let script =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scripts/huntsman-service.sh");
+    let mut launcher = OwnedChild(
+        Command::new("bash")
+            .arg(script)
+            .args(["start", &port])
+            .env("HOME", &fixture.0)
+            .env("HUNTSMAN_STATE_DIR", &fixture.0)
+            .env_remove("HUNTSMAN_INVESTIGATIONS_DB")
+            .env_remove("BASH_ENV")
+            .env_remove("ENV")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?,
+    );
+    let ready = fixture.0.join("preflight-ready");
+    let release = fixture.0.join("preflight-release");
+    let done = fixture.0.join("preflight-done");
+    let lock = fixture.0.join(".service-mutation.lock");
+    let pidfile = fixture.0.join(format!("instance-{port}.pid"));
+    let sidecar = fixture.0.join(format!("instance-{port}.pid.identity"));
+
+    for _ in 0..100 {
+        if ready.exists() || launcher.0.try_wait()?.is_some() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(ready.exists(), "launcher never entered the fixture preflight");
+    assert!(lock.is_dir());
+    assert!(!pidfile.exists());
+    assert!(!sidecar.exists());
+
+    // Signal only the directly owned launcher child. SIGKILL cannot run EXIT traps.
+    launcher.0.kill()?;
+    assert_eq!(launcher.0.wait()?.signal(), Some(9));
+    assert!(lock.is_dir());
+
+    for command in ["start", "stop"] {
+        let refused = fixture.invoke(&[command, &port])?;
+        assert!(!refused.status.success());
+        assert!(String::from_utf8_lossy(&refused.stderr).contains("SERVICE_LOCKED"));
+        assert!(lock.is_dir());
+        assert!(!pidfile.exists());
+    }
+    // Release the bounded test shim; the killed parent cannot resume startup.
+    fs::write(&release, b"release\n")?;
+    for _ in 0..150 {
+        if done.exists() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(done.exists(), "fixture preflight did not exit its bounded wait");
+    assert!(!pidfile.exists());
+    assert!(!sidecar.exists());
+    assert!(TcpStream::connect_timeout(&address, Duration::from_millis(50)).is_err());
+
+    // This is the fixture's own abandoned lock, whose owner is reaped.
+    // No application or production lock is ever automatically reclaimed.
+    fs::remove_dir(&lock)?;
+    fs::remove_file(&helper)?;
+    symlink(&binary, &helper)?;
+    expect_launcher(
+        fixture.invoke(&["start", &port])?,
         "RUNNING service=huntsman-dingo",
     );
     expect_launcher(
