@@ -114,8 +114,7 @@ fn read_only_service_commands_do_not_create_or_chmod_state()
 }
 
 #[test]
-fn service_log_rejects_symlink_and_nonregular_paths()
--> Result<(), Box<dyn std::error::Error>> {
+fn service_log_rejects_symlink_and_nonregular_paths() -> Result<(), Box<dyn std::error::Error>> {
     let fixture = Fixture::new()?;
     let log = fixture.0.join("instance-8080.log");
     let target = fixture.0.join("unrelated-fixture.txt");
@@ -126,7 +125,10 @@ fn service_log_rejects_symlink_and_nonregular_paths()
     assert!(!String::from_utf8_lossy(&out.stdout).contains("unrelated synthetic content"));
     assert!(fs::symlink_metadata(&log)?.file_type().is_symlink());
     fs::remove_file(&log)?;
-    assert_eq!(fs::read_to_string(&target)?, "unrelated synthetic content\n");
+    assert_eq!(
+        fs::read_to_string(&target)?,
+        "unrelated synthetic content\n"
+    );
     fs::create_dir(&log)?;
     let out = fixture.invoke(&["logs", "8080"])?;
     assert!(!out.status.success(), "nonregular log accepted");
