@@ -5,6 +5,8 @@ use std::time::Duration;
 
 static REQUESTS: AtomicU64 = AtomicU64::new(0);
 static ERRORS: AtomicU64 = AtomicU64::new(0);
+static CLIENT_ERRORS: AtomicU64 = AtomicU64::new(0);
+static SERVER_ERRORS: AtomicU64 = AtomicU64::new(0);
 static MODULE_RUNS: AtomicU64 = AtomicU64::new(0);
 static MODULE_FAILURES: AtomicU64 = AtomicU64::new(0);
 static MODULE_DURATION_US: AtomicU64 = AtomicU64::new(0);
@@ -51,8 +53,15 @@ pub fn record_module(success: bool, elapsed: Duration) {
         Ordering::Relaxed,
     );
 }
-pub fn record_error() {
-    if enabled() {
+pub fn record_status(status: &str) {
+    if !enabled() {
+        return;
+    }
+    if status.starts_with('4') {
+        CLIENT_ERRORS.fetch_add(1, Ordering::Relaxed);
+        ERRORS.fetch_add(1, Ordering::Relaxed);
+    } else if status.starts_with('5') {
+        SERVER_ERRORS.fetch_add(1, Ordering::Relaxed);
         ERRORS.fetch_add(1, Ordering::Relaxed);
     }
 }
@@ -63,8 +72,12 @@ pub fn render() -> String {
     let active = ACTIVE.load(Ordering::Relaxed);
     out.push_str("# HELP huntsman_http_requests_total Completed HTTP requests\n# TYPE huntsman_http_requests_total counter\n");
     out.push_str(&format!("huntsman_http_requests_total {requests}\n"));
-    out.push_str("# HELP huntsman_http_errors_total HTTP response write errors\n# TYPE huntsman_http_errors_total counter\n");
+    out.push_str("# HELP huntsman_http_errors_total HTTP 4xx and 5xx responses\n# TYPE huntsman_http_errors_total counter\n");
     out.push_str(&format!("huntsman_http_errors_total {errors}\n"));
+    out.push_str("# HELP huntsman_http_client_errors_total HTTP 4xx responses\n# TYPE huntsman_http_client_errors_total counter\n");
+    out.push_str(&format!("huntsman_http_client_errors_total {}\n", CLIENT_ERRORS.load(Ordering::Relaxed)));
+    out.push_str("# HELP huntsman_http_server_errors_total HTTP 5xx responses\n# TYPE huntsman_http_server_errors_total counter\n");
+    out.push_str(&format!("huntsman_http_server_errors_total {}\n", SERVER_ERRORS.load(Ordering::Relaxed)));
     out.push_str("# HELP huntsman_http_active_requests In-flight HTTP requests\n# TYPE huntsman_http_active_requests gauge\n");
     out.push_str(&format!("huntsman_http_active_requests {active}\n"));
     out.push_str("# HELP huntsman_http_request_duration_seconds Completed request duration\n# TYPE huntsman_http_request_duration_seconds histogram\n");
@@ -77,7 +90,9 @@ pub fn render() -> String {
         ));
     }
     cumulative += BUCKETS[5].load(Ordering::Relaxed);
-    out.push_str(&format!("huntsman_http_request_duration_seconds_bucket{{le=\"+Inf\"}} {cumulative}\n"));
+    out.push_str(&format!(
+        "huntsman_http_request_duration_seconds_bucket{{le=\"+Inf\"}} {cumulative}\n"
+    ));
     out.push_str(&format!(
         "huntsman_http_request_duration_seconds_sum {}\n",
         Duration::from_micros(DURATION_US.load(Ordering::Relaxed)).as_secs_f64()
@@ -103,6 +118,13 @@ pub fn render() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn histogram_consistency() {
+        let output = render();
+        let count = output.lines().find_map(|line| line.strip_prefix("huntsman_http_request_duration_seconds_count ")).and_then(|v| v.parse::<u64>().ok());
+        let infinite = output.lines().find_map(|line| line.strip_prefix("huntsman_http_request_duration_seconds_bucket{le=\"+Inf\"} ")).and_then(|v| v.parse::<u64>().ok());
+        assert_eq!(count, infinite);
+    }
     #[test]
     fn bounded_exposition() {
         let output = render();
