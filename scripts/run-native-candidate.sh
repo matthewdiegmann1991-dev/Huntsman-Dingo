@@ -20,7 +20,7 @@ esac
 SHA=$(git -C "$ROOT" rev-parse --verify HEAD)
 [[ $SHA =~ ^[0-9a-f]{40}$ ]] || fail 'Invalid commit'
 [[ $# == 0 || ( $# == 1 && $1 == "$SHA" ) ]] || fail 'Argument must match current HEAD'
-status=$(git -C "$ROOT" status --porcelain) || fail 'Could not inspect checkout status'
+status=$(git -C "$ROOT" status --porcelain --untracked-files=all) || fail 'Could not inspect checkout status'
 [[ -z $status ]] || fail 'Checkout is not clean'
 [[ -f $ROOT/scripts/check-termux-candidate.sh ]] || fail 'Canonical checker missing'
 STATE=${HUNTSMAN_VALIDATION_STATE:-$HOME/.local/state/huntsman-dingo/native-validation}
@@ -46,7 +46,7 @@ if (( rc == 0 )); then
     rc=1
   elif ! final_sha=$(git -C "$ROOT" rev-parse --verify HEAD) ||
        [[ $final_sha != "$SHA" ]] ||
-       ! final_status=$(git -C "$ROOT" status --porcelain) ||
+       ! final_status=$(git -C "$ROOT" status --porcelain --untracked-files=all) ||
        [[ -n $final_status ]] ||
        ! sha256sum -c -- "$RUN/checker.sha256" >> "$RUN/postcheck.log" 2>&1; then
     printf 'FAIL: Candidate source or checker changed, or verification failed\n' >&2
