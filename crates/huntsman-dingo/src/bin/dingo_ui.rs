@@ -6,11 +6,11 @@ use huntsman_dingo::core::runtime::{
     read_self_memory_kb, rss_within_ceiling, unix_timestamp_utc,
 };
 use std::env;
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const DEFAULT_PORT: u16 = 18868;
 const MIN_UNPRIV_PORT: u16 = 1024;
@@ -283,10 +283,43 @@ fn build_modules_json() -> String {
     format!("{{\"modules\":[{}]}}", items.join(","))
 }
 
+fn read_request_header(
+    mut read: impl FnMut(&mut [u8]) -> io::Result<usize>,
+) -> io::Result<Vec<u8>> {
+    let mut buf = [0u8; MAX_REQUEST_BYTES];
+    let mut used = 0;
+    while used < buf.len() {
+        let n = read(&mut buf[used..])?;
+        if n == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "incomplete HTTP request header",
+            ));
+        }
+        used += n;
+        if let Some(end) = buf[..used].windows(4).position(|w| w == b"\r\n\r\n") {
+            return Ok(buf[..end + 4].to_vec());
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::InvalidData,
+        "HTTP request header exceeds limit",
+    ))
+}
+
 fn parse_request_line(raw: &str) -> Option<(&str, &str)> {
-    let first = raw.lines().next()?;
-    let mut parts = first.split_whitespace();
-    Some((parts.next()?, parts.next()?))
+    let (first, _) = raw.split_once("\r\n")?;
+    let mut parts = first.split(' ');
+    let (method, path, version) = (parts.next()?, parts.next()?, parts.next()?);
+    if method.is_empty()
+        || !path.starts_with('/')
+        || !path.bytes().all(|b| b.is_ascii_graphic())
+        || !matches!(version, "HTTP/1.0" | "HTTP/1.1")
+        || parts.next().is_some()
+    {
+        return None;
+    }
+    Some((method, path))
 }
 
 fn route_request(method: &str, raw_path: &str) -> (u16, &'static str, &'static str, String, bool) {
@@ -349,16 +382,33 @@ Connection: close\r\n\r\n",
 }
 
 fn handle_client(mut stream: TcpStream) {
-    let timeout = Some(Duration::from_millis(IO_TIMEOUT_MS));
-    let _ = stream.set_read_timeout(timeout);
-    let _ = stream.set_write_timeout(timeout);
-
-    let mut buf = [0u8; MAX_REQUEST_BYTES];
-    let n = match stream.read(&mut buf) {
-        Ok(n) if n > 0 => n,
-        _ => return,
+    let timeout = Duration::from_millis(IO_TIMEOUT_MS);
+    if stream.set_write_timeout(Some(timeout)).is_err() {
+        return;
+    }
+    let start = Instant::now();
+    let header = read_request_header(|buf| {
+        let remaining = timeout
+            .checked_sub(start.elapsed())
+            .filter(|duration| !duration.is_zero())
+            .ok_or_else(|| io::Error::new(io::ErrorKind::TimedOut, "request deadline"))?;
+        stream.set_read_timeout(Some(remaining))?;
+        stream.read(buf)
+    });
+    let header = match header {
+        Ok(header) => header,
+        Err(error) => {
+            let (code, reason, body) = match error.kind() {
+                io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => {
+                    (408, "Request Timeout", "{\"error\":\"request_timeout\"}")
+                }
+                _ => (400, "Bad Request", "{\"error\":\"bad_request\"}"),
+            };
+            write_response(&mut stream, code, reason, "application/json", body, false);
+            return;
+        }
     };
-    let req = String::from_utf8_lossy(&buf[..n]);
+    let req = String::from_utf8_lossy(&header);
     match parse_request_line(&req) {
         Some((method, path)) => {
             let (code, reason, ctype, body, is_head) = route_request(method, path);
@@ -434,6 +484,38 @@ mod tests {
         assert!(!INDEX_HTML.contains("8765"));
         assert!(INDEX_HTML.contains("textContent"));
         assert!(INDEX_HTML.contains("visibilityState"));
+    }
+
+    #[test]
+    fn reads_fragmented_header_before_routing() -> io::Result<()> {
+        let first = io::Cursor::new(b"GET /hea");
+        let second = io::Cursor::new(b"lth HTTP/1.1\r\nHost: localhost\r\n\r\nextra");
+        let mut chunks = first.chain(second);
+        let header = read_request_header(|buf| chunks.read(buf))?;
+        let text = String::from_utf8(header).map_err(io::Error::other)?;
+        assert_eq!(parse_request_line(&text), Some(("GET", "/health")));
+        assert!(text.ends_with("\r\n\r\n"));
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_incomplete_oversize_and_malformed_headers() {
+        let mut incomplete = io::Cursor::new(b"GET /health HTTP/1.1\r\n");
+        assert!(read_request_header(|buf| incomplete.read(buf)).is_err());
+        let mut oversized = io::Cursor::new(vec![b'x'; MAX_REQUEST_BYTES]);
+        assert!(read_request_header(|buf| oversized.read(buf)).is_err());
+        for line in [
+            "GET /health\r\n",
+            "GET /health HTTP/2.0\r\n",
+            "GET /health HTTP/1.1 extra\r\n",
+            "GET health HTTP/1.1\r\n",
+        ] {
+            assert!(parse_request_line(line).is_none());
+        }
+        assert_eq!(
+            parse_request_line("HEAD /health HTTP/1.0\r\n"),
+            Some(("HEAD", "/health"))
+        );
     }
 
     #[test]
