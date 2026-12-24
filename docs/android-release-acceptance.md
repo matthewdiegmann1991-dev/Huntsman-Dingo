@@ -20,6 +20,20 @@ This document distinguishes GitHub integration from physical Android release acc
 6. Recheck repository and binary identity after the run; compare functional coverage against the prior accepted baseline.
 7. Mark release acceptance PASS only when every mandatory gate is directly observed passing. Otherwise use FAIL, BLOCKED or NOT_TESTED with the underlying evidence.
 
+
+## Operator-only candidate endurance test
+
+The canonical Rust integration test `native_candidate_endurance_600s` exercises the Cargo-built release candidate on an isolated ephemeral loopback port. It runs one identity and one status request per monotonic second, checks HTTP framing and exact CLI/API JSON parity, reads only the owned child process's memory counters, and confirms process cleanup. It is ignored during normal CI; a two-second hosted fixture exercises the same mechanism without asserting native acceptance.
+
+From a clean, exact canonical checkout on physical unrooted Android AArch64 Termux, after the candidate Cargo checks:
+
+```bash
+bash scripts/run-native-candidate.sh "$(git rev-parse HEAD)"
+cargo test --locked -p huntsman-dingo --release --test loopback_http_contract native_candidate_endurance_600s -- --ignored --nocapture
+```
+
+Preserve the complete output, exact commit, target directory, executable hash, exit code and AEST timestamps. Missing kernel memory counters or a missed sample fail the test. The test does not install, replace or certify the installed executable, and is not Chrome rendering, full SQLite integrity or full release acceptance. Reconcile source and candidate hashes separately before promotion.
+
 ## Evidence as of 2026-12-23 (Australia/Brisbane)
 
 - Last user-observed canonical checkout: `aa952d44d51cd14ecc5477ce303ddd5a4b1c5c02`.
