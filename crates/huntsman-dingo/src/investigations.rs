@@ -85,9 +85,23 @@ fn recent(connection: &Connection) -> rusqlite::Result<Vec<Investigation>> {
     let mut query =
         connection.prepare("SELECT id, title FROM investigations ORDER BY id DESC LIMIT 100")?;
     let rows = query.query_map([], |row| {
+        let value = row.get_ref(1)?;
+        let title = value.as_str().map_err(|error| {
+            rusqlite::Error::FromSqlConversionFailure(1, value.data_type(), Box::new(error))
+        })?;
+        if !title_is_valid(title) {
+            return Err(rusqlite::Error::FromSqlConversionFailure(
+                1,
+                rusqlite::types::Type::Text,
+                Box::new(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "stored investigation title violates the 1–160 byte text contract",
+                )),
+            ));
+        }
         Ok(Investigation {
             id: row.get(0)?,
-            title: row.get(1)?,
+            title: title.to_owned(),
         })
     })?;
     rows.collect()
@@ -143,6 +157,29 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].id, id);
         assert_eq!(rows[0].title, "Synthetic restart fixture");
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_invalid_stored_titles_without_rewriting_rows() -> rusqlite::Result<()> {
+        // A legacy or externally modified database need not have our CHECK constraint.
+        for title in [String::new(), "x".repeat(161), "line\nbreak".to_owned()] {
+            let db = Connection::open_in_memory()?;
+            db.execute_batch("CREATE TABLE investigations (id INTEGER PRIMARY KEY, title);")?;
+            db.execute("INSERT INTO investigations (title) VALUES (?1)", [&title])?;
+            assert!(recent(&db).is_err(), "invalid stored title was accepted");
+            let original: String =
+                db.query_row("SELECT title FROM investigations", [], |row| row.get(0))?;
+            assert_eq!(original, title);
+        }
+
+        let db = Connection::open_in_memory()?;
+        let boundary = "é".repeat(80);
+        let id = insert(&db, &boundary)?;
+        let rows = recent(&db)?;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, id);
+        assert_eq!(rows[0].title, boundary);
         Ok(())
     }
 
