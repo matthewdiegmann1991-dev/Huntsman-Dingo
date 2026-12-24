@@ -47,17 +47,10 @@ pub fn within_decompression_budget(
 pub fn contains_secret_indicator(line: &str) -> bool {
     let lower = line.to_ascii_lowercase();
     SECRET_KEYS.iter().any(|k| {
-        if let Some(pos) = lower.find(k) {
-            let after = &lower[pos + k.len()..];
-            k.ends_with(' ')
-                || after.starts_with('=')
-                || after.starts_with(':')
-                || after.starts_with('"')
-                || after.starts_with(" =")
-                || after.starts_with(" :")
-        } else {
-            false
-        }
+        lower.match_indices(*k).any(|(pos, _)| {
+            let after = lower[pos + k.len()..].trim_start_matches([' ', '\t']);
+            k.ends_with(' ') || after.starts_with(['=', ':', '"'])
+        })
     })
 }
 
