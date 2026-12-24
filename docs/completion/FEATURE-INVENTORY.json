@@ -1,17 +1,27 @@
 {
   "schema_version": 1,
   "baseline": "300aeb707b714841d7a34c7111b0d8ed2a4e6efe",
-  "note": "Initial requirements inventory; statuses require source inspection and runtime validation.",
+  "note": "The original feature requirements baseline is retained. The tracked-tree snapshot is a separate exact historical inventory; neither membership nor targeted review establishes whole-file acceptance or physical Android verification.",
   "features": [
     {
       "id": "F001",
       "description": "Rust workspace",
-      "implementation_status": "UNKNOWN",
-      "verification_status": "NOT_TESTED",
-      "source_files": [],
+      "implementation_status": "PARTIAL",
+      "verification_status": "CI_PASS",
+      "source_files": [
+        "Cargo.toml",
+        "Cargo.lock",
+        ".cargo/config.toml",
+        "crates/hse-node/Cargo.toml",
+        "crates/huntsman-dingo/Cargo.toml",
+        "crates/manifest-compare/Cargo.toml",
+        "crates/manifest-compare/xtask/Cargo.toml"
+      ],
       "test_files": [],
-      "evidence": [],
-      "next_action": "Inventory actual implementation and acceptance tests"
+      "evidence": [
+        "https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/actions/runs/51615165565/job/159536973406"
+      ],
+      "next_action": "Hosted workspace checks passed with 130 tests at the pinned snapshot. Physical Android compilation and runtime remain untested."
     },
     {
       "id": "F002",
@@ -106,22 +116,40 @@
     {
       "id": "F011",
       "description": "Termux installation",
-      "implementation_status": "UNKNOWN",
+      "implementation_status": "PARTIAL",
       "verification_status": "NOT_TESTED",
-      "source_files": [],
-      "test_files": [],
-      "evidence": [],
-      "next_action": "Inventory actual implementation and acceptance tests"
+      "source_files": [
+        "scripts/bootstrap-termux.sh",
+        "scripts/first-install-termux.sh",
+        "scripts/install-termux.sh",
+        "scripts/reconcile-termux-checkout.sh",
+        "scripts/huntsman-service.sh"
+      ],
+      "test_files": [
+        "scripts/test-install-recovery.sh"
+      ],
+      "evidence": [
+        "https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/pull/50"
+      ],
+      "next_action": "Git-only and fake-executable deployment regression fixtures passed for the scoped repair; verify actual device installation and source/binary identity separately."
     },
     {
       "id": "F012",
       "description": "Physical Android acceptance",
       "implementation_status": "UNKNOWN",
       "verification_status": "NOT_TESTED",
-      "source_files": [],
-      "test_files": [],
-      "evidence": [],
-      "next_action": "Inventory actual implementation and acceptance tests"
+      "source_files": [
+        "scripts/check-termux-candidate.sh",
+        "scripts/run-native-candidate.sh",
+        "scripts/verify-termux.sh"
+      ],
+      "test_files": [
+        "scripts/test-native-source-check.sh"
+      ],
+      "evidence": [
+        "https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/pull/52"
+      ],
+      "next_action": "Source-inspection fixture passed; run actual native gate, installed runtime and Chrome on physical rootless Termux for exact-revision acceptance."
     },
     {
       "id": "F013",
@@ -143,5 +171,653 @@
       "evidence": [],
       "next_action": "Inventory actual implementation and acceptance tests"
     }
-  ]
+  ],
+  "tracked_tree_snapshot": {
+    "commit": "0a88e1f1dfadb9324daacabd8220908d326608ce",
+    "git_tree_sha": "ce3e9f2c55c32ffbe64e4bfa8945dbe45306d4cf",
+    "source": "https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/tree/0a88e1f1dfadb9324daacabd8220908d326608ce",
+    "tracked_files": 74,
+    "targeted_review_paths": 8,
+    "inventory_only_paths": 66,
+    "native_acceptance": "NOT_TESTED",
+    "review_definitions": {
+      "INVENTORIED_ONLY": "Path, mode, Git blob and size observed in the pinned tree; no review completion asserted.",
+      "TARGETED_REVIEW": "Documented scoped change or regression review at an identical path/blob/mode; not a full-file or native acceptance result."
+    },
+    "scope": "All tracked blobs at the named baseline, including the previous revision of this inventory file. File order is lexical, not a dependency or execution order. Feature-level dependencies and complete review remain separate work. Reconcile later revisions by path, mode and blob before carrying evidence forward.",
+    "files": [
+      {
+        "path": ".cargo/config.toml",
+        "mode": "100644",
+        "git_blob_sha": "d4a8f4dfd13fb9b8861992b05c13ca528d8a57d0",
+        "size_bytes": 127,
+        "category": "build_configuration",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": ".github/workflows/ci.yml",
+        "mode": "100644",
+        "git_blob_sha": "1789c98e789840092f4ca94f137d8c683c08612b",
+        "size_bytes": 2002,
+        "category": "hosted_workflow",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": ".github/workflows/rust-source.yml",
+        "mode": "100644",
+        "git_blob_sha": "85748999a7744f9b8fde434b02a7e62491091ccc",
+        "size_bytes": 1839,
+        "category": "hosted_workflow",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": ".github/workflows/source-archive.yml",
+        "mode": "100644",
+        "git_blob_sha": "ca8743ddc69640edfb08065716fb7487c38ffd4a",
+        "size_bytes": 1053,
+        "category": "hosted_workflow",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": ".gitignore",
+        "mode": "100644",
+        "git_blob_sha": "8ff04d5aa29f20b045e86f7219c8948aeb28eaf1",
+        "size_bytes": 125,
+        "category": "repository_metadata",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "Cargo.lock",
+        "mode": "100644",
+        "git_blob_sha": "0db6257d02004a4913a31d761cf3dd57436ca34b",
+        "size_bytes": 23182,
+        "category": "dependency_lock",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "Cargo.toml",
+        "mode": "100644",
+        "git_blob_sha": "ef0899cceeb3499b63fbf6903495ac7d41e973ef",
+        "size_bytes": 481,
+        "category": "build_configuration",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "PROVENANCE.json",
+        "mode": "100644",
+        "git_blob_sha": "2a31f945aac4b8539916095a29678a92a458e18c",
+        "size_bytes": 5084,
+        "category": "repository_metadata",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "README.md",
+        "mode": "100644",
+        "git_blob_sha": "c9dece520c0bbef39f45919f129e46dbd7d7e3fa",
+        "size_bytes": 8155,
+        "category": "documentation",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "candidate-diff.json",
+        "mode": "100644",
+        "git_blob_sha": "0e0958fa539dc78f3b3d99f486a3d5144c93890f",
+        "size_bytes": 2025,
+        "category": "repository_metadata",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "crates/hse-node/Cargo.toml",
+        "mode": "100644",
+        "git_blob_sha": "8265009af369725ae78d781807d4571cb0cd1c78",
+        "size_bytes": 283,
+        "category": "build_configuration",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "crates/hse-node/src/main.rs",
+        "mode": "100644",
+        "git_blob_sha": "a81e6818ca8e11a0f779259170c8ff76e6df5384",
+        "size_bytes": 33776,
+        "category": "rust_source",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "crates/huntsman-dingo/Cargo.toml",
+        "mode": "100644",
+        "git_blob_sha": "8a15ad4a8de7f5b09244081b533bafa3e903e4f6",
+        "size_bytes": 239,
+        "category": "build_configuration",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "crates/huntsman-dingo/src/bin/dingo_ui.rs",
+        "mode": "100644",
+        "git_blob_sha": "63d7ec3c69585b736887378bbab3766b96d8f134",
+        "size_bytes": 17648,
+        "category": "rust_source",
+        "review_status": "TARGETED_REVIEW",
+        "review": {
+          "commit": "4d9438774c4203e1f67a4ef29a82e940f3729716",
+          "scope": "Bounded local HTTP console request parsing; hosted workspace tests.",
+          "evidence": "https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/pull/38"
+        }
+      },
+      {
+        "path": "crates/huntsman-dingo/src/bin/doctor.rs",
+        "mode": "100644",
+        "git_blob_sha": "bb615e8672b28e3ca96312152a3a6c110fbda0b1",
+        "size_bytes": 11368,
+        "category": "rust_source",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "crates/huntsman-dingo/src/core/domain.rs",
+        "mode": "100644",
+        "git_blob_sha": "a3bb3bf5497a42e1560d2d17bfca90f5b0ef16b5",
+        "size_bytes": 4309,
+        "category": "rust_source",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "crates/huntsman-dingo/src/core/graph.rs",
+        "mode": "100644",
+        "git_blob_sha": "1d99658b97ccc1cdd8dbb27e5c7d0f2823c4a17a",
+        "size_bytes": 6549,
+        "category": "rust_source",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "crates/huntsman-dingo/src/core/ingest.rs",
+        "mode": "100644",
+        "git_blob_sha": "88ffe8d34ce88ca64f1db80407bbfe892acfbc83",
+        "size_bytes": 3693,
+        "category": "rust_source",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "crates/huntsman-dingo/src/core/ledger.rs",
+        "mode": "100644",
+        "git_blob_sha": "882425be65051dc78980e9ab784a4663eb4726e5",
+        "size_bytes": 6235,
+        "category": "rust_source",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "crates/huntsman-dingo/src/core/mod.rs",
+        "mode": "100644",
+        "git_blob_sha": "508f34a812aaa50a1775beaa835408cb61ae7cec",
+        "size_bytes": 194,
+        "category": "rust_source",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "crates/huntsman-dingo/src/core/recovery.rs",
+        "mode": "100644",
+        "git_blob_sha": "020b898c8bf70b75aedbc1b0f303a265cf14a51c",
+        "size_bytes": 2171,
+        "category": "rust_source",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "crates/huntsman-dingo/src/core/runtime.rs",
+        "mode": "100644",
+        "git_blob_sha": "0335e61091a25579612326b2f79ca99e583cce0b",
+        "size_bytes": 10760,
+        "category": "rust_source",
+        "review_status": "TARGETED_REVIEW",
+        "review": {
+          "commit": "5730c3f67de10c73439923a41bc800b2da5570fd",
+          "scope": "Runtime disk-space parser regression; hosted workspace test.",
+          "evidence": "https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/pull/44"
+        }
+      },
+      {
+        "path": "crates/huntsman-dingo/src/core/scheduler.rs",
+        "mode": "100644",
+        "git_blob_sha": "086db6533049315a841d19c57dc9b35b0372328c",
+        "size_bytes": 5978,
+        "category": "rust_source",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "crates/huntsman-dingo/src/core/search.rs",
+        "mode": "100644",
+        "git_blob_sha": "ab773104ee42f938f54d9455764afc2fafea5c08",
+        "size_bytes": 3495,
+        "category": "rust_source",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "crates/huntsman-dingo/src/core/spatial.rs",
+        "mode": "100644",
+        "git_blob_sha": "81775d0770e3e7e6900de3454a242ec3521bd249",
+        "size_bytes": 4852,
+        "category": "rust_source",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "crates/huntsman-dingo/src/core/transport.rs",
+        "mode": "100644",
+        "git_blob_sha": "78d90648fd3adc223bd4436da90b5bd5c182ae83",
+        "size_bytes": 2725,
+        "category": "rust_source",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "crates/huntsman-dingo/src/graph_api.rs",
+        "mode": "100644",
+        "git_blob_sha": "ab7985b622926d07e1ebb87ab4a597b84f252eb5",
+        "size_bytes": 17315,
+        "category": "rust_source",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "crates/huntsman-dingo/src/incident.rs",
+        "mode": "100644",
+        "git_blob_sha": "1201e05ec0fe58c7b2eeae5b611bd1c822e90669",
+        "size_bytes": 55816,
+        "category": "rust_source",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "crates/huntsman-dingo/src/investigations.rs",
+        "mode": "100644",
+        "git_blob_sha": "5851b917604497b558972f45e17df36aa950463f",
+        "size_bytes": 5241,
+        "category": "rust_source",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "crates/huntsman-dingo/src/ip_intelligence.rs",
+        "mode": "100644",
+        "git_blob_sha": "7b90f42ee40ce595e6d72ce92ea5741f598d8aa3",
+        "size_bytes": 3614,
+        "category": "rust_source",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "crates/huntsman-dingo/src/lib.rs",
+        "mode": "100644",
+        "git_blob_sha": "777793ec950092f4fb8d06c69a7a99e133ac15fd",
+        "size_bytes": 39,
+        "category": "rust_source",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "crates/huntsman-dingo/src/main.rs",
+        "mode": "100644",
+        "git_blob_sha": "65e86995740e57c8c80f1ad8495e2ca5174c0746",
+        "size_bytes": 21546,
+        "category": "rust_source",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "crates/huntsman-dingo/src/service_identity.rs",
+        "mode": "100644",
+        "git_blob_sha": "5853056c7a4a290ff02b14d18193a91201882076",
+        "size_bytes": 6796,
+        "category": "rust_source",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "crates/huntsman-dingo/tests/evidence_dependency_benchmark.rs",
+        "mode": "100644",
+        "git_blob_sha": "1619f9ebc1f1d8a1734f7c40dada09adf8f142ba",
+        "size_bytes": 4797,
+        "category": "test_or_fixture",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "crates/huntsman-dingo/tests/evidence_heldout_synthetic.rs",
+        "mode": "100644",
+        "git_blob_sha": "a0450391d4ef78324b35e466f9fc6abd9791276e",
+        "size_bytes": 4073,
+        "category": "test_or_fixture",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "crates/huntsman-dingo/tests/loopback_http_contract.rs",
+        "mode": "100644",
+        "git_blob_sha": "092db1aed8255e0366417cafc0bfdfda59f60703",
+        "size_bytes": 3050,
+        "category": "test_or_fixture",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "crates/huntsman-dingo/tests/service_lifecycle.rs",
+        "mode": "100644",
+        "git_blob_sha": "ae343dbf559235cbf4bc60e8bda74c3308166aad",
+        "size_bytes": 20795,
+        "category": "test_or_fixture",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "crates/huntsman-dingo/web/index.html",
+        "mode": "100644",
+        "git_blob_sha": "ab9b192fe66714b8ef1b7c2cddc690e667d3aaea",
+        "size_bytes": 20073,
+        "category": "web_asset",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "crates/manifest-compare/Cargo.toml",
+        "mode": "100644",
+        "git_blob_sha": "7bbd44c9ba4efd1ee4f5dcee86d78b332f3ce96f",
+        "size_bytes": 254,
+        "category": "build_configuration",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "crates/manifest-compare/case.json",
+        "mode": "100644",
+        "git_blob_sha": "f6a87386077455f811b4ceada7eeb5811bf670a1",
+        "size_bytes": 320,
+        "category": "test_or_fixture",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "crates/manifest-compare/cli.rs",
+        "mode": "100644",
+        "git_blob_sha": "ca9264939a7eeb76eb37fa1d1e7817f1d3f21f86",
+        "size_bytes": 2635,
+        "category": "rust_source",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "crates/manifest-compare/expected.json",
+        "mode": "100644",
+        "git_blob_sha": "ca59c461a32d923323e16b9513c1bfcd9ecb0a73",
+        "size_bytes": 822,
+        "category": "test_or_fixture",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "crates/manifest-compare/main.rs",
+        "mode": "100644",
+        "git_blob_sha": "73c4e57d55763845a3dba31d1063f1963127b74e",
+        "size_bytes": 7512,
+        "category": "rust_source",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "crates/manifest-compare/report.rs",
+        "mode": "100644",
+        "git_blob_sha": "8f597507453113d8af51a76462a790b501974aad",
+        "size_bytes": 3792,
+        "category": "rust_source",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "crates/manifest-compare/sample.html",
+        "mode": "100644",
+        "git_blob_sha": "78d26645b74b62eefabb405660db2ccd53e8397a",
+        "size_bytes": 2152,
+        "category": "test_or_fixture",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "crates/manifest-compare/web.rs",
+        "mode": "100644",
+        "git_blob_sha": "4aedd7bea6de3005c15779137a53e4c313c02125",
+        "size_bytes": 11025,
+        "category": "rust_source",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "crates/manifest-compare/xtask/Cargo.toml",
+        "mode": "100644",
+        "git_blob_sha": "70ac40f00fbd710e65f233198b7f55eeb9572092",
+        "size_bytes": 150,
+        "category": "build_configuration",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "crates/manifest-compare/xtask/main.rs",
+        "mode": "100644",
+        "git_blob_sha": "84f48ccb66c2d6bed0aec5e2087790cb41d753ac",
+        "size_bytes": 4340,
+        "category": "rust_source",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "docs/android-release-acceptance.md",
+        "mode": "100644",
+        "git_blob_sha": "f7c93ece27a9c64452de0995b2c774b0265dba68",
+        "size_bytes": 2991,
+        "category": "documentation",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "docs/completion/BUILD-RESULTS.jsonl",
+        "mode": "100644",
+        "git_blob_sha": "552640d693d999f2620f2cdfa801c744ad8e55d5",
+        "size_bytes": 2583,
+        "category": "documentation",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "docs/completion/CHANGELOG.md",
+        "mode": "100644",
+        "git_blob_sha": "28683c38ff6344bfdd276da00758667258311515",
+        "size_bytes": 823,
+        "category": "documentation",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "docs/completion/COMPLETION-MATRIX.csv",
+        "mode": "100644",
+        "git_blob_sha": "3085ea916e06b43e142dcc3f89d1378477964f0e",
+        "size_bytes": 2422,
+        "category": "documentation",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "docs/completion/FEATURE-INVENTORY.json",
+        "mode": "100644",
+        "git_blob_sha": "aec70a47ffeff30076df193aa3639d5832b43755",
+        "size_bytes": 4508,
+        "category": "documentation",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "docs/completion/INTEGRATION-REGISTER.csv",
+        "mode": "100644",
+        "git_blob_sha": "3ff234f4f0cb2591355f5dcf3ee31acfc7ea8a40",
+        "size_bytes": 1064,
+        "category": "documentation",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "docs/completion/MILESTONES.md",
+        "mode": "100644",
+        "git_blob_sha": "a693ef6e87fbd240db3042da21ef211fa0281e0d",
+        "size_bytes": 754,
+        "category": "documentation",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "docs/completion/NEXT-ACTION.md",
+        "mode": "100644",
+        "git_blob_sha": "f7524fecc54e0272126e95234086b957570d6e2a",
+        "size_bytes": 3159,
+        "category": "documentation",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "docs/completion/PARITY-MATRIX.csv",
+        "mode": "100644",
+        "git_blob_sha": "72c32c052dae13e8086d4f8bc7b36e646a242455",
+        "size_bytes": 1642,
+        "category": "documentation",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "docs/completion/PROJECT-STATUS.md",
+        "mode": "100644",
+        "git_blob_sha": "1b46e5ab56ce509d3bf7cf50d79ca70ffcb228b2",
+        "size_bytes": 5297,
+        "category": "documentation",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "docs/completion/RELEASE-ACCEPTANCE.md",
+        "mode": "100644",
+        "git_blob_sha": "f7183279c707ddb21b2e6f7df8783fad5bb438b1",
+        "size_bytes": 1123,
+        "category": "documentation",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "docs/incident-compatibility-registry.md",
+        "mode": "100644",
+        "git_blob_sha": "1c4defc308b9de917875a113f85775b48e8b42eb",
+        "size_bytes": 5528,
+        "category": "documentation",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "docs/incident-compatibility.md",
+        "mode": "100644",
+        "git_blob_sha": "33ce6d589a838339dd3fb74e3ca6258ab7695869",
+        "size_bytes": 11589,
+        "category": "documentation",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "docs/native-validation-entrypoint.md",
+        "mode": "100644",
+        "git_blob_sha": "baa12d8345c3cc18722cd3dafc33bad671aa8055",
+        "size_bytes": 1585,
+        "category": "documentation",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "scripts/archive-verified-source.py",
+        "mode": "100644",
+        "git_blob_sha": "8ee9897cc736107e6c0718dbd17404547e68b0aa",
+        "size_bytes": 5639,
+        "category": "tooling",
+        "review_status": "TARGETED_REVIEW",
+        "review": {
+          "commit": "4e3d5223a365a179cd1ea093a5bd4a24735c27c6",
+          "scope": "Portable archive checksum and source membership; hosted archive validation.",
+          "evidence": "https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/commit/4e3d5223a365a179cd1ea093a5bd4a24735c27c6"
+        }
+      },
+      {
+        "path": "scripts/bootstrap-termux.sh",
+        "mode": "100644",
+        "git_blob_sha": "c1fac7745855bfd69878b6f54bfee237d064b65a",
+        "size_bytes": 3011,
+        "category": "tooling",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "scripts/check-termux-candidate.sh",
+        "mode": "100755",
+        "git_blob_sha": "0693d429ef2972c9b154e1f4addc593457ca9975",
+        "size_bytes": 4400,
+        "category": "tooling",
+        "review_status": "TARGETED_REVIEW",
+        "review": {
+          "commit": "0a88e1f1dfadb9324daacabd8220908d326608ce",
+          "scope": "Native checker/wrapper source validation; seven Git-only fixture checks.",
+          "evidence": "https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/pull/52"
+        }
+      },
+      {
+        "path": "scripts/first-install-termux.sh",
+        "mode": "100644",
+        "git_blob_sha": "19739a0193893993001a7ee86705f8faa8de7bca",
+        "size_bytes": 1482,
+        "category": "tooling",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "scripts/huntsman-service.sh",
+        "mode": "100755",
+        "git_blob_sha": "a2f0b4e1998ffd0b2d663eb001bbd814e2f6267d",
+        "size_bytes": 10518,
+        "category": "tooling",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "scripts/install-termux.sh",
+        "mode": "100755",
+        "git_blob_sha": "a94cda583a96a35b8e3690a17e5eb48f81b450c8",
+        "size_bytes": 9442,
+        "category": "tooling",
+        "review_status": "TARGETED_REVIEW",
+        "review": {
+          "commit": "6d792caa5f2a72fffdd8eeb75876ceb48c42ac0c",
+          "scope": "Installer Git-status failure and hidden-untracked handling; synthetic rollback fixture.",
+          "evidence": "https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/pull/50"
+        }
+      },
+      {
+        "path": "scripts/reconcile-termux-checkout.sh",
+        "mode": "100644",
+        "git_blob_sha": "eb1588f861651052d8bdd411371f780b733473cc",
+        "size_bytes": 2638,
+        "category": "tooling",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "scripts/run-native-candidate.sh",
+        "mode": "100644",
+        "git_blob_sha": "081f0ce33ee1fe6b77928db25881d4777fed2347",
+        "size_bytes": 3191,
+        "category": "tooling",
+        "review_status": "TARGETED_REVIEW",
+        "review": {
+          "commit": "0a88e1f1dfadb9324daacabd8220908d326608ce",
+          "scope": "Native checker/wrapper source validation; seven Git-only fixture checks.",
+          "evidence": "https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/pull/52"
+        }
+      },
+      {
+        "path": "scripts/test-install-recovery.sh",
+        "mode": "100644",
+        "git_blob_sha": "084c3fac4dff8e8bd786453720ec8e408c959d77",
+        "size_bytes": 5745,
+        "category": "test_or_fixture",
+        "review_status": "TARGETED_REVIEW",
+        "review": {
+          "commit": "6d792caa5f2a72fffdd8eeb75876ceb48c42ac0c",
+          "scope": "Installer Git-status failure and hidden-untracked handling; synthetic rollback fixture.",
+          "evidence": "https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/pull/50"
+        }
+      },
+      {
+        "path": "scripts/test-native-source-check.sh",
+        "mode": "100644",
+        "git_blob_sha": "7f5d6a2106ee7ca5a4b6da6241836748c539355c",
+        "size_bytes": 2034,
+        "category": "test_or_fixture",
+        "review_status": "TARGETED_REVIEW",
+        "review": {
+          "commit": "0a88e1f1dfadb9324daacabd8220908d326608ce",
+          "scope": "Native checker/wrapper source validation; seven Git-only fixture checks.",
+          "evidence": "https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/pull/52"
+        }
+      },
+      {
+        "path": "scripts/validate-completion.py",
+        "mode": "100644",
+        "git_blob_sha": "a226b923efd31157be7d48b144a937aed25471cf",
+        "size_bytes": 3460,
+        "category": "tooling",
+        "review_status": "INVENTORIED_ONLY"
+      },
+      {
+        "path": "scripts/verify-termux.sh",
+        "mode": "100755",
+        "git_blob_sha": "f4319c1773cec3951d79cb3819d836ef14ef1250",
+        "size_bytes": 4839,
+        "category": "tooling",
+        "review_status": "INVENTORIED_ONLY"
+      }
+    ]
+  }
 }
