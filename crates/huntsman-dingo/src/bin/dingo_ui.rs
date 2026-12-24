@@ -486,7 +486,6 @@ mod tests {
         assert!(INDEX_HTML.contains("visibilityState"));
     }
 
-
     #[test]
     fn reads_fragmented_header_before_routing() -> io::Result<()> {
         let first = io::Cursor::new(b"GET /hea");
