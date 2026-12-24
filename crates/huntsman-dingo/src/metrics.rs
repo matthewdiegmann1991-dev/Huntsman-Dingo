@@ -104,7 +104,7 @@ pub fn render() -> String {
         Duration::from_micros(DURATION_US.load(Ordering::Relaxed)).as_secs_f64()
     ));
     out.push_str(&format!(
-        "huntsman_http_request_duration_seconds_count {requests}\n"
+        "huntsman_http_request_duration_seconds_count {cumulative}\n"
     ));
     out.push_str("# HELP huntsman_module_executions_total Completed incident ingestion operations\n# TYPE huntsman_module_executions_total counter\n");
     out.push_str(&format!(
@@ -127,7 +127,7 @@ pub fn render() -> String {
 mod tests {
     use super::*;
     #[test]
-    fn histogram_consistency() {
+    fn histogram_consistency() -> Result<(), Box<dyn std::error::Error>> {
         let output = render();
         let count = output
             .lines()
@@ -140,6 +140,15 @@ mod tests {
             })
             .and_then(|v| v.parse::<u64>().ok());
         assert_eq!(count, infinite);
+        let buckets: Vec<u64> = output
+            .lines()
+            .filter(|line| line.starts_with("huntsman_http_request_duration_seconds_bucket{"))
+            .filter_map(|line| line.split_ascii_whitespace().last())
+            .map(str::parse::<u64>)
+            .collect::<Result<_, _>>()?;
+        assert_eq!(buckets.len(), LIMITS_US.len() + 1);
+        assert!(buckets.windows(2).all(|pair| pair[0] <= pair[1]));
+        Ok(())
     }
     #[test]
     fn bounded_exposition() {
