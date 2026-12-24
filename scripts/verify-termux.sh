@@ -33,7 +33,8 @@ local_head="$(git -C "$root" rev-parse HEAD)"
 stage_home="${HUNTSMAN_VERIFY_STAGE_HOME:-}"
 if [[ -n "$stage_home" ]]; then
   [[ "$mode" == offline ]] || { echo 'BLOCKED: staging requires offline verification' >&2; exit 3; }
-  [[ "$stage_home" == "$HOME"/huntsman-installer-stage.* && -d "$stage_home/.local/bin" &&
+  [[ "${stage_home%/*}" == "$HOME" && "${stage_home##*/}" =~ ^huntsman-installer-stage\.[[:alnum:]]{6}$ &&
+     -d "$stage_home/.local/bin" &&
      ! -L "$stage_home" && ! -L "$stage_home/.local" && ! -L "$stage_home/.local/bin" ]] ||
     { echo 'BLOCKED: invalid staging home' >&2; exit 3; }
   install_bin="$stage_home/.local/bin"
