@@ -104,10 +104,20 @@ pub fn parse_df_pk_available_kb(output: &str) -> Option<u64> {
     let mut lines = output.lines();
     let _header = lines.next()?;
     let tokens: Vec<&str> = lines.flat_map(str::split_whitespace).collect();
-    if tokens.len() < 6 {
+    // Locate the numeric POSIX columns rather than counting from the end:
+    // a filesystem or mount path may contain whitespace. Reject ambiguity.
+    let mut candidates = tokens.windows(6).filter_map(|row| {
+        row[1].parse::<u64>().ok()?;
+        row[2].parse::<u64>().ok()?;
+        let available = row[3].parse::<u64>().ok()?;
+        row[4].strip_suffix('%')?.parse::<u64>().ok()?;
+        Some(available)
+    });
+    let available = candidates.next()?;
+    if candidates.next().is_some() {
         return None;
     }
-    tokens[tokens.len() - 3].parse::<u64>().ok()
+    Some(available)
 }
 
 pub fn read_free_disk_kb(path: &Path) -> Option<u64> {
@@ -267,6 +277,20 @@ mod tests {
         assert_eq!(parse_df_pk_available_kb(single), Some(60_000));
         assert_eq!(parse_df_pk_available_kb(wrapped), Some(59_000));
         assert_eq!(parse_df_pk_available_kb("header only\n"), None);
+    }
+
+    #[test]
+    fn df_parser_handles_whitespace_paths_and_rejects_ambiguous_records() {
+        let header = "Filesystem 1024-blocks Used Available Capacity Mounted on\n";
+        let spaced =
+            format!("{header}/dev/mapper/my disk 100000 40000 60000 40% /mnt/my volume 1 2 3\n");
+        assert_eq!(parse_df_pk_available_kb(&spaced), Some(60_000));
+        let multiple = format!("{header}/dev/a 100 20 80 20% /a\n/dev/b 200 40 160 20% /b\n");
+        assert_eq!(parse_df_pk_available_kb(&multiple), None);
+        let malformed = format!("{header}/dev/a 100 bad 80 20% /a\n");
+        assert_eq!(parse_df_pk_available_kb(&malformed), None);
+        let missing_capacity = format!("{header}/dev/a 100 20 80 bad /a\n");
+        assert_eq!(parse_df_pk_available_kb(&missing_capacity), None);
     }
 
     #[test]
