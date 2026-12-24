@@ -12,7 +12,9 @@ use std::{
 struct Server(Child);
 impl Drop for Server {
     fn drop(&mut self) {
-        let _ = self.0.kill();
+        if matches!(self.0.try_wait(), Ok(None)) {
+            let _ = self.0.kill();
+        }
         let _ = self.0.wait();
     }
 }
@@ -26,7 +28,13 @@ fn request(addr: SocketAddr, path: &str) -> std::io::Result<String> {
         "GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
     )?;
     let mut response = Vec::new();
-    stream.take(256 * 1024).read_to_end(&mut response)?;
+    stream.take(256 * 1024 + 1).read_to_end(&mut response)?;
+    if response.len() > 256 * 1024 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "HTTP response exceeds 256 KiB",
+        ));
+    }
     String::from_utf8(response).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
 }
 
