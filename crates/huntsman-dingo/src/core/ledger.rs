@@ -291,6 +291,56 @@ mod tests {
     }
 
     #[test]
+    fn append_rejects_same_id_with_different_digest() {
+        let Some(record) = sample_record("conflict") else {
+            panic!("valid synthetic record required");
+        };
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let path = env::temp_dir().join(format!("huntsman-ledger-conflict-{ts}.ndjson"));
+        assert_eq!(append_evidence(&path, &record).ok(), Some(true));
+        let original = fs::read(&path).ok();
+        let mut candidate = record.clone();
+        candidate.digest_sha256 = "B".repeat(64);
+        let identical_digest = append_evidence(&path, &candidate);
+        candidate.digest_sha256 = "c".repeat(64);
+        let conflict = append_evidence(&path, &candidate);
+        let after = fs::read(&path).ok();
+        let _ = fs::remove_file(&path);
+        assert_eq!(identical_digest.ok(), Some(false));
+        assert!(conflict.is_err());
+        assert!(original.is_some());
+        assert_eq!(original, after);
+    }
+
+    #[test]
+    fn existing_digest_conflict_blocks_verification_and_append() {
+        let Some(record) = sample_record("other") else {
+            panic!("valid synthetic record required");
+        };
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let path = env::temp_dir().join(format!("huntsman-ledger-existing-conflict-{ts}.ndjson"));
+        let original = format!(
+            "{{\"id\":\"ev:1\",\"digest_sha256\":\"{}\"}}\n{{\"id\":\"ev:1\",\"digest_sha256\":\"{}\"}}\n",
+            "a".repeat(64),
+            "b".repeat(64)
+        );
+        assert!(fs::write(&path, &original).is_ok());
+        let verification = verify_ledger(&path);
+        let append_result = append_evidence(&path, &record);
+        let after = fs::read_to_string(&path).ok();
+        let _ = fs::remove_file(&path);
+        assert!(verification.is_err());
+        assert!(append_result.is_err());
+        assert_eq!(after.as_deref(), Some(original.as_str()));
+    }
+
+    #[test]
     fn rejects_invalid_digest() {
         let Some(mut rec) = sample_record("bad_digest") else {
             return;
