@@ -571,7 +571,7 @@ mod tests {
             } else {
                 "example.com".to_string()
             };
-            let request = format!("GET /metrics HTTP/1.1\\r\\nHost: {host}\\r\\n\\r\\n");
+            let request = format!("GET /metrics HTTP/1.1\r\nHost: {host}\r\n\r\n");
             let client = std::thread::spawn(move || -> std::io::Result<Vec<u8>> {
                 let mut stream = TcpStream::connect(address)?;
                 stream.write_all(request.as_bytes())?;
