@@ -441,7 +441,10 @@ fn interrupted_preflight_recovers_when_owner_is_known() -> Result<(), Box<dyn st
         }
         thread::sleep(Duration::from_millis(20));
     }
-    assert!(ready.exists(), "launcher never entered the fixture preflight");
+    assert!(
+        ready.exists(),
+        "launcher never entered the fixture preflight"
+    );
     assert!(lock.is_dir());
     assert!(!pidfile.exists());
     assert!(!sidecar.exists());
@@ -466,7 +469,10 @@ fn interrupted_preflight_recovers_when_owner_is_known() -> Result<(), Box<dyn st
         }
         thread::sleep(Duration::from_millis(20));
     }
-    assert!(done.exists(), "fixture preflight did not exit its bounded wait");
+    assert!(
+        done.exists(),
+        "fixture preflight did not exit its bounded wait"
+    );
     assert!(!pidfile.exists());
     assert!(!sidecar.exists());
     assert!(TcpStream::connect_timeout(&address, Duration::from_millis(50)).is_err());
