@@ -1,12 +1,14 @@
 #![forbid(unsafe_code)]
 
 use crate::core::domain::EvidenceRecord;
+use rusqlite::{Connection, TransactionBehavior};
 use std::collections::{HashMap, hash_map::Entry};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 fn escape_json(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
@@ -86,7 +88,38 @@ pub fn format_evidence_ndjson(record: &EvidenceRecord) -> Result<String, &'stati
     ))
 }
 
+// SQLite's immediate transaction serializes writers across processes.
+// The NDJSON ledger stays unchanged; the sidecar is only a lock database.
+fn lock_database_path(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(".lock.sqlite3");
+    PathBuf::from(name)
+}
+
 pub fn append_evidence(path: &Path, record: &EvidenceRecord) -> Result<bool, String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let lock_path = lock_database_path(path);
+    // Create the lock database with private permissions before SQLite opens it.
+    // Never truncate an existing database: other processes may hold its locks.
+    let mut options = OpenOptions::new();
+    options.write(true).create(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let _lock_file = options.open(&lock_path).map_err(|e| e.to_string())?;
+    let mut lock = Connection::open(&lock_path).map_err(|e| e.to_string())?;
+    lock.busy_timeout(Duration::from_secs(30))
+        .map_err(|e| e.to_string())?;
+    let transaction = lock
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
+    let result = append_evidence_locked(path, record)?;
+    transaction.commit().map_err(|e| e.to_string())?;
+    Ok(result)
+}
+
+fn append_evidence_locked(path: &Path, record: &EvidenceRecord) -> Result<bool, String> {
     let line = format_evidence_ndjson(record).map_err(str::to_string)?;
     let target_id = record.id.to_string();
     let needs_separator = if path.exists() {
@@ -368,5 +401,108 @@ mod tests {
         };
         rec.digest_sha256 = "not-hex".to_string();
         assert!(format_evidence_ndjson(&rec).is_err());
+    }
+    #[test]
+    fn concurrent_duplicate_ids_are_serialized() {
+        use std::sync::{Arc, Barrier};
+        let Some(record) = sample_record("concurrent") else {
+            panic!("synthetic evidence ID invalid");
+        };
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let path = env::temp_dir().join(format!(
+            "huntsman-ledger-race-{}-{ts}.ndjson",
+            std::process::id()
+        ));
+        let barrier = Arc::new(Barrier::new(8));
+        let handles: Vec<_> = (0..8)
+            .map(|_| {
+                let path = path.clone();
+                let record = record.clone();
+                let barrier = Arc::clone(&barrier);
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    append_evidence(&path, &record)
+                })
+            })
+            .collect();
+        let results: Vec<_> = handles.into_iter().map(|handle| handle.join()).collect();
+        assert_eq!(
+            results
+                .iter()
+                .filter(|result| matches!(result, Ok(Ok(true))))
+                .count(),
+            1
+        );
+        assert_eq!(
+            results
+                .iter()
+                .filter(|result| matches!(result, Ok(Ok(false))))
+                .count(),
+            7
+        );
+        assert_eq!(
+            verify_ledger(&path).ok(),
+            Some(LedgerStats {
+                valid_lines: 1,
+                malformed_lines: 0,
+                unique_ids: 1,
+            })
+        );
+        let _ = fs::remove_file(&path);
+        let _ = fs::remove_file(lock_database_path(&path));
+    }
+
+    #[test]
+    fn concurrent_distinct_ids_are_all_preserved() {
+        use std::sync::{Arc, Barrier};
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let path = env::temp_dir().join(format!(
+            "huntsman-ledger-distinct-{}-{ts}.ndjson",
+            std::process::id()
+        ));
+        let barrier = Arc::new(Barrier::new(8));
+        let handles: Vec<_> = (0..8)
+            .map(|index| {
+                let path = path.clone();
+                let barrier = Arc::clone(&barrier);
+                std::thread::spawn(move || {
+                    let record = sample_record(&format!("distinct{index}"))
+                        .ok_or("invalid synthetic record")?;
+                    barrier.wait();
+                    append_evidence(&path, &record)
+                })
+            })
+            .collect();
+        let results: Vec<_> = handles.into_iter().map(|handle| handle.join()).collect();
+        assert_eq!(
+            results
+                .iter()
+                .filter(|result| matches!(result, Ok(Ok(true))))
+                .count(),
+            8
+        );
+        assert_eq!(
+            verify_ledger(&path).ok(),
+            Some(LedgerStats {
+                valid_lines: 8,
+                malformed_lines: 0,
+                unique_ids: 8,
+            })
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(lock_database_path(&path))
+                .map(|metadata| metadata.permissions().mode() & 0o777);
+            assert_eq!(mode.ok(), Some(0o600));
+        }
+        let _ = fs::remove_file(&path);
+        let _ = fs::remove_file(lock_database_path(&path));
     }
 }
