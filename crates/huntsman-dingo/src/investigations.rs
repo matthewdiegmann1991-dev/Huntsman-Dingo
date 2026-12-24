@@ -85,9 +85,23 @@ fn recent(connection: &Connection) -> rusqlite::Result<Vec<Investigation>> {
     let mut query =
         connection.prepare("SELECT id, title FROM investigations ORDER BY id DESC LIMIT 100")?;
     let rows = query.query_map([], |row| {
+        let value = row.get_ref(1)?;
+        let title = value.as_str().map_err(|error| {
+            rusqlite::Error::FromSqlConversionFailure(1, value.data_type(), Box::new(error))
+        })?;
+        if !title_is_valid(title) {
+            return Err(rusqlite::Error::FromSqlConversionFailure(
+                1,
+                rusqlite::types::Type::Text,
+                Box::new(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "stored investigation title violates the 1–160 byte text contract",
+                )),
+            ));
+        }
         Ok(Investigation {
             id: row.get(0)?,
-            title: row.get(1)?,
+            title: title.to_owned(),
         })
     })?;
     rows.collect()
