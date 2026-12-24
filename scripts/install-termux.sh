@@ -32,16 +32,22 @@ esac
 head="$(git rev-parse --verify HEAD)"
 
 verify_source() {
-  [[ "$(git rev-parse --verify HEAD)" == "$head" ]] || fail 'HEAD changed during installation'
+  local current status remote
+  current="$(git rev-parse --verify HEAD)" || fail 'Unable to resolve source HEAD'
+  [[ "$current" == "$head" ]] || fail 'HEAD changed during installation'
   if [[ "$mode" == staging ]]; then
-    [[ "$(git write-tree)" == "$expected_tree" ]] || fail 'Staged source tree differs from requested tree'
+    current="$(git write-tree)" || fail 'Unable to resolve staged source tree'
+    [[ "$current" == "$expected_tree" ]] || fail 'Staged source tree differs from requested tree'
     git diff --quiet -- || fail 'Working tree differs from the staged source tree'
-    [[ -z "$(git ls-files --others --exclude-standard)" ]] || fail 'Untracked files in the source checkout'
+    status="$(git ls-files --others --exclude-standard)" || fail 'Unable to inspect untracked source files'
+    [[ -z "$status" ]] || fail 'Untracked files in the source checkout'
   else
-    [[ "$(git symbolic-ref --quiet --short HEAD)" == main ]] || fail 'Checkout canonical main before installing'
-    [[ -z "$(git status --porcelain)" ]] || fail 'Repository has uncommitted changes'
-    local remote
-    remote="$(git ls-remote --exit-code "$repo" refs/heads/main | cut -f1)"
+    current="$(git symbolic-ref --quiet --short HEAD)" || fail 'Unable to resolve source branch'
+    [[ "$current" == main ]] || fail 'Checkout canonical main before installing'
+    status="$(git status --porcelain --untracked-files=all)" || fail 'Unable to inspect source status'
+    [[ -z "$status" ]] || fail 'Repository has uncommitted changes'
+    remote="$(git ls-remote --exit-code "$repo" refs/heads/main | cut -f1)" ||
+      fail 'Unable to verify published GitHub main'
     [[ "$remote" == "$head" ]] || fail 'Local HEAD does not match published GitHub main'
   fi
 }
