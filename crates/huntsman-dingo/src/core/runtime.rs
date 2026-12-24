@@ -271,6 +271,27 @@ mod tests {
     }
 
     #[test]
+    fn memory_measurement_requires_one_exact_kib_field() {
+        for invalid in [
+            "VmRSS: 1 MB\n",
+            "VmRSS: 1\n",
+            "VmRSS: 1 kB extra\n",
+            "VmRSS: +1 kB\n",
+            "VmRSS: -1 kB\n",
+            "VmRSS: 18446744073709551616 kB\n",
+            "VmRSS: 1 kB\nVmRSS: 999999 kB\n",
+            "VmRSS: 1 kB\nVmRSS: 1 kB\n",
+        ] {
+            assert_eq!(parse_proc_status_kb(invalid, "VmRSS:"), None, "{invalid:?}");
+        }
+        assert_eq!(parse_proc_status_kb("VmRSS:\t0 kB\n", "VmRSS:"), Some(0));
+        assert_eq!(
+            parse_proc_status_kb("VmHWM: 4096 kB\nVmRSS: 2048 kB\n", "VmHWM:"),
+            Some(4096)
+        );
+    }
+
+    #[test]
     fn parses_df_pk_single_and_wrapped_lines() {
         let single = "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/block/dm-0 100000 40000 60000 40% /data\n";
         let wrapped = "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/block/very-long-mapper-name\n  100000 40000 59000 41% /data\n";
