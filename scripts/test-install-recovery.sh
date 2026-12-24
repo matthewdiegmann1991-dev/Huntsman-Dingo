@@ -10,6 +10,61 @@ mkdir -p "$tmp/scripts" "$tmp/target/release" "$release_dir"
 cp scripts/huntsman-service.sh "$tmp/scripts/"
 sed -n '/^install_home=/,$p' scripts/install-termux.sh > "$tmp/deploy"
 test -s "$tmp/deploy"
+# Verify the exact source-inspection function without running the installer,
+# contacting GitHub, or building an application.
+sed -n '/^verify_source() {/,/^}/p' scripts/install-termux.sh > "$tmp/source-check"
+test -s "$tmp/source-check"
+source_check() (
+  set -euo pipefail
+  mode="$1"
+  fault="$2"
+  head=fixture-head
+  expected_tree=fixture-tree
+  repo=fixture-remote
+  fail() { printf '%s\n' "$*" >&2; exit 2; }
+  git() {
+    case "$1" in
+      rev-parse) printf '%s\n' "$head" ;;
+      write-tree) printf '%s\n' "$expected_tree" ;;
+      diff) return 0 ;;
+      symbolic-ref) printf '%s\n' main ;;
+      ls-files)
+        case "$fault" in
+          listing-error) return 77 ;;
+          dirty) printf '%s\n' untracked ;;
+        esac ;;
+      status)
+        case "$fault" in
+          status-error) return 77 ;;
+          dirty) printf '%s\n' '?? untracked' ;;
+          hidden-untracked)
+            if [[ "$*" == *--untracked-files=all* ]]; then
+              printf '%s\n' '?? untracked'
+            fi ;;
+        esac ;;
+      ls-remote) printf '%s\trefs/heads/main\n' "$head" ;;
+      *) return 77 ;;
+    esac
+  }
+  source "$tmp/source-check"
+  verify_source
+)
+for case_spec in 'production clean 0' 'staging clean 0' \
+  'production status-error 2' 'staging listing-error 2' \
+  'production dirty 2' 'staging dirty 2' 'production hidden-untracked 2'; do
+  read -r check_mode fault expected_rc <<< "$case_spec"
+  set +e
+  source_check "$check_mode" "$fault" > "$tmp/source-check.log" 2>&1
+  rc=$?
+  set -e
+  [[ "$rc" == "$expected_rc" ]] || {
+    printf 'SOURCE_CHECK_FAIL mode=%s fault=%s expected=%s actual=%s\n' \
+      "$check_mode" "$fault" "$expected_rc" "$rc" >&2
+    cat "$tmp/source-check.log" >&2
+    exit 1
+  }
+done
+printf 'SOURCE_CHECK_FIXTURE_PASS\n'
 cd "$tmp"
 export HOME="$tmp/home"
 mkdir "$HOME"
