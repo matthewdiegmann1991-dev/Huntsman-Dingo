@@ -28,8 +28,8 @@ impl Fixture {
     }
 
     fn invoke(&self, args: &[&str]) -> io::Result<Output> {
-        let script = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../scripts/huntsman-service.sh");
+        let script =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scripts/huntsman-service.sh");
         Command::new("bash")
             .arg(script)
             .args(args)
