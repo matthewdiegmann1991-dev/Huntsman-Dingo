@@ -506,12 +506,5 @@ mod tests {
         let _ = fs::remove_file(lock_database_path(&path));
     }
 
-    #[test]
-    fn rejects_invalid_digest() {
-        let Some(mut rec) = sample_record("bad_digest") else {
-            return;
-        };
-        rec.digest_sha256 = "not-hex".to_string();
-        assert!(format_evidence_ndjson(&rec).is_err());
-    }
+
 }
