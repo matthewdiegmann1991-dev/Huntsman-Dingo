@@ -76,7 +76,9 @@ pub fn unix_timestamp_utc() -> u64 {
 }
 
 pub fn parse_proc_status_kb(status_text: &str, key: &str) -> Option<u64> {
-    let mut matches = status_text.lines().filter_map(|line| line.strip_prefix(key));
+    let mut matches = status_text
+        .lines()
+        .filter_map(|line| line.strip_prefix(key));
     let mut fields = matches.next()?.split_whitespace();
     let digits = fields.next()?;
     if !digits.bytes().all(|b| b.is_ascii_digit())
