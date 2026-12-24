@@ -76,6 +76,14 @@ fn refuses_unverified_live_pid_without_signalling_it() -> Result<(), Box<dyn std
     assert!(String::from_utf8_lossy(&out.stderr).contains("UNVERIFIED_PROCESS"));
     assert!(child.0.try_wait()?.is_none());
     assert_eq!(fs::read_to_string(&pidfile)?, record);
+    let start = fixture.invoke(&["start", "8080"])?;
+    assert!(!start.status.success());
+    assert!(String::from_utf8_lossy(&start.stderr).contains("UNVERIFIED_PROCESS"));
+    let status = fixture.invoke(&["status", "8080"])?;
+    assert!(!status.status.success());
+    assert!(String::from_utf8_lossy(&status.stdout).contains("UNVERIFIED_OR_UNHEALTHY"));
+    assert!(child.0.try_wait()?.is_none());
+    assert_eq!(fs::read_to_string(&pidfile)?, record);
     Ok(())
 }
 
@@ -87,7 +95,19 @@ fn mutation_lock_rejects_a_concurrent_start() -> Result<(), Box<dyn std::error::
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("SERVICE_LOCKED"));
     assert!(!fixture.0.join("instance-8080.pid").exists());
-    assert!(fixture.0.join(".service-mutation.lock").is_dir());
+    let lock = fixture.0.join(".service-mutation.lock");
+    assert!(lock.is_dir());
+    let stop = fixture.invoke(&["stop", "8080"])?;
+    assert!(!stop.status.success());
+    assert!(String::from_utf8_lossy(&stop.stderr).contains("SERVICE_LOCKED"));
+    assert!(lock.is_dir());
+    // Only the test owns this synthetic marker, so its removal is safe.
+    fs::remove_dir(&lock)?;
+    expect_launcher(
+        fixture.invoke(&["stop", "8080"])?,
+        "NOT_RUNNING service=huntsman-dingo",
+    );
+    assert!(!lock.exists());
     Ok(())
 }
 
@@ -282,6 +302,69 @@ fn launcher_start_stop_and_restart() -> Result<(), Box<dyn std::error::Error>> {
     assert!(!pidfile.exists());
     assert!(!sidecar.exists());
     assert!(!fixture.0.join(".service-mutation.lock").exists());
+    assert!(TcpStream::connect_timeout(&address, Duration::from_millis(50)).is_err());
+    Ok(())
+}
+
+#[test]
+fn occupied_port_failure_allows_safe_retry() -> Result<(), Box<dyn std::error::Error>> {
+    let fixture = Fixture::new()?;
+    let binary = PathBuf::from(env!("CARGO_BIN_EXE_huntsman-dingo"));
+    let bin_dir = fixture.0.join(".local/bin");
+    fs::create_dir_all(&bin_dir)?;
+    symlink(&binary, bin_dir.join("huntsman-dingo"))?;
+
+    // The test owns this listener, which deliberately occupies the port.
+    // No production listener can be affected.
+    let blocker = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+    let address = blocker.local_addr()?;
+    let port = address.port().to_string();
+    assert_ne!(port, "8080");
+    let _guard = LauncherGuard {
+        fixture: &fixture,
+        port: port.clone(),
+    };
+    let pidfile = fixture.0.join(format!("instance-{port}.pid"));
+    let sidecar = fixture.0.join(format!("instance-{port}.pid.identity"));
+    let lock = fixture.0.join(".service-mutation.lock");
+
+    let failed = fixture.invoke(&["start", &port])?;
+    assert!(!failed.status.success(), "occupied port was accepted");
+    assert!(
+        String::from_utf8_lossy(&failed.stderr).contains("START_FAILED"),
+        "{}",
+        String::from_utf8_lossy(&failed.stderr)
+    );
+    assert!(!pidfile.exists(), "failed startup retained a PID record");
+    assert!(!sidecar.exists(), "failed startup retained an identity");
+    assert!(!lock.exists(), "failed startup retained a mutation lock");
+    assert_eq!(blocker.local_addr()?, address);
+    assert_eq!(
+        TcpListener::bind(address).err().map(|e| e.kind()),
+        Some(io::ErrorKind::AddrInUse)
+    );
+
+    let status = fixture.invoke(&["status", &port])?;
+    assert!(!status.status.success());
+    assert!(String::from_utf8_lossy(&status.stdout).contains("STOPPED service=huntsman-dingo"));
+
+    // Release only the fixture-owned blocker, then retry the same port.
+    drop(blocker);
+    expect_launcher(
+        fixture.invoke(&["start", &port])?,
+        "RUNNING service=huntsman-dingo",
+    );
+    expect_launcher(
+        fixture.invoke(&["status", &port])?,
+        "RUNNING service=huntsman-dingo",
+    );
+    expect_launcher(
+        fixture.invoke(&["stop", &port])?,
+        "STOPPED service=huntsman-dingo",
+    );
+    assert!(!pidfile.exists());
+    assert!(!sidecar.exists());
+    assert!(!lock.exists());
     assert!(TcpStream::connect_timeout(&address, Duration::from_millis(50)).is_err());
     Ok(())
 }
