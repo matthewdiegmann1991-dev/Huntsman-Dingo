@@ -44,6 +44,7 @@ const LOCAL_TOOLS: [LocalTool; 3] = [
 ];
 
 fn send(s: &mut TcpStream, code: &str, typ: &str, body: &str) -> std::io::Result<()> {
+    if code.starts_with(['4', '5']) { metrics::record_error(); }
     write!(
         s,
         "HTTP/1.1 {code}\r\nContent-Type: {typ}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n\r\n",
@@ -204,7 +205,10 @@ fn upload_page(
         Some(b"/api/incidents/stix") => "stix",
         _ => return bad(s),
     };
-    match incident::upload(case, &bytes, mode) {
+    let started = Instant::now();
+    let result = incident::upload(case, &bytes, mode);
+    metrics::record_module(result.is_ok(), started.elapsed());
+    match result {
         Ok(body) => send(s, "200 OK", "application/json", &body),
         Err(_) => bad(s),
     }
