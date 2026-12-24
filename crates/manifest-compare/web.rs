@@ -274,8 +274,8 @@ mod tests {
     }
 
     #[test]
-    fn fixed_fixture_parity_across_cli_api_and_browser_form() -> Result<(), Box<dyn std::error::Error>>
-    {
+    fn fixed_fixture_parity_across_cli_api_and_browser_form()
+    -> Result<(), Box<dyn std::error::Error>> {
         fn body<'a>(response: &'a str, mime: &str) -> Result<&'a str, Box<dyn std::error::Error>> {
             let (header, content) = response
                 .split_once("\r\n\r\n")
