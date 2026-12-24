@@ -582,7 +582,9 @@ mod tests {
             });
             let (stream, _) = listener.accept()?;
             handle(stream, address.port())?;
-            Ok(String::from_utf8(client.join().map_err(|_| "client thread panicked")??)?)
+            Ok(String::from_utf8(
+                client.join().map_err(|_| "client thread panicked")??,
+            )?)
         }
 
         let rejected = exchange(false)?;
