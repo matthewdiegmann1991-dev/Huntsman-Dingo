@@ -44,7 +44,9 @@ const LOCAL_TOOLS: [LocalTool; 3] = [
 ];
 
 fn send(s: &mut TcpStream, code: &str, typ: &str, body: &str) -> std::io::Result<()> {
-    if (code.starts_with('4') || code.starts_with('5')) { metrics::record_error(); }
+    if code.starts_with('4') || code.starts_with('5') {
+        metrics::record_error();
+    }
     write!(
         s,
         "HTTP/1.1 {code}\r\nContent-Type: {typ}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n\r\n",
@@ -270,8 +272,15 @@ fn handle(mut s: TcpStream, port: u16) -> std::io::Result<()> {
         | "POST /api/incidents/catalogue HTTP/1.1"
         | "POST /api/incidents/stix HTTP/1.1"
         | "POST /api/incidents/import HTTP/1.1" => upload_page(&mut s, port, &b[..n], deadline),
-        "GET /metrics HTTP/1.1" | "GET /metrics HTTP/1.0" if metrics::enabled() && case_request_allowed(&req, port) => {
-            send(&mut s, "200 OK", "text/plain; version=0.0.4; charset=utf-8", &metrics::render())
+        "GET /metrics HTTP/1.1" | "GET /metrics HTTP/1.0"
+            if metrics::enabled() && case_request_allowed(&req, port) =>
+        {
+            send(
+                &mut s,
+                "200 OK",
+                "text/plain; version=0.0.4; charset=utf-8",
+                &metrics::render(),
+            )
         }
         "GET / HTTP/1.1" | "GET / HTTP/1.0" => {
             send(&mut s, "200 OK", "text/html; charset=utf-8", UI)
