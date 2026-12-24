@@ -4,12 +4,14 @@ umask 077
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 STATE="${HUNTSMAN_STATE_DIR:-$HOME/.local/state/huntsman-dingo}"
-mkdir -p "$STATE"
-chmod 700 "$STATE"
+if [[ "${1:-}" != lock-status ]]; then
+  mkdir -p "$STATE"
+  chmod 700 "$STATE"
+fi
 DEFAULT_PORT=8080
 
 usage() {
-  echo 'Usage: huntsman-service start [port] | stop [port] | status [port] | list | logs [port] | stack start|stop|status'
+  echo 'Usage: huntsman-service start [port] | stop [port] | status [port] | list | logs [port] | lock-status | stack start|stop|status'
 }
 
 valid_port() {
@@ -82,13 +84,47 @@ record_needs_attention() {
   [[ -d "/proc/$pid" ]] || kill -0 "$pid" 2>/dev/null
 }
 
+LOCK_OWNER_TOKEN=
+release_mutation() {
+  local lock="$STATE/.service-mutation.lock" record
+  if [[ -n "$LOCK_OWNER_TOKEN" ]]; then
+    [[ -f "$lock/owner" && ! -L "$lock/owner" ]] || return 0
+    record="$(cat -- "$lock/owner" 2>/dev/null)" || return 0
+    [[ "$record" == "$$"$'\n'"$LOCK_OWNER_TOKEN" ]] || return 0
+    rm -f -- "$lock/owner" || return 0
+  elif [[ -e "$lock/owner" || -L "$lock/owner" ]]; then
+    return 0
+  fi
+  rmdir -- "$lock" 2>/dev/null || :
+}
+
 lock_mutation() {
-  local lock="$STATE/.service-mutation.lock"
+  local lock="$STATE/.service-mutation.lock" helper token
   if ! mkdir -- "$lock" 2>/dev/null; then
-    echo "SERVICE_LOCKED: $lock (check for an active operation before clearing an abandoned lock)" >&2
+    echo "SERVICE_LOCKED: $lock (use lock-status to inspect; do not clear an unverified lock)" >&2
     return 1
   fi
-  trap 'rmdir -- "$STATE/.service-mutation.lock" 2>/dev/null || :' EXIT
+  trap release_mutation EXIT
+  # Owner evidence is diagnostic only. The exclusive mkdir remains the lock.
+  if helper="$(binary_for huntsman-dingo 2>/dev/null)" &&
+     token="$("$helper" service-identity "$$" "/proc/$$/exe" 2>/dev/null)" &&
+     [[ -n "$token" ]]; then
+    LOCK_OWNER_TOKEN="$token"
+    if ! printf '%s\n%s\n' "$$" "$token" > "$lock/owner"; then
+      echo "SERVICE_LOCK_OWNER_UNRECORDED" >&2
+      return 1
+    fi
+  fi
+  return 0
+}
+
+lock_status() {
+  local helper
+  if ! helper="$(binary_for huntsman-dingo 2>/dev/null)"; then
+    echo "LOCK_STATUS_UNAVAILABLE"
+    return 1
+  fi
+  "$helper" service-lock-status "$STATE/.service-mutation.lock"
 }
 
 listener_ready() {
@@ -271,6 +307,10 @@ case "$cmd" in
     if [[ "$cmd" == start || "$cmd" == stop ]]; then
       lock_mutation || exit 1
     fi
+    ;;
+  lock-status)
+    lock_status
+    exit $?
     ;;
   list)
     for pidfile in "$STATE"/instance-*.pid; do

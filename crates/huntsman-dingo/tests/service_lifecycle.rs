@@ -379,6 +379,7 @@ fn interrupted_preflight_recovers_when_owner_is_known() -> Result<(), Box<dyn st
     let bin_dir = fixture.0.join(".local/bin");
     fs::create_dir_all(&bin_dir)?;
     let helper = bin_dir.join("huntsman-dingo");
+    symlink(&binary, bin_dir.join("real-huntsman-dingo"))?;
     let bash = Command::new("bash")
         .args(["-c", "command -v bash"])
         .env_remove("BASH_ENV")
@@ -389,11 +390,17 @@ fn interrupted_preflight_recovers_when_owner_is_known() -> Result<(), Box<dyn st
     assert!(shell.starts_with('/') && !shell.contains(char::is_whitespace));
 
     // A bounded fixture shim pauses the actual launcher in its preflight.
-    // It never launches a service and always reports failure.
+    // It delegates owner capture and read-only diagnosis to the real helper.
     fs::write(
         &helper,
         format!(
-            "#!{shell}\nprintf 'ready\\n' > \"$HUNTSMAN_STATE_DIR/preflight-ready\"\n\
+            "#!{shell}\nreal=\"$HUNTSMAN_STATE_DIR/.local/bin/real-huntsman-dingo\"\n\
+             if [[ \"$1\" == service-lock-status ]]; then exec \"$real\" \"$@\"; fi\n\
+             if [[ ! -f \"$HUNTSMAN_STATE_DIR/owner-captured\" ]]; then\n\
+               printf 'capturing\\n' > \"$HUNTSMAN_STATE_DIR/owner-captured\"\n\
+               exec \"$real\" \"$@\"\n\
+             fi\n\
+             printf 'ready\\n' > \"$HUNTSMAN_STATE_DIR/preflight-ready\"\n\
              for _ in {{1..100}}; do\n\
                [[ -f \"$HUNTSMAN_STATE_DIR/preflight-release\" ]] && break\n\
                sleep 0.05\n\
@@ -448,11 +455,23 @@ fn interrupted_preflight_recovers_when_owner_is_known() -> Result<(), Box<dyn st
     assert!(lock.is_dir());
     assert!(!pidfile.exists());
     assert!(!sidecar.exists());
+    let owner = lock.join("owner");
+    let captured_owner = fs::read_to_string(&owner)?;
+    assert!(captured_owner.starts_with(&format!("{}\n", launcher.0.id())));
+    expect_launcher(fixture.invoke(&["lock-status"])?, "LOCK_OWNER_MATCHED");
+    assert_eq!(fs::read_to_string(&owner)?, captured_owner);
 
     // Signal only the directly owned launcher child. SIGKILL cannot run EXIT traps.
     launcher.0.kill()?;
     assert_eq!(launcher.0.wait()?.signal(), Some(9));
     assert!(lock.is_dir());
+    let diagnosis = fixture.invoke(&["lock-status"])?;
+    assert!(diagnosis.status.success());
+    let diagnosis = String::from_utf8_lossy(&diagnosis.stdout);
+    assert!(
+        diagnosis.contains("LOCK_OWNER_UNAVAILABLE") || diagnosis.contains("LOCK_OWNER_MISMATCH")
+    );
+    assert_eq!(fs::read_to_string(&owner)?, captured_owner);
 
     for command in ["start", "stop"] {
         let refused = fixture.invoke(&[command, &port])?;
@@ -479,6 +498,7 @@ fn interrupted_preflight_recovers_when_owner_is_known() -> Result<(), Box<dyn st
 
     // This is the fixture's own abandoned lock, whose owner is reaped.
     // No application or production lock is ever automatically reclaimed.
+    fs::remove_file(&owner)?;
     fs::remove_dir(&lock)?;
     fs::remove_file(&helper)?;
     symlink(&binary, &helper)?;
@@ -494,5 +514,48 @@ fn interrupted_preflight_recovers_when_owner_is_known() -> Result<(), Box<dyn st
     assert!(!sidecar.exists());
     assert!(!lock.exists());
     assert!(TcpStream::connect_timeout(&address, Duration::from_millis(50)).is_err());
+    Ok(())
+}
+
+#[test]
+fn lock_diagnosis_does_not_modify_unverified_record() -> Result<(), Box<dyn std::error::Error>> {
+    let fixture = Fixture::new()?;
+    let binary = PathBuf::from(env!("CARGO_BIN_EXE_huntsman-dingo"));
+    let bin_dir = fixture.0.join(".local/bin");
+    fs::create_dir_all(&bin_dir)?;
+    symlink(&binary, bin_dir.join("huntsman-dingo"))?;
+    let lock = fixture.0.join(".service-mutation.lock");
+    let owner = lock.join("owner");
+
+    expect_launcher(fixture.invoke(&["lock-status"])?, "LOCK_ABSENT");
+    assert!(!lock.exists());
+    fs::create_dir(&lock)?;
+    expect_launcher(fixture.invoke(&["lock-status"])?, "LOCK_OWNER_UNRECORDED");
+    assert!(!owner.exists());
+
+    let pid = std::process::id();
+    let stale = format!("{pid}\nv1:{pid}:0:0:0:boot-id-unavailable\n");
+    fs::write(&owner, &stale)?;
+    expect_launcher(fixture.invoke(&["lock-status"])?, "LOCK_OWNER_MISMATCH");
+    assert_eq!(fs::read_to_string(&owner)?, stale);
+
+    fs::write(&owner, "malformed\n")?;
+    expect_launcher(
+        fixture.invoke(&["lock-status"])?,
+        "LOCK_OWNER_MALFORMED_OR_UNAVAILABLE",
+    );
+    assert_eq!(fs::read_to_string(&owner)?, "malformed\n");
+
+    fs::remove_file(&owner)?;
+    let target = fixture.0.join("fixture-only");
+    fs::write(&target, "untouched")?;
+    symlink(&target, &owner)?;
+    expect_launcher(
+        fixture.invoke(&["lock-status"])?,
+        "LOCK_OWNER_MALFORMED_OR_UNAVAILABLE",
+    );
+    assert!(fs::symlink_metadata(&owner)?.file_type().is_symlink());
+    assert_eq!(fs::read_to_string(&target)?, "untouched");
+    assert!(lock.is_dir());
     Ok(())
 }

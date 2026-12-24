@@ -78,6 +78,62 @@ pub fn command(pid: &str, binary: &str) -> Result<(), String> {
     Ok(())
 }
 
+// Inspection never removes a lock or signals its owner. Absence of procfs
+// evidence is not proof that a process is absent, especially on Android.
+fn inspect_lock(lock: &Path) -> String {
+    use std::fs;
+    use std::io::{ErrorKind, Read};
+
+    match fs::symlink_metadata(lock) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return "LOCK_ABSENT".into(),
+        Ok(meta) if meta.is_dir() && !meta.file_type().is_symlink() => {}
+        _ => return "LOCK_UNSAFE_OR_UNAVAILABLE".into(),
+    }
+    let owner = lock.join("owner");
+    match fs::symlink_metadata(&owner) {
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            return "LOCK_OWNER_UNRECORDED".into();
+        }
+        Ok(meta) if meta.is_file() && !meta.file_type().is_symlink() && meta.len() <= 256 => {}
+        _ => return "LOCK_OWNER_MALFORMED_OR_UNAVAILABLE".into(),
+    }
+    let mut record = String::new();
+    let result = fs::File::open(&owner)
+        .and_then(|file| file.take(257).read_to_string(&mut record));
+    if result.is_err() || record.len() > 256 {
+        return "LOCK_OWNER_MALFORMED_OR_UNAVAILABLE".into();
+    }
+    let mut lines = record.lines();
+    let (Some(pid_text), Some(token), None) = (lines.next(), lines.next(), lines.next()) else {
+        return "LOCK_OWNER_MALFORMED_OR_UNAVAILABLE".into();
+    };
+    let Ok(pid) = pid_text.parse::<u32>() else {
+        return "LOCK_OWNER_MALFORMED_OR_UNAVAILABLE".into();
+    };
+    if !(2..=i32::MAX as u32).contains(&pid) || pid.to_string() != pid_text {
+        return "LOCK_OWNER_MALFORMED_OR_UNAVAILABLE".into();
+    }
+    let fields: Vec<_> = token.split(':').collect();
+    if fields.len() != 6
+        || fields[0] != "v1"
+        || fields[1] != pid_text
+        || fields[2..5].iter().any(|v| v.parse::<u64>().is_err())
+        || fields[5].is_empty()
+    {
+        return "LOCK_OWNER_MALFORMED_OR_UNAVAILABLE".into();
+    }
+    let exe = Path::new("/proc").join(pid_text).join("exe");
+    match capture(pid, &exe) {
+        Ok(actual) if actual == token => format!("LOCK_OWNER_MATCHED pid={pid}"),
+        Ok(_) => format!("LOCK_OWNER_MISMATCH pid={pid}"),
+        Err(_) => format!("LOCK_OWNER_UNAVAILABLE pid={pid}"),
+    }
+}
+
+pub fn lock_status(lock: &str) {
+    println!("{}", inspect_lock(Path::new(lock)));
+}
+
 #[cfg(all(test, any(target_os = "linux", target_os = "android")))]
 mod tests {
     use super::*;
