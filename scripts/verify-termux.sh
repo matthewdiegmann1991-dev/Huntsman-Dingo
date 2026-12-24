@@ -39,7 +39,8 @@ if [[ -n "$stage_home" ]]; then
     { echo 'BLOCKED: invalid staging home' >&2; exit 3; }
   install_bin="$stage_home/.local/bin"
   receipt="$stage_home/staged-receipt"
-  [[ -f "$receipt" && ! -L "$receipt" && -f "$stage_home/staged-sha256.txt" ]] ||
+  [[ -f "$receipt" && ! -L "$receipt" &&
+     -f "$stage_home/staged-sha256.txt" && ! -L "$stage_home/staged-sha256.txt" ]] ||
     { echo 'FAIL: missing staged receipt or hashes' >&2; exit 5; }
   expected_tree="$(git -C "$root" rev-parse HEAD^{tree})"
   grep -Fxq "STAGED_BASE=$local_head" "$receipt" &&
