@@ -82,7 +82,15 @@ pub fn append_evidence(path: &Path, record: &EvidenceRecord) -> Result<bool, Str
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    let mut lock = Connection::open(lock_database_path(path)).map_err(|e| e.to_string())?;
+    let lock_path = lock_database_path(path);
+    // Create the lock database with private permissions before SQLite opens it.
+    // Never truncate an existing database: other processes may hold its locks.
+    let mut options = OpenOptions::new();
+    options.write(true).create(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let _lock_file = options.open(&lock_path).map_err(|e| e.to_string())?;
+    let mut lock = Connection::open(&lock_path).map_err(|e| e.to_string())?;
     lock.busy_timeout(Duration::from_secs(30))
         .map_err(|e| e.to_string())?;
     let transaction = lock
@@ -364,6 +372,51 @@ mod tests {
                 unique_ids: 1,
             })
         );
+        let _ = fs::remove_file(&path);
+        let _ = fs::remove_file(lock_database_path(&path));
+    }
+
+    #[test]
+    fn concurrent_distinct_ids_are_all_preserved() {
+        use std::sync::{Arc, Barrier};
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let path = env::temp_dir().join(format!(
+            "huntsman-ledger-distinct-{}-{ts}.ndjson",
+            std::process::id()
+        ));
+        let barrier = Arc::new(Barrier::new(8));
+        let handles: Vec<_> = (0..8)
+            .map(|index| {
+                let path = path.clone();
+                let barrier = Arc::clone(&barrier);
+                std::thread::spawn(move || {
+                    let record = sample_record(&format!("distinct{index}"))
+                        .ok_or("invalid synthetic record")?;
+                    barrier.wait();
+                    append_evidence(&path, &record)
+                })
+            })
+            .collect();
+        let results: Vec<_> = handles.into_iter().map(|handle| handle.join()).collect();
+        assert_eq!(results.iter().filter(|result| matches!(result, Ok(Ok(true)))).count(), 8);
+        assert_eq!(
+            verify_ledger(&path).ok(),
+            Some(LedgerStats {
+                valid_lines: 8,
+                malformed_lines: 0,
+                unique_ids: 8,
+            })
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(lock_database_path(&path))
+                .map(|metadata| metadata.permissions().mode() & 0o777);
+            assert_eq!(mode.ok(), Some(0o600));
+        }
         let _ = fs::remove_file(&path);
         let _ = fs::remove_file(lock_database_path(&path));
     }
