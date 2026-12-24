@@ -272,4 +272,78 @@ mod tests {
             Err(408)
         );
     }
+
+    #[test]
+    fn fixed_fixture_parity_across_cli_api_and_browser_form()
+    -> Result<(), Box<dyn std::error::Error>> {
+        fn body<'a>(response: &'a str, mime: &str) -> Result<&'a str, Box<dyn std::error::Error>> {
+            let (header, content) = response
+                .split_once("\r\n\r\n")
+                .ok_or("missing HTTP header terminator")?;
+            assert!(header.starts_with("HTTP/1.1 200 OK\r\n"));
+            assert!(header.contains(&format!("Content-Type: {mime}; charset=utf-8")));
+            assert!(header.contains("Cache-Control: no-store"));
+            assert!(header.contains("X-Content-Type-Options: nosniff"));
+            let length = header
+                .lines()
+                .find_map(|line| line.strip_prefix("Content-Length: "))
+                .ok_or("missing Content-Length")?
+                .parse::<usize>()?;
+            assert_eq!(content.len(), length);
+            Ok(content)
+        }
+
+        fn get(path: &str) -> Result<String, Box<dyn std::error::Error>> {
+            let listener = TcpListener::bind("127.0.0.1:0")?;
+            let addr = listener.local_addr()?;
+            let mut client = TcpStream::connect(addr)?;
+            client.set_read_timeout(Some(Duration::from_secs(3)))?;
+            write!(client, "GET {path} HTTP/1.1\r\nHost: {addr}\r\n\r\n")?;
+            handle(listener.accept()?.0, &addr.to_string())?;
+            let mut response = String::new();
+            client.read_to_string(&mut response)?;
+            Ok(response)
+        }
+
+        let page = get("/")?;
+        let markup = body(&page, HTML)?;
+        assert!(markup.contains("action=\"/report\""));
+        assert!(markup.contains("enctype=\"text/plain\""));
+        let example = get("/example")?;
+        let input = body(&example, JSON)?;
+        assert_eq!(input, include_str!("case.json"));
+        let expected: serde_json::Value = serde_json::from_str(include_str!("expected.json"))?;
+
+        let mut cli_json = Vec::new();
+        crate::cli::run(std::iter::empty(), input.as_bytes(), &mut cli_json)?;
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&cli_json)?,
+            expected
+        );
+        let api = exchange("/compare", "", JSON, input);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(body(&api, JSON)?)?,
+            expected
+        );
+
+        let mut cli_html = Vec::new();
+        crate::cli::run(
+            ["--html".into()].into_iter(),
+            input.as_bytes(),
+            &mut cli_html,
+        )?;
+        assert_eq!(cli_html.as_slice(), include_bytes!("sample.html"));
+        // The browser converts newlines in text/plain form values to CRLF.
+        let form = format!("data={}\r\n", input.replace('\n', "\r\n"));
+        let report = exchange("/report", "", "text/plain", &form);
+        assert_eq!(body(&report, HTML)?.as_bytes(), cli_html.as_slice());
+        assert_eq!(body(&report, HTML)?, include_str!("sample.html"));
+
+        let mut rejected = Vec::new();
+        assert!(crate::cli::run(std::iter::empty(), b"[]".as_slice(), &mut rejected).is_err());
+        assert!(rejected.is_empty());
+        assert!(exchange("/compare", "", JSON, "[]").starts_with("HTTP/1.1 422 "));
+        assert!(exchange("/report", "", "text/plain", "data=[]\r\n").starts_with("HTTP/1.1 422 "));
+        Ok(())
+    }
 }
