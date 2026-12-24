@@ -147,6 +147,29 @@ mod tests {
     }
 
     #[test]
+    fn rejects_invalid_stored_titles_without_rewriting_rows() -> rusqlite::Result<()> {
+        // A legacy or externally modified database need not have our CHECK constraint.
+        for title in [String::new(), "x".repeat(161), "line\nbreak".to_owned()] {
+            let db = Connection::open_in_memory()?;
+            db.execute_batch("CREATE TABLE investigations (id INTEGER PRIMARY KEY, title);")?;
+            db.execute("INSERT INTO investigations (title) VALUES (?1)", [&title])?;
+            assert!(recent(&db).is_err(), "invalid stored title was accepted");
+            let original: String =
+                db.query_row("SELECT title FROM investigations", [], |row| row.get(0))?;
+            assert_eq!(original, title);
+        }
+
+        let db = Connection::open_in_memory()?;
+        let boundary = "é".repeat(80);
+        let id = insert(&db, &boundary)?;
+        let rows = recent(&db)?;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, id);
+        assert_eq!(rows[0].title, boundary);
+        Ok(())
+    }
+
+    #[test]
     fn returns_at_most_the_latest_100_cases() -> Result<(), Box<dyn std::error::Error>> {
         let first = Connection::open_in_memory()?;
         assert!(recent(&first).is_err());
