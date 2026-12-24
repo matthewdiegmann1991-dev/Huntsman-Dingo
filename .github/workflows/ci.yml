@@ -51,6 +51,9 @@ jobs:
           git fetch --no-tags --depth=1 origin 4075f33ef0cd8e7135399552ad4f399e29272cdf
           bash scripts/test-pinned-bootstrap.sh
 
+      - name: Native ELF header fixture regression
+        run: bash scripts/test-elf-check.sh
+
       - name: Rust policy invariants (crates/huntsman-dingo/src)
         run: |
           set -euo pipefail
