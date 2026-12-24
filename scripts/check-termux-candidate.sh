@@ -1,6 +1,7 @@
 #!/data/data/com.termux/files/usr/bin/bash
 # Validate a prospective revision without installing it or moving any Git ref.
 set -euo pipefail
+umask 077
 
 fail() { printf 'BLOCKED: %s\n' "$*" >&2; exit 2; }
 stamp() { TZ=Australia/Brisbane date +%Y-%m-%dT%H:%M:%S%z; }
@@ -49,18 +50,31 @@ export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$default_jobs}"
 export RUST_TEST_THREADS="${RUST_TEST_THREADS:-$default_jobs}"
 printf '%s CARGO_BUILD_JOBS=%q RUST_TEST_THREADS=%q\n' \
   "$(stamp)" "$CARGO_BUILD_JOBS" "$RUST_TEST_THREADS" >&2
+# Explicitly bind Cargo and the receipt to the same native target and output
+# directory. Keep a caller-provided cache directory, resolving relative paths
+# from the checkout root. Never hash an unrelated default target/release file.
+native_target=aarch64-linux-android
+target_dir="${CARGO_TARGET_DIR:-$root/target}"
+mkdir -p -- "$target_dir" || fail 'Unable to create Cargo target directory.'
+target_dir="$(CDPATH= cd -- "$target_dir" && pwd -P)" ||
+  fail 'Unable to resolve Cargo target directory.'
+export CARGO_TARGET_DIR="$target_dir"
+printf '%s BUILD_TARGET=%s CARGO_TARGET_DIR=%q\n' "$(stamp)" "$native_target" "$target_dir" >&2
+cargo_target=(--target "$native_target" --target-dir "$target_dir")
+
 step rustc --version
 step cargo --version
 step cargo fmt --all -- --check
 step cargo metadata --locked --format-version 1 >/dev/null
-step cargo check --locked --workspace --all-targets
-step cargo clippy --locked --workspace --all-targets -- -D warnings
-step cargo test --locked --workspace
-step cargo build --locked --workspace --release
-# Bind the candidate receipt to the exact native release executables.
-for binary in huntsman-dingo manifest-compare hse-node; do
-  file="target/release/$binary"
-  [[ -f "$file" && -x "$file" ]] || fail "Missing release executable: $file"
+step cargo check --locked --workspace --all-targets "${cargo_target[@]}"
+step cargo clippy --locked --workspace --all-targets "${cargo_target[@]}" -- -D warnings
+step cargo test --locked --workspace "${cargo_target[@]}"
+step cargo build --locked --workspace --release "${cargo_target[@]}"
+# Bind the receipt to the explicit target and every installed Rust executable,
+# plus the workspace verification tool. These hashes do not establish runtime acceptance.
+for binary in huntsman-dingo manifest-compare hse-node doctor dingo_ui xtask; do
+  file="$target_dir/$native_target/release/$binary"
+  [[ -f "$file" && -x "$file" && ! -L "$file" ]] || fail "Missing regular release executable: $file"
   step sha256sum "$file"
 done
 [[ "$(git rev-parse --verify HEAD)" == "$1" && -z "$(git status --porcelain)" ]] ||
