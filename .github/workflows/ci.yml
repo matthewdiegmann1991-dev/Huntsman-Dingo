@@ -64,3 +64,13 @@ jobs:
           cargo clippy --workspace --all-targets --locked -- -D warnings
           cargo test --workspace --locked
           cargo build --release --workspace --locked
+
+      - name: Metrics HTTP contract with metrics disabled
+        run: |
+          set -euo pipefail
+          env -u HUNTSMAN_METRICS cargo test -p huntsman-dingo --bin huntsman-dingo metrics_http_host_isolation_and_opt_in_contract --locked -- --exact tests::metrics_http_host_isolation_and_opt_in_contract
+
+      - name: Metrics HTTP contract with metrics enabled
+        run: |
+          set -euo pipefail
+          HUNTSMAN_METRICS=1 cargo test -p huntsman-dingo --bin huntsman-dingo metrics_http_host_isolation_and_opt_in_contract --locked -- --exact tests::metrics_http_host_isolation_and_opt_in_contract
