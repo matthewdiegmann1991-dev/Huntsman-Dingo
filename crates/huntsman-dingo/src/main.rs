@@ -595,8 +595,22 @@ mod tests {
             )?)
         }
 
+        let before = metrics::render();
         let rejected = exchange(false)?;
         assert!(rejected.starts_with("HTTP/1.1 404 Not Found"));
+        let after = metrics::render();
+        if metrics::enabled() {
+            fn counter(output: &str, name: &str) -> Option<u64> {
+                output
+                    .lines()
+                    .find_map(|line| line.strip_prefix(name))
+                    .and_then(|value| value.parse::<u64>().ok())
+            }
+            let metric = "huntsman_http_client_errors_total ";
+            let previous = counter(&before, metric).ok_or("missing 4xx counter")?;
+            let current = counter(&after, metric).ok_or("missing 4xx counter")?;
+            assert!(current >= previous + 1);
+        }
         let accepted = exchange(true)?;
         if metrics::enabled() {
             assert!(accepted.starts_with("HTTP/1.1 200 OK"));
