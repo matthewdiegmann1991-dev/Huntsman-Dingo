@@ -101,19 +101,23 @@ pub fn normalize_json(input: &str) -> Result<Vec<EvidenceObservation>, EvidenceE
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
-    fn deduplicates_and_preserves_provenance() {
+    fn deduplicates_and_preserves_provenance() -> Result<(), Box<dyn std::error::Error>> {
         let row = r#"{"provider":"rdap","source_url":"https://rdap.example.org/domain/example.org","observed_at":"2026-12-22T00:00:00Z","kind":"domain","value":"example.org"}"#;
         let input = format!("[{row},{row}]");
-        let got = normalize_json(&input).unwrap();
+        let got = normalize_json(&input).map_err(std::io::Error::other)?;
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].provider, "rdap");
+        Ok(())
     }
+
     #[test]
     fn rejects_non_https_sources() {
         let input = r#"[{"provider":"x","source_url":"http://example.org","observed_at":"now","kind":"domain","value":"example.org"}]"#;
         assert_eq!(normalize_json(input), Err(EvidenceError::InvalidSource));
     }
+
     #[test]
     fn rejects_malformed_authorities() {
         for source in [
@@ -140,12 +144,14 @@ mod tests {
     }
 
     #[test]
-    fn retains_distinct_observation_times() {
+    fn retains_distinct_observation_times() -> Result<(), Box<dyn std::error::Error>> {
         let input = serde_json::json!([
             {"provider":"rdap","source_url":"https://example.org/a","observed_at":"2026-12-21T00:00:00Z","kind":"domain","value":"example.org"},
             {"provider":"rdap","source_url":"https://example.org/a","observed_at":"2026-12-22T00:00:00Z","kind":"domain","value":"example.org"}
         ]);
-        assert_eq!(normalize_json(&input.to_string()).unwrap().len(), 2);
+        let got = normalize_json(&input.to_string()).map_err(std::io::Error::other)?;
+        assert_eq!(got.len(), 2);
+        Ok(())
     }
 
     #[test]
