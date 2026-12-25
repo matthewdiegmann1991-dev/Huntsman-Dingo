@@ -589,12 +589,20 @@ mod tests{
              INSERT INTO route VALUES(1,7,2,0,0,-27.4,153.0,22.0,4.5,1798333323);"
         ).expect("populate source fixture");
         drop(source);
+        let source_hash_before = sha256(&fs::read(&path).expect("read source before import"));
         let derived = Connection::open_in_memory().expect("create derived database");
         init_db(&derived).expect("initialise derived schema");
         let stats = import_sqlite(&derived, "fixture-sha", &path).expect("read-only SQLite import");
         assert_eq!(stats.tables, 3);
         assert_eq!(stats.rows, 3);
         assert_eq!(stats.routes, 1);
+        let location_rows: i64 = derived.query_row(
+            "SELECT row_count FROM source_tables WHERE source_sha256='fixture-sha' AND table_name='location'",
+            [],
+            |row| row.get(0)
+        ).expect("streamed source table count");
+        assert_eq!(location_rows, 1);
+        assert_eq!(sha256(&fs::read(&path).expect("read source after import")), source_hash_before);
         let observation: (String, f64, f64, String, f64) = derived.query_row(
             "SELECT ssid, rssi_dbm, latitude, bssid_normalized, accuracy_m FROM observations WHERE source_table='location'",
             [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?))
