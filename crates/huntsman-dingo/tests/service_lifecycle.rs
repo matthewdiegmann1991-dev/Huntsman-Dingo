@@ -617,6 +617,22 @@ fn lock_diagnosis_does_not_modify_unverified_record() -> Result<(), Box<dyn std:
     expect_launcher(fixture.invoke(&["lock-status"])?, "LOCK_OWNER_MISMATCH");
     assert_eq!(fs::read_to_string(&owner)?, stale);
 
+    // Only canonical identity tokens may reach the live-owner comparison.
+    for token in [
+        format!("v1:{pid}:0:0:0:invalid-boot-id"),
+        format!("v1:{pid}:0:0:0:{}", "-".repeat(36)),
+        format!("v1:{pid}:+0:0:0:boot-id-unavailable"),
+        format!("v1:{pid}:0:00:0:boot-id-unavailable"),
+    ] {
+        let malformed = format!("{pid}\n{token}\n");
+        fs::write(&owner, &malformed)?;
+        expect_launcher(
+            fixture.invoke(&["lock-status"])?,
+            "LOCK_OWNER_MALFORMED_OR_UNAVAILABLE",
+        );
+        assert_eq!(fs::read_to_string(&owner)?, malformed);
+    }
+
     fs::write(&owner, "malformed\n")?;
     expect_launcher(
         fixture.invoke(&["lock-status"])?,
