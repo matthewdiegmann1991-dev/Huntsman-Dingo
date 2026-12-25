@@ -196,6 +196,39 @@ fn local_case_cli_http_and_restart_persistence() -> Result<(), Box<dyn Error>> {
     drop(server);
     let (_restarted, next_addr) = start()?;
     verify(next_addr)?;
+
+    // An invalid legacy row must not cause a partial success or a silent rewrite.
+    let invalid_title = "Synthetic\ninvalid";
+    {
+        let connection = rusqlite::Connection::open(&db)?;
+        connection.execute(
+            "UPDATE investigations SET title = ?1 WHERE id = ?2",
+            rusqlite::params![invalid_title, second],
+        )?;
+    }
+    let before = fs::read(&db)?;
+    let response = case_request(next_addr)?;
+    let (head, body) = response
+        .split_once("\r\n\r\n")
+        .ok_or("missing invalid-store HTTP headers")?;
+    assert!(head.starts_with("HTTP/1.1 503 Service Unavailable\r\n"));
+    assert!(head.contains("Content-Type: application/json"));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(body)?,
+        serde_json::json!({"error": "Local store unavailable"})
+    );
+    assert_eq!(fs::read(&db)?, before, "read request rewrote the database");
+    assert!(request(next_addr, "/api/status")?.starts_with("HTTP/1.1 200 OK\r\n"));
+
+    // Restore only our fixture row and confirm the same server can read it.
+    {
+        let connection = rusqlite::Connection::open(&db)?;
+        connection.execute(
+            "UPDATE investigations SET title = ?1 WHERE id = ?2",
+            rusqlite::params!["Synthetic fixture B", second],
+        )?;
+    }
+    verify(next_addr)?;
     Ok(())
 }
 
