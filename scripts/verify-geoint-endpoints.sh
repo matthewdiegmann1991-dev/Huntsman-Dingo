@@ -54,6 +54,16 @@ probe_one() {
       state=HTTP_FAIL
     elif [[ "$kind" == "arcgis-json" ]]; then
       jq -e 'type == "object" and (has("error") | not) and (has("currentVersion") or has("layers") or has("serviceDescription") or has("serviceItemId"))' "$body" >/dev/null 2>&1 || state=CONTENT_FAIL
+    elif [[ "$kind" == "arcgis-directory-json" ]]; then
+      jq -e 'type == "object" and (has("error") | not) and (has("folders") or has("services") or has("currentVersion"))' "$body" >/dev/null 2>&1 || state=CONTENT_FAIL
+    elif [[ "$kind" == "ckan-json" ]]; then
+      jq -e 'type == "object" and .success == true and (.result.results | type == "array")' "$body" >/dev/null 2>&1 || state=CONTENT_FAIL
+    elif [[ "$kind" == "stac-json" ]]; then
+      jq -e 'type == "object" and ((.stac_version | type == "string") or (.type == "FeatureCollection" and (.features | type == "array")))' "$body" >/dev/null 2>&1 || state=CONTENT_FAIL
+    elif [[ "$kind" == "ogc-api-json" ]]; then
+      jq -e 'type == "object" and ((.collections | type == "array") or (.features | type == "array") or (.links | type == "array"))' "$body" >/dev/null 2>&1 || state=CONTENT_FAIL
+    elif [[ "$kind" == "geonetwork-json" ]]; then
+      jq -e 'type == "object" and (has("siteId") or has("metadata") or has("version"))' "$body" >/dev/null 2>&1 || state=CONTENT_FAIL
     elif [[ "$kind" == "ogc-xml" ]]; then
       grep -Eiq 'Capabilities' "$body" || state=CONTENT_FAIL
       if grep -Eiq 'ExceptionReport|ServiceExceptionReport' "$body"; then state=CONTENT_FAIL; fi

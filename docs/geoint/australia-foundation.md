@@ -71,13 +71,15 @@ The Rust module tests catalogue completeness, unique identifiers, HTTPS discover
 
 ## Configured service endpoints
 
-The machine-readable endpoint registry is `config/geoint/endpoints.json`. It contains 62 entries (56 public service endpoints enabled for metadata health checks and 6 catalogue-only or access-restricted entries):
+The machine-readable endpoint registry is `config/geoint/endpoints.json`. It contains 72 entries (66 public service endpoints enabled for metadata health checks and 6 catalogue-only or access-restricted entries):
 - 17 ASGS Edition 4 (2026) ArcGIS MapServer endpoints listed by ABS.
 - 16 ASGS Edition 3 (2021) historical ArcGIS MapServer endpoints.
 - Queensland QSCF LPPF FeatureServer and MapServer, QSCF Foundation FeatureServer and MapServer, current QSCF time-aware MapServer, legacy DCDB time-aware FeatureServer, mining permits MapServer/WMS, and Geological Survey WMS/WFS.
 - National Composite Gazetteer ArcGIS REST, WMS and WFS services.
 - Digital Earth Australia WMS, WMTS and WCS services.
-- Geoscience Australia basemap, topographic index, surface geology, critical minerals, SRTM DEM, 5 m LiDAR-derived DEM and geophysical grid services.
+- Geoscience Australia basemap, topographic index, surface geology, critical minerals, SRTM DEM, 5 m LiDAR-derived DEM, geophysical grid services, eCat metadata API/CSW, and OGC API feature collections.
+- Digital Earth Australia STAC search API and the Australian Government data.gov.au CKAN dataset-search API.
+- National, Queensland and ABS ArcGIS REST service-directory endpoints for service discovery.
 - Catalogue-only records for G-NAF, ELVIS, historical aerial imagery, QSpatial and Queensland Globe; these are deliberately not represented as live APIs.
 - Queensland SISP imagery is disabled pending access/terms confirmation.
 - Queensland's current QSCF time-aware MapServer reports a time extent beginning 1997-07-01 and `hasLiveData: false`; the future end bound in metadata is not proof of future observations.
@@ -108,3 +110,15 @@ Requirements: `curl`, `jq`, Bash. The script does not download datasets or query
 - Geoscience Australia 5 m LiDAR-derived DEM service: https://services.ga.gov.au/gis/rest/services/DEM_LiDAR_5m_2025/MapServer
 
 The 5 m DEM is derived from 236 LiDAR surveys acquired between 2001 and 2015, covering more than 245,000 km². The service suffix 2025 is not a claim that all source observations were acquired in 2025.
+
+### Additional machine-readable discovery APIs
+
+- DEA STAC: https://explorer.dea.ga.gov.au/stac
+- data.gov.au CKAN Action API: https://data.gov.au/data/api/3/action/package_search
+- Geoscience Australia Linked Data Register: https://linkeddata.pid.geoscience.gov.au/collections
+- Geoscience Australia eCat records API: https://ecat.ga.gov.au/geonetwork/srv/api/records
+- Geoscience Australia eCat CSW: https://ecat.ga.gov.au/geonetwork/srv/eng/csw
+- GA ArcGIS REST directory: https://services.ga.gov.au/gis/rest/services?f=pjson
+- Queensland ArcGIS REST directory: https://spatial-gis.information.qld.gov.au/arcgis/rest/services?f=pjson
+- ABS ASGS Edition 4 directory: https://geo.abs.gov.au/arcgis/rest/services/ASGS2026?f=pjson
+

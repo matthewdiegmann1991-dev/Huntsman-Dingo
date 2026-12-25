@@ -14,6 +14,9 @@ from urllib.parse import urlsplit
 ALLOWED_HOSTS = frozenset(
     {
         "data.gov.au",
+        "ecat.ga.gov.au",
+        "explorer.dea.ga.gov.au",
+        "linkeddata.pid.geoscience.gov.au",
         "elevation.fsdf.org.au",
         "geo.abs.gov.au",
         "geology.information.qld.gov.au",
@@ -26,7 +29,7 @@ ALLOWED_HOSTS = frozenset(
         "www.ga.gov.au",
     }
 )
-HEALTHCHECK_KINDS = frozenset({"arcgis-json", "ogc-xml"})
+HEALTHCHECK_KINDS = frozenset({"arcgis-json", "arcgis-directory-json", "ogc-xml", "ckan-json", "stac-json", "ogc-api-json", "geonetwork-json"})
 
 
 def validate_https_url(value: str, label: str) -> str:

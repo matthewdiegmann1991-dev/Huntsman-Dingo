@@ -67,8 +67,8 @@ class GeoIntEndpointPolicyTests(unittest.TestCase):
         )
         with patch.object(target, "resolve_public_ips", return_value=("1.1.1.1",)):
             config, probes = target.validate_registry(registry)
-        self.assertEqual(len(config["endpoints"]), 62)
-        self.assertEqual(len(probes), 56)
+        self.assertEqual(len(config["endpoints"]), 72)
+        self.assertEqual(len(probes), 66)
         self.assertTrue(all(row[5] in target.ALLOWED_HOSTS for row in probes))
 
     def test_policy_rejects_private_targets(self):
