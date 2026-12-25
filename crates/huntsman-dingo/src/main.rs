@@ -536,7 +536,7 @@ mod tests {
         let client = std::thread::spawn(move || -> std::io::Result<Vec<u8>> {
             let mut socket = TcpStream::connect(address)?;
             let request = format!(
-                "GET /api/geoint/sources HTTP/1.1\\r\\nHost: 127.0.0.1:{}\\r\\n\\r\\n",
+                "GET /api/geoint/sources HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\r\n",
                 address.port()
             );
             socket.write_all(request.as_bytes())?;
