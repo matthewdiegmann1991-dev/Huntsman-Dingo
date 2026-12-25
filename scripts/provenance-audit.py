@@ -17,6 +17,7 @@ import subprocess
 import stat
 import sys
 import time
+import tempfile
 from collections import Counter
 
 SCHEMA = "huntsman-provenance-audit-v1"
