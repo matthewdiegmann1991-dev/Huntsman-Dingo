@@ -212,10 +212,9 @@ def classify(path: str, expected: str, current_exists: bool,
     }
 
 
-def audit(repo: pathlib.Path, manifest_path: pathlib.Path,
-          expected_head: str | None,
-          baseline_head: str | None = None) -> dict:
-    os.chdir(repo)
+def _audit_in_repo(repo: pathlib.Path, manifest_path: pathlib.Path,
+                   expected_head: str | None,
+                   baseline_head: str | None = None) -> dict:
     head = run_git(["rev-parse", "HEAD"]).decode().strip()
     if expected_head and head != expected_head:
         raise AuditError(f"HEAD mismatch: expected {expected_head}, found {head}")
@@ -296,12 +295,33 @@ def audit(repo: pathlib.Path, manifest_path: pathlib.Path,
     head_paths = set(head_blobs)
 
     reachable_raw = run_git(
-        ["rev-list", "--all", "--reflog", "--objects"]
+        ["rev-list", "--all", "--reflog", "HEAD", "--objects"]
     )
     reachable = set()
     for line in reachable_raw.splitlines():
         if line:
             reachable.add(line.split(b" ", 1)[0].decode("ascii"))
+    # rev-list emits commits, trees and blobs but not annotated tag objects.
+    # Add referenced tag objects and recursively follow nested tag targets.
+    tag_queue = [
+        line.decode("ascii")
+        for line in run_git(["for-each-ref", "--format=%(objectname)"]).splitlines()
+        if line
+    ]
+    while tag_queue:
+        oid = tag_queue.pop()
+        if oid in reachable or oid not in objects:
+            continue
+        reachable.add(oid)
+        if objects[oid] == "tag":
+            tag_data = run_git(["cat-file", "tag", oid])
+            target = next(
+                (line[7:].decode("ascii") for line in tag_data.splitlines()
+                 if line.startswith(b"object ")),
+                None,
+            )
+            if target:
+                tag_queue.append(target)
     unreachable = sorted(set(objects) - reachable)
 
     results = []
@@ -367,11 +387,6 @@ def audit(repo: pathlib.Path, manifest_path: pathlib.Path,
             "matching_blob_oids": object_matches,
         })
 
-    manifest_after = manifest_path.read_bytes()
-    manifest_hash_after = hashlib.sha256(manifest_after).hexdigest()
-    if manifest_hash_before != manifest_hash_after:
-        raise AuditError("original manifest changed during audit")
-
     counts = {}
     for section in sections:
         counts[section] = dict(Counter(
@@ -379,9 +394,15 @@ def audit(repo: pathlib.Path, manifest_path: pathlib.Path,
         ))
 
     fsck = subprocess.run(
-        ["git", "fsck", "--full", "--no-reflogs"],
+        ["git", "fsck", "--full"],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     )
+    # Check the evidence file after every read-only repository check.
+    manifest_after = manifest_path.read_bytes()
+    manifest_hash_after = hashlib.sha256(manifest_after).hexdigest()
+    if manifest_hash_before != manifest_hash_after:
+        raise AuditError("original manifest changed during audit")
+
     return {
         "schema": SCHEMA,
         "generated_unix_time": int(time.time()),
@@ -392,6 +413,7 @@ def audit(repo: pathlib.Path, manifest_path: pathlib.Path,
         "branch": branch,
         "detached_head": branch is None,
         "worktree_dirty": bool(status),
+        "worktree_status_porcelain_b64": base64.b64encode(status).decode("ascii"),
         "git_object_format": run_git(["rev-parse", "--show-object-format"]).decode().strip(),
         "manifest_path": str(manifest_path),
         "manifest_sha256_before": manifest_hash_before,
@@ -409,6 +431,21 @@ def audit(repo: pathlib.Path, manifest_path: pathlib.Path,
         "records": results,
         "scan_complete": True,
     }
+
+
+def audit(repo: pathlib.Path, manifest_path: pathlib.Path,
+          expected_head: str | None,
+          baseline_head: str | None = None) -> dict:
+    """Run the audit without leaking a process-wide working-directory change."""
+    previous_cwd = pathlib.Path.cwd()
+    try:
+        os.chdir(repo)
+        return _audit_in_repo(
+            repo.resolve(), manifest_path.resolve(),
+            expected_head, baseline_head
+        )
+    finally:
+        os.chdir(previous_cwd)
 
 
 def main() -> int:
