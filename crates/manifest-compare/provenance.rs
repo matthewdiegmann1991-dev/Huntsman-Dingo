@@ -456,4 +456,40 @@ mod tests {
     fn output_is_lowercase_hex() {
         assert_eq!(hex(&[0x00, 0xab, 0xff]), "00abff");
     }
+
+    #[test]
+    fn git_inventory_streams_committed_and_orphan_blobs() -> io::Result<()> {
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH)
+            .map_err(io::Error::other)?.as_nanos();
+        let repo = env::temp_dir().join(format!("huntsman-provenance-{}-{nonce}", std::process::id()));
+        std::fs::create_dir(&repo)?;
+        let result = (|| -> io::Result<()> {
+            let init = Command::new("git").args(["init", "-q"]).current_dir(&repo).status()?;
+            if !init.success() { return Err(io::Error::other("git init failed in fixture")); }
+            for args in [
+                ["config", "user.name", "Provenance Test"],
+                ["config", "user.email", "provenance@example.invalid"],
+            ] {
+                let status = Command::new("git").args(args).current_dir(&repo).status()?;
+                if !status.success() { return Err(io::Error::other("git config failed in fixture")); }
+            }
+            std::fs::write(repo.join("committed.txt"), b"committed fixture\\n")?;
+            let add = Command::new("git").args(["add", "committed.txt"]).current_dir(&repo).status()?;
+            if !add.success() { return Err(io::Error::other("git add failed in fixture")); }
+            let commit = Command::new("git").args(["commit", "-qm", "fixture"]).current_dir(&repo).status()?;
+            if !commit.success() { return Err(io::Error::other("git commit failed in fixture")); }
+            std::fs::write(repo.join("orphan.txt"), b"unreachable fixture\\n")?;
+            let orphan = Command::new("git").args(["hash-object", "-w", "orphan.txt"]).current_dir(&repo).status()?;
+            if !orphan.success() { return Err(io::Error::other("git hash-object failed in fixture")); }
+            let (objects, blobs, fingerprint) = scan_objects(&repo)?;
+            assert!(objects >= 4, "expected commits, trees and blobs to be inventoried");
+            assert!(blobs >= 2, "expected committed and orphan blobs to be inventoried");
+            assert_eq!(fingerprint.len(), 64);
+            Ok(())
+        })();
+        let cleanup = std::fs::remove_dir_all(&repo);
+        result?;
+        cleanup?;
+        Ok(())
+    }
 }
