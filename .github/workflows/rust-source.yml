@@ -40,26 +40,25 @@ jobs:
           while IFS= read -r -d '' file; do
             bash -n "$file"
           done < <(find scripts -type f -name '*.sh' -print0)
-      - name: Validate GEOINT endpoint manifest
+          bash -n scripts/run-verification-gate.sh
+      - name: GEOINT endpoint safety policy tests
         shell: bash
         run: |
           set -euo pipefail
-          jq -e '.schema_version == 1 and (.endpoints | length >= 50) and ([.endpoints[].id] | length == (unique | length)) and all(.endpoints[]; (.url | startswith("https://")) and ((.enabled == false) or (.healthcheck_url | type == "string")))' config/geoint/endpoints.json
-          bash -n scripts/verify-geoint-endpoints.sh
-      - name: GEOINT endpoint policy tests
-        run: python3 -m unittest discover -s tests -p 'test_geoint_endpoints.py'
+          python3 -m py_compile scripts/validate-geoint-endpoints.py tests/test_geoint_endpoints.py
+          python3 -m unittest discover -s tests -p 'test_geoint_endpoints.py' -v
       - name: Formatting
-        run: cargo fmt --all -- --check
-      - name: Locked metadata
-        run: cargo metadata --locked --format-version 1 --no-deps > /dev/null
+        run: bash scripts/run-verification-gate.sh fmt cargo fmt --all -- --check
+      - name: Locked dependency metadata
+        run: bash scripts/run-verification-gate.sh metadata --quiet cargo metadata --locked --format-version 1
       - name: Check
-        run: cargo check --locked --workspace --all-targets
+        run: bash scripts/run-verification-gate.sh check cargo check --locked --workspace --all-targets
       - name: Clippy
-        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+        run: bash scripts/run-verification-gate.sh clippy cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Tests
-        run: cargo test --locked --workspace
+        run: bash scripts/run-verification-gate.sh test cargo test --locked --workspace
       - name: Release build
-        run: cargo build --locked --workspace --release
+        run: bash scripts/run-verification-gate.sh release cargo build --locked --workspace --release
       - name: Verify source revision
         shell: bash
         run: |
@@ -95,7 +94,7 @@ jobs:
           test -n "$SDK_ROOT"
           sdkmanager --sdk_root="$SDK_ROOT" --install "ndk;27.2.12479018"
           echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
-      - name: Check and build provenance auditor for Android AArch64
+      - name: Check and build full workspace for Android AArch64
         shell: bash
         run: |
           set -euo pipefail
@@ -103,5 +102,6 @@ jobs:
           export CC_aarch64_linux_android="$NDK_BIN/aarch64-linux-android24-clang"
           export AR_aarch64_linux_android="$NDK_BIN/llvm-ar"
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK_BIN/aarch64-linux-android24-clang"
-          cargo check --locked -p manifest-compare --bin provenance-audit --target aarch64-linux-android
-          cargo build --locked --release -p manifest-compare --bin provenance-audit --target aarch64-linux-android
+          bash scripts/run-verification-gate.sh android-check cargo check --locked --workspace --all-targets --target aarch64-linux-android --features huntsman-dingo/android-cross-sqlite
+          bash scripts/run-verification-gate.sh android-release cargo build --locked --release --workspace --target aarch64-linux-android --features huntsman-dingo/android-cross-sqlite
+          bash scripts/run-verification-gate.sh android-elf python3 scripts/check-android-elf.py target/aarch64-linux-android/release --readelf "$NDK_BIN/llvm-readelf"
