@@ -54,9 +54,15 @@ fn string_array<'a>(value: Option<&'a Value>, label: &str) -> io::Result<&'a [Va
         .ok_or_else(|| io::Error::other(format!("manifest field {label} is missing or not an array")))
 }
 
-fn read_rename_lineage(history: &Path, paths: &[String]) -> io::Result<BTreeMap<String, String>> {
+struct RenameLineage {
+    current: BTreeMap<String, String>,
+    deleted: BTreeSet<String>,
+}
+
+fn read_rename_lineage(history: &Path, paths: &[String]) -> io::Result<RenameLineage> {
     let mut current = BTreeMap::<String, String>::new();
     let mut reverse = BTreeMap::<String, Vec<String>>::new();
+    let mut deleted = BTreeSet::new();
     for path in paths {
         current.entry(path.clone()).or_insert_with(|| path.clone());
         reverse.entry(path.clone()).or_default().push(path.clone());
@@ -66,26 +72,34 @@ fn read_rename_lineage(history: &Path, paths: &[String]) -> io::Result<BTreeMap<
         let line = line?;
         if line.is_empty() { continue; }
         let event: Value = serde_json::from_str(&line).map_err(io::Error::other)?;
-        if event.get("classification").and_then(Value::as_str) != Some("rename") {
-            continue;
-        }
-        let Some(old) = event.get("old_path_utf8").and_then(Value::as_str) else { continue; };
-        let Some(new) = event.get("new_path_utf8").and_then(Value::as_str) else { continue; };
-        if let Some(origins) = reverse.remove(old) {
-            for origin in &origins {
-                current.insert(origin.clone(), new.to_owned());
+        match event.get("classification").and_then(Value::as_str) {
+            Some("rename") => {
+                let Some(old) = event.get("old_path_utf8").and_then(Value::as_str) else { continue; };
+                let Some(new) = event.get("new_path_utf8").and_then(Value::as_str) else { continue; };
+                if let Some(origins) = reverse.remove(old) {
+                    for origin in &origins {
+                        current.insert(origin.clone(), new.to_owned());
+                    }
+                    reverse.entry(new.to_owned()).or_default().extend(origins);
+                }
             }
-            reverse.entry(new.to_owned()).or_default().extend(origins);
+            Some("historical_deletion") => {
+                let Some(old) = event.get("old_path_utf8").and_then(Value::as_str) else { continue; };
+                if let Some(origins) = reverse.remove(old) {
+                    deleted.extend(origins);
+                }
+            }
+            _ => {}
         }
     }
-    Ok(current)
+    Ok(RenameLineage { current, deleted })
 }
 
 fn inventory_rows(
     repo: &Path,
     rows: &[Value],
     declared_removed: &BTreeSet<String>,
-    lineage: &BTreeMap<String, String>,
+    lineage: &RenameLineage,
 ) -> io::Result<Value> {
     let mut entries = Vec::with_capacity(rows.len());
     let mut counts = BTreeMap::<String, u64>::new();
@@ -104,7 +118,12 @@ fn inventory_rows(
                 (path.to_owned(), Some(actual), status)
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                let renamed = lineage.get(path).filter(|candidate| candidate.as_str() != path);
+                if declared_removed.contains(path) {
+                    (path.to_owned(), None, "manifest_declared_removal")
+                } else if lineage.deleted.contains(path) {
+                    (path.to_owned(), None, "historical_deletion_observed")
+                } else {
+                let renamed = lineage.current.get(path).filter(|candidate| candidate.as_str() != path);
                 if let Some(candidate) = renamed {
                     match safe_path(repo, candidate) {
                         Ok(file) => {
@@ -121,10 +140,9 @@ fn inventory_rows(
                         }
                         Err(_) => (path.to_owned(), None, "unexplained_loss_candidate"),
                     }
-                } else if declared_removed.contains(path) {
-                    (path.to_owned(), None, "manifest_declared_removal")
                 } else {
                     (path.to_owned(), None, "unexplained_loss_candidate")
+                }
                 }
             }
             Err(error) if error.to_string().contains("safe relative path") || error.to_string().contains("outside repository") => {
