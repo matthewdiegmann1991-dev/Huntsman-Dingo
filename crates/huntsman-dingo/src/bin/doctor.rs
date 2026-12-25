@@ -312,6 +312,35 @@ mod tests {
     }
 
     #[test]
+    fn directory_options_cannot_swallow_diagnostic_flags() {
+        for option in ["--repo", "--state-dir"] {
+            for value in ["--strict", "--bundle", "--help", "-h", "--unknown", ""] {
+                assert!(
+                    parse_args(vec![option.to_string(), value.to_string()]).is_err(),
+                    "{option} {value:?} must fail instead of consuming a flag or empty path"
+                );
+            }
+        }
+
+        let opts = parse_args(
+            [
+                "--repo",
+                "./--strict",
+                "--state-dir",
+                "state directory",
+                "--strict",
+                "--bundle",
+            ]
+            .into_iter()
+            .map(str::to_string),
+        )
+        .expect("explicit paths and diagnostic flags remain supported");
+        assert_eq!(opts.repo_dir, PathBuf::from("./--strict"));
+        assert_eq!(opts.state_dir, Some(PathBuf::from("state directory")));
+        assert!(opts.strict && opts.bundle);
+    }
+
+    #[test]
     fn repository_status_ignores_hidden_untracked_configuration() -> std::io::Result<()> {
         use std::fs;
         use std::time::{SystemTime, UNIX_EPOCH};
