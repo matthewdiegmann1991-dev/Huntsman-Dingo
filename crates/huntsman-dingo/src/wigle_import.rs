@@ -29,16 +29,28 @@ struct CsvDocument { headers: Vec<String>, rows: Vec<Vec<String>>, metadata: BTr
 
 pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
     let args: Vec<OsString> = args.collect();
-    if args.len() < 5 { return Err("usage: wigle-import INPUT --vault PRIVATE_DIR --db DERIVED.sqlite3".into()); }
-    let input = PathBuf::from(&args[0]);
-    let mut vault = None; let mut db = None; let mut i = 1;
-    while i < args.len() {
-        let key = args[i].to_string_lossy();
-        let value = args.get(i + 1).ok_or("missing option value")?;
-        match key.as_ref() { "--vault" => vault = Some(PathBuf::from(value)), "--db" => db = Some(PathBuf::from(value)), _ => return Err(format!("unknown option: {key}").into()) }
-        i += 2;
+    if args.len() != 5 {
+        return Err("usage: wigle-import INPUT --vault PRIVATE_DIR --db DERIVED.sqlite3".into());
     }
-    let report = import_path(&input, &vault.ok_or("missing --vault")?, &db.ok_or("missing --db")?)?;
+
+    let input = PathBuf::from(&args[0]);
+    let mut vault = None;
+    let mut db = None;
+    for pair in args[1..].chunks_exact(2) {
+        let key = pair[0].to_str().ok_or("option name must be valid UTF-8")?;
+        let value = PathBuf::from(&pair[1]);
+        match key {
+            "--vault" if vault.is_none() => vault = Some(value),
+            "--db" if db.is_none() => db = Some(value),
+            "--vault" => return Err("duplicate --vault option".into()),
+            "--db" => return Err("duplicate --db option".into()),
+            _ => return Err(format!("unknown option: {key}").into()),
+        }
+    }
+
+    let vault = vault.ok_or("missing --vault")?;
+    let db = db.ok_or("missing --db")?;
+    let report = import_path(&input, &vault, &db)?;
     println!("{}", serde_json::to_string_pretty(&report)?);
     Ok(())
 }
