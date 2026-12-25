@@ -488,7 +488,7 @@
       "auth": "none",
       "enabled": true,
       "default_crs": "Web Mercator service; source CRS per layer",
-      "notes": ""
+      "notes": "Feature service metadata endpoint responds and lists query/export formats. Queensland Spatial support FAQ has also reported this feature service under maintenance; validate query operations before relying on it."
     },
     {
       "id": "qld-qscf-map",
@@ -500,9 +500,9 @@
       "healthcheck_url": "https://spatial-gis.information.qld.gov.au/arcgis/rest/services/PlanningCadastre/QSCF_LandParcelPropertyFramework/MapServer?f=pjson",
       "healthcheck_kind": "arcgis-json",
       "auth": "none",
-      "enabled": false,
+      "enabled": true,
       "default_crs": "Web Mercator service; source CRS per layer",
-      "notes": "MapServer sibling endpoint not yet independently confirmed; disabled until probe validates."
+      "notes": "Current QSCF map service; nightly parcel/address/place updates, LGA/locality boundaries quarterly. Metadata endpoint verified."
     },
     {
       "id": "qld-foundation-map",
@@ -515,7 +515,7 @@
       "healthcheck_kind": "arcgis-json",
       "auth": "none",
       "enabled": true,
-      "default_crs": "Layer-specific; service Web Mercator",
+      "default_crs": "GDA94 geographic service (EPSG:4283)",
       "notes": ""
     },
     {
@@ -825,6 +825,62 @@
       "enabled": false,
       "default_crs": "varies",
       "notes": "Viewer; use documented underlying services for automated access."
+    },
+    {
+      "id": "qld-qscf-foundation-feature",
+      "name": "Queensland QSCF Foundation FeatureServer",
+      "jurisdiction": "queensland",
+      "theme": "foundation-address-transport",
+      "protocol": "arcgis-rest",
+      "url": "https://spatial-gis.information.qld.gov.au/arcgis/rest/services/Basemaps/QSCF_FoundationData/FeatureServer",
+      "healthcheck_url": "https://spatial-gis.information.qld.gov.au/arcgis/rest/services/Basemaps/QSCF_FoundationData/FeatureServer?f=pjson",
+      "healthcheck_kind": "arcgis-json",
+      "auth": "none",
+      "enabled": true,
+      "default_crs": "GDA94 geographic service (EPSG:4283)",
+      "notes": "Feature service for addresses, parcels, place names, roads, rail, ports, waterways, survey control and other foundation layers. Nightly updates are stated for several core layers."
+    },
+    {
+      "id": "qld-qscf-time-aware-map",
+      "name": "Queensland QSCF Land Parcel Property Framework Time-Aware MapServer",
+      "jurisdiction": "queensland",
+      "theme": "historical-cadastre",
+      "protocol": "arcgis-rest",
+      "url": "https://spatial-gis.information.qld.gov.au/arcgis/rest/services/PlanningCadastre/QSCF_LandParcelPropertyFramework_TimeAware/MapServer",
+      "healthcheck_url": "https://spatial-gis.information.qld.gov.au/arcgis/rest/services/PlanningCadastre/QSCF_LandParcelPropertyFramework_TimeAware/MapServer?f=pjson",
+      "healthcheck_kind": "arcgis-json",
+      "auth": "none",
+      "enabled": true,
+      "default_crs": "Web Mercator service; inspect per-layer CRS",
+      "notes": "Current QSCF temporal parcel service. Service metadata advertises temporal extent beginning 1997-07-01; inspect layer fields and actual record dates. Update cadence is layer-specific/nightly."
+    },
+    {
+      "id": "qld-legacy-dcdb-time-aware-feature",
+      "name": "Queensland legacy DCDB Land Parcel Property Framework Time-Aware FeatureServer",
+      "jurisdiction": "queensland",
+      "theme": "historical-cadastre",
+      "protocol": "arcgis-rest",
+      "url": "https://spatial-gis.information.qld.gov.au/arcgis/rest/services/PlanningCadastre/LandParcelPropertyFramework_TimeAware/FeatureServer",
+      "healthcheck_url": "https://spatial-gis.information.qld.gov.au/arcgis/rest/services/PlanningCadastre/LandParcelPropertyFramework_TimeAware/FeatureServer?f=pjson",
+      "healthcheck_kind": "arcgis-json",
+      "auth": "none",
+      "enabled": true,
+      "default_crs": "WGS 84 Web Mercator",
+      "notes": "Legacy time-aware DCDB parcel history from August 1997 through current state. Dates describe data editing process, not legal registration dates. Preserve this as historical/legacy and do not confuse with QSCF."
+    },
+    {
+      "id": "ga-dem-lidar-5m-2025",
+      "name": "Geoscience Australia 5 metre LiDAR-derived DEM 2025",
+      "jurisdiction": "queensland",
+      "theme": "elevation",
+      "protocol": "arcgis-rest",
+      "url": "https://services.ga.gov.au/gis/rest/services/DEM_LiDAR_5m_2025/MapServer",
+      "healthcheck_url": "https://services.ga.gov.au/gis/rest/services/DEM_LiDAR_5m_2025/MapServer?f=pjson",
+      "healthcheck_kind": "arcgis-json",
+      "auth": "none",
+      "enabled": true,
+      "default_crs": "GDA94 geographic (EPSG:4283)",
+      "notes": "National mosaic derived from 236 LiDAR surveys acquired 2001–2015; approximately 245,000 km² coverage. Not current 2025 acquisition across all Australia; 2025 is service/product identifier."
     }
   ]
 }

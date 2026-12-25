@@ -29,7 +29,7 @@ jobs:
       - name: Probe enabled public endpoints
         shell: bash
         run: |
-          set -uo pipefail
+          set -euo pipefail
           bash scripts/verify-geoint-endpoints.sh | tee geoint-endpoint-results.tsv
       - name: Preserve endpoint report
         if: always()

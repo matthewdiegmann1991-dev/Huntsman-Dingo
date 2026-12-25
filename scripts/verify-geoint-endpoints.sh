@@ -16,7 +16,7 @@ while IFS=$'\t' read -r id protocol url probe kind; do
   [[ -n "$id" ]] || continue
   body="$tmp/$id.body"
   meta="$tmp/$id.meta"
-  if curl --silent --show-error --location --max-redirs 3 --connect-timeout "$CONNECT_TIMEOUT" --max-time "$TIMEOUT" --user-agent "$UA" --header 'Accept: application/json, application/xml, text/xml;q=0.9, */*;q=0.5' --output "$body" --write-out '%{http_code}\t%{time_total}' "$probe" >"$meta" 2>/dev/null; then
+  if curl --silent --show-error --proto '=https' --proto-redir '=https' --location --max-redirs 3 --connect-timeout "$CONNECT_TIMEOUT" --max-time "$TIMEOUT" --user-agent "$UA" --header 'Accept: application/json, application/xml, text/xml;q=0.9, */*;q=0.5' --output "$body" --write-out '%{http_code}\t%{time_total}' "$probe" >"$meta" 2>/dev/null; then
     IFS=$'\t' read -r code elapsed <"$meta"
     state=PASS
     if [[ "$code" != 2* ]]; then state=HTTP_FAIL; fi
