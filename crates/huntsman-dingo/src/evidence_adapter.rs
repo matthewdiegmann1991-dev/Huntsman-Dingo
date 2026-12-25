@@ -106,7 +106,7 @@ mod tests {
     fn deduplicates_and_preserves_provenance() -> Result<(), Box<dyn std::error::Error>> {
         let row = r#"{"provider":"rdap","source_url":"https://rdap.example.org/domain/example.org","observed_at":"2026-12-22T00:00:00Z","kind":"domain","value":"example.org"}"#;
         let input = format!("[{row},{row}]");
-        let got = normalize_json(&input).map_err(std::io::Error::other)?;
+        let got = normalize_json(&input).map_err(|_| std::io::Error::other("evidence normalization failed"))?;
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].provider, "rdap");
         Ok(())
@@ -149,7 +149,7 @@ mod tests {
             {"provider":"rdap","source_url":"https://example.org/a","observed_at":"2026-12-21T00:00:00Z","kind":"domain","value":"example.org"},
             {"provider":"rdap","source_url":"https://example.org/a","observed_at":"2026-12-22T00:00:00Z","kind":"domain","value":"example.org"}
         ]);
-        let got = normalize_json(&input.to_string()).map_err(std::io::Error::other)?;
+        let got = normalize_json(&input.to_string()).map_err(|_| std::io::Error::other("evidence normalization failed"))?;
         assert_eq!(got.len(), 2);
         Ok(())
     }
