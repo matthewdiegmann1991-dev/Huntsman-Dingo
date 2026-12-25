@@ -47,6 +47,15 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
 fn sha256(bytes: &[u8]) -> String {
     digest(&SHA256, bytes).as_ref().iter().map(|b| format!("{b:02x}")).collect()
 }
+#[cfg(unix)]
+fn set_mode(path: &Path, mode: u32) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
+    Ok(())
+}
+#[cfg(not(unix))]
+fn set_mode(_path: &Path, _mode: u32) -> Result<()> { Ok(()) }
+
 fn now_unix() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
@@ -60,6 +69,7 @@ fn detect(path: &Path, bytes: &[u8]) -> Result<Kind> {
 }
 fn preserve_original(input: &Path, vault: &Path, bytes: &[u8], hash: &str) -> Result<PathBuf> {
     fs::create_dir_all(vault)?;
+    set_mode(vault, 0o700)?;
     let ext = input.extension().and_then(|s| s.to_str())
         .filter(|s| !s.is_empty() && s.len() <= 12 && s.bytes().all(|b| b.is_ascii_alphanumeric())).unwrap_or("bin");
     let target = vault.join(format!("{hash}.{ext}"));
@@ -70,6 +80,7 @@ fn preserve_original(input: &Path, vault: &Path, bytes: &[u8], hash: &str) -> Re
         }
         Err(e) => return Err(e.into()),
     }
+    set_mode(&target, 0o400)?;
     if sha256(&fs::read(&target)?) != hash { return Err("vault copy failed SHA-256 verification".into()); }
     Ok(target)
 }
@@ -325,7 +336,7 @@ fn import_path(input:&Path,vault:&Path,db_path:&Path)->Result<Value>{
     let after=fs::metadata(input)?;if after.len()!=before.len()||after.modified().ok()!=before.modified().ok(){return Err("input changed during acquisition".into());}
     let hash=sha256(&bytes);let kind=detect(input,&bytes)?;let vault_path=preserve_original(input,vault,&bytes,&hash)?;
     if let Some(parent)=db_path.parent().filter(|p|!p.as_os_str().is_empty()){fs::create_dir_all(parent)?;}
-    let db=Connection::open(db_path)?;init_db(&db)?;
+    let db=Connection::open(db_path)?;set_mode(db_path,0o600)?;init_db(&db)?;
     let tx=db.unchecked_transaction()?;
     tx.execute("INSERT OR IGNORE INTO source_files(source_sha256,original_path,original_name,media_type,byte_length,imported_unix,vault_path) VALUES(?1,?2,?3,?4,?5,?6,?7)",
         params![hash,input.to_string_lossy().to_string(),input.file_name().and_then(|name| name.to_str()).unwrap_or("unknown").to_string(),kind.label(),bytes.len()as i64,now_unix(),vault_path.to_string_lossy().to_string()])?;
@@ -335,7 +346,7 @@ fn import_path(input:&Path,vault:&Path,db_path:&Path)->Result<Value>{
         params![hash,now_unix(),stats.rows as i64,stats.inserted as i64])?;
     tx.commit()?;
     Ok(json!({"status":"complete","source_sha256":hash,"media_type":kind.label(),"byte_length":bytes.len(),
-        "original_path":input.to_string_lossy(),"immutable_vault_path":vault_path.to_string_lossy(),
+        "original_path":input.to_string_lossy(),"write_protected_vault_path":vault_path.to_string_lossy(),
         "rows_seen":stats.rows,"new_raw_rows":stats.inserted,"sqlite_tables_discovered":stats.tables,"route_points":stats.routes,
         "original_modified":false,"idempotency":"source digest + table + record number",
         "timestamps":"original values retained; unambiguous WiGLE CSV FirstSeen gains a separate UTC candidate",
@@ -386,6 +397,25 @@ mod tests{
         assert_eq!(route_count, 1);
         drop(derived);
         fs::remove_file(path).expect("remove source fixture");
+    }
+
+    #[test]
+    fn vault_copy_is_owner_only_read_only_and_hash_verified() {
+        let root = std::env::temp_dir().join(format!("wigle-vault-{}-{}", std::process::id(), now_unix()));
+        let _ = fs::remove_dir_all(&root);
+        let vault = root.join("vault");
+        let input = PathBuf::from("fixture.csv");
+        let bytes = b"synthetic fixture bytes";
+        let hash = sha256(bytes);
+        let saved = preserve_original(&input, &vault, bytes, &hash).expect("preserve original");
+        assert_eq!(sha256(&fs::read(&saved).expect("read vault object")), hash);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(&saved).expect("metadata").permissions().mode() & 0o777, 0o400);
+            assert_eq!(fs::metadata(&vault).expect("vault metadata").permissions().mode() & 0o777, 0o700);
+        }
+        fs::remove_dir_all(root).expect("remove fixture vault");
     }
 
 }
