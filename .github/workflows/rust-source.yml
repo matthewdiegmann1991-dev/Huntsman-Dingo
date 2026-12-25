@@ -85,7 +85,6 @@ jobs:
           rustup target add aarch64-linux-android
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
           test -n "$SDK_ROOT"
-          yes | sdkmanager --sdk_root="$SDK_ROOT" --licenses >/dev/null
           sdkmanager --sdk_root="$SDK_ROOT" --install "ndk;27.2.12479018"
           echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
       - name: Check and build provenance auditor for Android AArch64
