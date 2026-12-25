@@ -84,4 +84,7 @@ jobs:
           cargo check --workspace --locked
           cargo clippy --workspace --all-targets --locked -- -D warnings
           cargo test --workspace --locked
+          status="$(cargo run --quiet --locked -p huntsman-dingo -- status)"
+          test "$status" = '{"name":"huntsman-dingo","version":"0.1.0","status":"ready","mode":"local-only"}'
+          printf 'DOCUMENTED_CLI_STATUS_PASS\n'
           cargo build --release --workspace --locked
