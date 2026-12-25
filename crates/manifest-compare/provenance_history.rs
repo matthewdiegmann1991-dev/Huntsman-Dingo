@@ -369,7 +369,7 @@ pub fn reconstruct(repo: &Path, destination: &Path) -> io::Result<(u64, u64)> {
             if line.is_empty() {
                 continue;
             }
-            let mut fields = line.splitn(3, '\\t');
+            let mut fields = line.splitn(3, '\t');
             let commit = fields.next().ok_or_else(|| io::Error::other("missing commit ID"))?;
             let tree_oid = fields.next().ok_or_else(|| io::Error::other("missing commit tree ID"))?;
             let parents: Vec<String> = fields
