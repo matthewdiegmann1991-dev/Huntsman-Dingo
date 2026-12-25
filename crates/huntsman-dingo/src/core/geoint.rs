@@ -8,10 +8,21 @@
 //! evidence that a particular layer is current or fit for a specific purpose.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Jurisdiction { Australia, Queensland }
+pub enum Jurisdiction {
+    Australia,
+    Queensland,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DataTheme { Foundation, StatisticalBoundaries, Elevation, EarthObservation, Cadastre, Addressing, HistoricalImagery }
+pub enum DataTheme {
+    Foundation,
+    StatisticalBoundaries,
+    Elevation,
+    EarthObservation,
+    Cadastre,
+    Addressing,
+    HistoricalImagery,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DatasetSource {
@@ -29,48 +40,181 @@ pub struct DatasetSource {
 pub const CATALOGUE_AS_OF: &str = "2026-12-26";
 
 pub const DATASET_SOURCES: &[DatasetSource] = &[
-    DatasetSource { id: "au-ga-digital-atlas", name: "Digital Atlas of Australia", jurisdiction: Jurisdiction::Australia, theme: DataTheme::Foundation, custodian: "Geoscience Australia", discovery_url: "https://www.ga.gov.au/scientific-topics/national-location-information/digital-atlas-of-australia", coverage: "Australia", access_notes: "Public discovery and analysis platform; follow each dataset's source-custodian link for authoritative downloads and service terms.", currency_notes: "Platform page checked 2026-12-26; currency is dataset-specific." },
-    DatasetSource { id: "au-ga-elvis", name: "ELVIS Elevation Information System", jurisdiction: Jurisdiction::Australia, theme: DataTheme::Elevation, custodian: "Geoscience Australia / ICSM data custodians", discovery_url: "https://www.ga.gov.au/scientific-topics/national-location-information/elvis-elevation-information-system", coverage: "Australia; coverage and resolution vary by dataset", access_notes: "Search by area, inspect metadata and order/download available elevation rasters or point clouds. Check each item licence and capture date.", currency_notes: "Platform page updated 2026-11-04; individual surveys have different acquisition dates." },
-    DatasetSource { id: "au-ga-historical-aerial", name: "Historical Aerial Photography Explorer", jurisdiction: Jurisdiction::Australia, theme: DataTheme::HistoricalImagery, custodian: "Geoscience Australia", discovery_url: "https://www.ga.gov.au/scientific-topics/national-location-information/national-geospatial-data", coverage: "Australia; archive imagery coverage varies", access_notes: "Discovery entry point for historical aerial photographs; preserve frame identifiers, acquisition dates and scan metadata.", currency_notes: "Archive is historical by design; imagery acquisition date is the relevant observation date." },
-    DatasetSource { id: "au-ga-digital-earth", name: "Digital Earth Australia Knowledge Hub", jurisdiction: Jurisdiction::Australia, theme: DataTheme::EarthObservation, custodian: "Geoscience Australia", discovery_url: "https://knowledge.dea.ga.gov.au/", coverage: "Australia; product-specific coverage", access_notes: "Analysis-ready Earth observation products and documented cloud access methods. Prefer documented COG/cloud access where offered; avoid indiscriminate bulk downloads.", currency_notes: "Product-specific; inspect the product currency and version history before analysis." },
-    DatasetSource { id: "au-abs-asgs-ed4", name: "Australian Statistical Geography Standard Edition 4", jurisdiction: Jurisdiction::Australia, theme: DataTheme::StatisticalBoundaries, custodian: "Australian Bureau of Statistics", discovery_url: "https://www.abs.gov.au/statistics/standards/australian-statistical-geography-standard-asgs/latest-release", coverage: "Australia", access_notes: "Digital boundaries are published in GDA2020; GeoPackage and Shapefile are available. ASGS geospatial web services convert boundaries to WGS84 for basemap alignment.", currency_notes: "Edition 4 spans July 2026-June 2031 and is progressively released. The 2026 CED release was published 2026-12-16. Do not assume all ABS statistics have transitioned from Edition 3." },
-    DatasetSource { id: "au-abs-asgs-services", name: "ABS ASGS Geospatial Web Services", jurisdiction: Jurisdiction::Australia, theme: DataTheme::StatisticalBoundaries, custodian: "Australian Bureau of Statistics", discovery_url: "https://www.abs.gov.au/statistics/standards/australian-statistical-geography-standard-asgs/edition-4-july-2026-june-2031/access-and-downloads/geospatial-web-services", coverage: "Australia; services available as structures are published", access_notes: "Use the service documentation for current endpoints, layers and supported operations. Preserve the service CRS separately from source-file CRS.", currency_notes: "ABS reported a service republication on 2026-12-09; check service metadata at retrieval." },
-    DatasetSource { id: "qld-qspatial", name: "Queensland Spatial Catalogue (QSpatial)", jurisdiction: Jurisdiction::Queensland, theme: DataTheme::Foundation, custodian: "Queensland Government spatial data custodians", discovery_url: "https://qldspatial.information.qld.gov.au/catalogue/custom/index.page", coverage: "Queensland", access_notes: "Discover downloadable datasets and live map services. Formats, access methods and licence conditions vary by individual catalogue record.", currency_notes: "Dataset-specific; record each catalogue item's metadata and last-updated value." },
-    DatasetSource { id: "qld-qscf", name: "Queensland Spatial Cadastral Fabric", jurisdiction: Jurisdiction::Queensland, theme: DataTheme::Cadastre, custodian: "Queensland Department of Natural Resources and Mines, Manufacturing and Regional and Rural Development", discovery_url: "https://www.nrmmrrd.qld.gov.au/data-mapping/initiatives/cadastral-address-modernisation-project", coverage: "Queensland; approximately three million land parcels", access_notes: "Available as downloads and web services through Queensland Globe, QSpatial and Spatial Portal. This is cadastral geometry, not proof of ownership, occupation or identity.", currency_notes: "Check the specific service or download metadata for its update date and effective date." },
-    DatasetSource { id: "qld-cadastre-access", name: "Queensland digital cadastral data access", jurisdiction: Jurisdiction::Queensland, theme: DataTheme::Cadastre, custodian: "Queensland Government", discovery_url: "https://www.business.qld.gov.au/running-business/support-services/mapping-data-imagery/data/digital-cadastral/access", coverage: "Queensland", access_notes: "Describes whole-of-state and area-of-interest cadastral downloads plus web map services. Confirm datum, product lineage and licence for each extract.", currency_notes: "Some cadastral products are updated on different schedules; consult the product record." },
-    DatasetSource { id: "qld-globe", name: "Queensland Globe", jurisdiction: Jurisdiction::Queensland, theme: DataTheme::Foundation, custodian: "Queensland Government", discovery_url: "https://qldglobe.information.qld.gov.au/", coverage: "Queensland", access_notes: "Interactive map viewer. Its help documentation lists WMS, WMTS and ESRI REST support and states WFS is not supported in the viewer; use QSpatial/service metadata for other workflows.", currency_notes: "Layer-specific; inspect layer metadata and service timestamps." },
+    DatasetSource {
+        id: "au-ga-digital-atlas",
+        name: "Digital Atlas of Australia",
+        jurisdiction: Jurisdiction::Australia,
+        theme: DataTheme::Foundation,
+        custodian: "Geoscience Australia",
+        discovery_url: "https://www.ga.gov.au/scientific-topics/national-location-information/digital-atlas-of-australia",
+        coverage: "Australia",
+        access_notes: "Public discovery and analysis platform; follow each dataset's source-custodian link for authoritative downloads and service terms.",
+        currency_notes: "Platform page checked 2026-12-26; currency is dataset-specific.",
+    },
+    DatasetSource {
+        id: "au-ga-elvis",
+        name: "ELVIS Elevation Information System",
+        jurisdiction: Jurisdiction::Australia,
+        theme: DataTheme::Elevation,
+        custodian: "Geoscience Australia / ICSM data custodians",
+        discovery_url: "https://www.ga.gov.au/scientific-topics/national-location-information/elvis-elevation-information-system",
+        coverage: "Australia; coverage and resolution vary by dataset",
+        access_notes: "Search by area, inspect metadata and order/download available elevation rasters or point clouds. Check each item licence and capture date.",
+        currency_notes: "Platform page updated 2026-11-04; individual surveys have different acquisition dates.",
+    },
+    DatasetSource {
+        id: "au-ga-historical-aerial",
+        name: "Historical Aerial Photography Explorer",
+        jurisdiction: Jurisdiction::Australia,
+        theme: DataTheme::HistoricalImagery,
+        custodian: "Geoscience Australia",
+        discovery_url: "https://www.ga.gov.au/scientific-topics/national-location-information/national-geospatial-data",
+        coverage: "Australia; archive imagery coverage varies",
+        access_notes: "Discovery entry point for historical aerial photographs; preserve frame identifiers, acquisition dates and scan metadata.",
+        currency_notes: "Archive is historical by design; imagery acquisition date is the relevant observation date.",
+    },
+    DatasetSource {
+        id: "au-ga-digital-earth",
+        name: "Digital Earth Australia Knowledge Hub",
+        jurisdiction: Jurisdiction::Australia,
+        theme: DataTheme::EarthObservation,
+        custodian: "Geoscience Australia",
+        discovery_url: "https://knowledge.dea.ga.gov.au/",
+        coverage: "Australia; product-specific coverage",
+        access_notes: "Analysis-ready Earth observation products and documented cloud access methods. Prefer documented COG/cloud access where offered; avoid indiscriminate bulk downloads.",
+        currency_notes: "Product-specific; inspect the product currency and version history before analysis.",
+    },
+    DatasetSource {
+        id: "au-abs-asgs-ed4",
+        name: "Australian Statistical Geography Standard Edition 4",
+        jurisdiction: Jurisdiction::Australia,
+        theme: DataTheme::StatisticalBoundaries,
+        custodian: "Australian Bureau of Statistics",
+        discovery_url: "https://www.abs.gov.au/statistics/standards/australian-statistical-geography-standard-asgs/latest-release",
+        coverage: "Australia",
+        access_notes: "Digital boundaries are published in GDA2020; GeoPackage and Shapefile are available. ASGS geospatial web services convert boundaries to WGS84 for basemap alignment.",
+        currency_notes: "Edition 4 spans July 2026-June 2031 and is progressively released. The 2026 CED release was published 2026-12-16. Do not assume all ABS statistics have transitioned from Edition 3.",
+    },
+    DatasetSource {
+        id: "au-abs-asgs-services",
+        name: "ABS ASGS Geospatial Web Services",
+        jurisdiction: Jurisdiction::Australia,
+        theme: DataTheme::StatisticalBoundaries,
+        custodian: "Australian Bureau of Statistics",
+        discovery_url: "https://www.abs.gov.au/statistics/standards/australian-statistical-geography-standard-asgs/edition-4-july-2026-june-2031/access-and-downloads/geospatial-web-services",
+        coverage: "Australia; services available as structures are published",
+        access_notes: "Use the service documentation for current endpoints, layers and supported operations. Preserve the service CRS separately from source-file CRS.",
+        currency_notes: "ABS reported a service republication on 2026-12-09; check service metadata at retrieval.",
+    },
+    DatasetSource {
+        id: "qld-qspatial",
+        name: "Queensland Spatial Catalogue (QSpatial)",
+        jurisdiction: Jurisdiction::Queensland,
+        theme: DataTheme::Foundation,
+        custodian: "Queensland Government spatial data custodians",
+        discovery_url: "https://qldspatial.information.qld.gov.au/catalogue/custom/index.page",
+        coverage: "Queensland",
+        access_notes: "Discover downloadable datasets and live map services. Formats, access methods and licence conditions vary by individual catalogue record.",
+        currency_notes: "Dataset-specific; record each catalogue item's metadata and last-updated value.",
+    },
+    DatasetSource {
+        id: "qld-qscf",
+        name: "Queensland Spatial Cadastral Fabric",
+        jurisdiction: Jurisdiction::Queensland,
+        theme: DataTheme::Cadastre,
+        custodian: "Queensland Department of Natural Resources and Mines, Manufacturing and Regional and Rural Development",
+        discovery_url: "https://www.nrmmrrd.qld.gov.au/data-mapping/initiatives/cadastral-address-modernisation-project",
+        coverage: "Queensland; approximately three million land parcels",
+        access_notes: "Available as downloads and web services through Queensland Globe, QSpatial and Spatial Portal. This is cadastral geometry, not proof of ownership, occupation or identity.",
+        currency_notes: "Check the specific service or download metadata for its update date and effective date.",
+    },
+    DatasetSource {
+        id: "qld-cadastre-access",
+        name: "Queensland digital cadastral data access",
+        jurisdiction: Jurisdiction::Queensland,
+        theme: DataTheme::Cadastre,
+        custodian: "Queensland Government",
+        discovery_url: "https://www.business.qld.gov.au/running-business/support-services/mapping-data-imagery/data/digital-cadastral/access",
+        coverage: "Queensland",
+        access_notes: "Describes whole-of-state and area-of-interest cadastral downloads plus web map services. Confirm datum, product lineage and licence for each extract.",
+        currency_notes: "Some cadastral products are updated on different schedules; consult the product record.",
+    },
+    DatasetSource {
+        id: "qld-globe",
+        name: "Queensland Globe",
+        jurisdiction: Jurisdiction::Queensland,
+        theme: DataTheme::Foundation,
+        custodian: "Queensland Government",
+        discovery_url: "https://qldglobe.information.qld.gov.au/",
+        coverage: "Queensland",
+        access_notes: "Interactive map viewer. Its help documentation lists WMS, WMTS and ESRI REST support and states WFS is not supported in the viewer; use QSpatial/service metadata for other workflows.",
+        currency_notes: "Layer-specific; inspect layer metadata and service timestamps.",
+    },
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Freshness { LiveVerified, Recent, Historical, Stale, Unknown }
+pub enum Freshness {
+    LiveVerified,
+    Recent,
+    Historical,
+    Stale,
+    Unknown,
+}
 
 /// Classifies source-observation age. Retrieval time is not observation time.
-pub fn classify_observation_age(observed_utc: Option<u64>, now_utc: u64, recent_days: u64, stale_after_days: u64) -> Freshness {
-    let Some(observed) = observed_utc else { return Freshness::Unknown; };
-    if observed > now_utc || stale_after_days < recent_days { return Freshness::Unknown; }
+pub fn classify_observation_age(
+    observed_utc: Option<u64>,
+    now_utc: u64,
+    recent_days: u64,
+    stale_after_days: u64,
+) -> Freshness {
+    let Some(observed) = observed_utc else {
+        return Freshness::Unknown;
+    };
+    if observed > now_utc || stale_after_days < recent_days {
+        return Freshness::Unknown;
+    }
     let age = now_utc - observed;
     let recent_seconds = recent_days.saturating_mul(86_400);
     let stale_seconds = stale_after_days.saturating_mul(86_400);
-    if age <= recent_seconds { Freshness::Recent }
-    else if age <= stale_seconds { Freshness::Historical }
-    else { Freshness::Stale }
+    if age <= recent_seconds {
+        Freshness::Recent
+    } else if age <= stale_seconds {
+        Freshness::Historical
+    } else {
+        Freshness::Stale
+    }
 }
 
 /// Basic longitude/latitude range validation; does not establish datum or accuracy.
 pub fn validate_lon_lat(longitude: f64, latitude: f64) -> Result<(), &'static str> {
-    if !longitude.is_finite() || !(-180.0..=180.0).contains(&longitude) { return Err("longitude must be finite and within -180..=180"); }
-    if !latitude.is_finite() || !(-90.0..=90.0).contains(&latitude) { return Err("latitude must be finite and within -90..=90"); }
+    if !longitude.is_finite() || !(-180.0..=180.0).contains(&longitude) {
+        return Err("longitude must be finite and within -180..=180");
+    }
+    if !latitude.is_finite() || !(-90.0..=90.0).contains(&latitude) {
+        return Err("latitude must be finite and within -90..=90");
+    }
     Ok(())
 }
 
-pub fn find_source(id: &str) -> Option<&'static DatasetSource> { DATASET_SOURCES.iter().find(|source| source.id == id) }
+pub fn find_source(id: &str) -> Option<&'static DatasetSource> {
+    DATASET_SOURCES.iter().find(|source| source.id == id)
+}
 
 pub fn validate_catalogue() -> Result<(), &'static str> {
     for (index, source) in DATASET_SOURCES.iter().enumerate() {
-        if source.id.is_empty() || source.name.is_empty() || source.custodian.is_empty() || source.coverage.is_empty() || !source.discovery_url.starts_with("https://") {
+        if source.id.is_empty()
+            || source.name.is_empty()
+            || source.custodian.is_empty()
+            || source.coverage.is_empty()
+            || !source.discovery_url.starts_with("https://")
+        {
             return Err("catalogue contains an incomplete or non-HTTPS source");
         }
-        if DATASET_SOURCES[..index].iter().any(|previous| previous.id == source.id) {
+        if DATASET_SOURCES[..index]
+            .iter()
+            .any(|previous| previous.id == source.id)
+        {
             return Err("catalogue contains a duplicate source id");
         }
     }
@@ -93,12 +237,30 @@ mod tests {
     #[test]
     fn observation_age_classification_is_explicit() {
         let now = 2_000_000_000;
-        assert_eq!(classify_observation_age(None, now, 30, 365), Freshness::Unknown);
-        assert_eq!(classify_observation_age(Some(now + 1), now, 30, 365), Freshness::Unknown);
-        assert_eq!(classify_observation_age(Some(now - 10), now, 30, 365), Freshness::Recent);
-        assert_eq!(classify_observation_age(Some(now - 60 * 86_400), now, 30, 365), Freshness::Historical);
-        assert_eq!(classify_observation_age(Some(now - 400 * 86_400), now, 30, 365), Freshness::Stale);
-        assert_eq!(classify_observation_age(Some(now - 10), now, 365, 30), Freshness::Unknown);
+        assert_eq!(
+            classify_observation_age(None, now, 30, 365),
+            Freshness::Unknown
+        );
+        assert_eq!(
+            classify_observation_age(Some(now + 1), now, 30, 365),
+            Freshness::Unknown
+        );
+        assert_eq!(
+            classify_observation_age(Some(now - 10), now, 30, 365),
+            Freshness::Recent
+        );
+        assert_eq!(
+            classify_observation_age(Some(now - 60 * 86_400), now, 30, 365),
+            Freshness::Historical
+        );
+        assert_eq!(
+            classify_observation_age(Some(now - 400 * 86_400), now, 30, 365),
+            Freshness::Stale
+        );
+        assert_eq!(
+            classify_observation_age(Some(now - 10), now, 365, 30),
+            Freshness::Unknown
+        );
     }
 
     #[test]
