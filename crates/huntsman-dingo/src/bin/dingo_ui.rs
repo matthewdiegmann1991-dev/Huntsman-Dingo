@@ -592,6 +592,36 @@ mod tests {
     }
 
     #[test]
+    fn console_rejects_unsupported_request_body_framing() -> io::Result<()> {
+        for (headers, expected) in [
+            ("", 200),
+            ("Content-Length: 0\r\n", 200),
+            ("content-length: 00\r\n", 200),
+            ("Content-Length: 1\r\n", 400),
+            ("Content-Length: +0\r\n", 400),
+            ("Content-Length: invalid\r\n", 400),
+            ("Content-Length: \r\n", 400),
+            ("Content-Length: 0\r\nContent-Length: 0\r\n", 400),
+            ("Transfer-Encoding: chunked\r\n", 400),
+            ("Transfer-Encoding: chunked\r\nContent-Length: 0\r\n", 400),
+        ] {
+            let listener = TcpListener::bind(("127.0.0.1", 0))?;
+            let addr = listener.local_addr()?;
+            let mut client = TcpStream::connect(addr)?;
+            client.set_read_timeout(Some(Duration::from_secs(3)))?;
+            write!(client, "GET /health HTTP/1.1\r\nHost: {addr}\r\n{headers}\r\n")?;
+            handle_client(listener.accept()?.0);
+            let mut response = String::new();
+            client.read_to_string(&mut response)?;
+            assert!(
+                response.starts_with(&format!("HTTP/1.1 {expected} ")),
+                "{headers:?}: {response}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn parses_cli_port_argument() {
         assert_eq!(
             parse_port_arg(vec!["--port".to_string(), "18870".to_string()]),
