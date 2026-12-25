@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(test, allow(clippy::unwrap_used))]
 #[path = "../wigle_import.rs"]
+#[rustfmt::skip]
 mod wigle_import;
 
 fn main() {
