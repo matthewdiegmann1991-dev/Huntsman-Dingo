@@ -546,9 +546,8 @@ mod tests {
         });
         let (stream, _) = listener.accept()?;
         handle(stream, address.port())?;
-        let response = String::from_utf8(
-            client.join().map_err(|_| "GEOINT HTTP client panicked")??,
-        )?;
+        let response =
+            String::from_utf8(client.join().map_err(|_| "GEOINT HTTP client panicked")??)?;
         assert!(response.starts_with("HTTP/1.1 200 OK"));
         assert!(response.contains("au-abs-asgs-ed4"));
         assert!(response.contains("qld-qscf"));
