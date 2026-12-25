@@ -485,7 +485,7 @@ mod tests {
     }
     #[test]
     fn geoint_endpoints_endpoint_returns_configured_registry()
-    -> Result<(), Box<dyn std::error::Error>>
+        -> Result<(), Box<dyn std::error::Error>>
     {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let address = listener.local_addr()?;
