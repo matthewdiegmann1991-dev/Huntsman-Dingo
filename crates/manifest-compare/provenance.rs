@@ -762,7 +762,8 @@ mod tests {
             hasher.update(chunk);
         }
         let expected = hex(&hasher.finalize());
-        let mut child = Command::new("sha256sum")
+        let mut child = Command::new("openssl")
+            .args(["dgst", "-sha256"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -770,17 +771,17 @@ mod tests {
         child
             .stdin
             .take()
-            .ok_or_else(|| io::Error::other("sha256sum stdin unavailable"))?
+            .ok_or_else(|| io::Error::other("openssl stdin unavailable"))?
             .write_all(&input)?;
         let output = child.wait_with_output()?;
         if !output.status.success() {
-            return Err(io::Error::other("sha256sum failed"));
+            return Err(io::Error::other("openssl dgst failed"));
         }
         let independent = std::str::from_utf8(&output.stdout)
             .map_err(io::Error::other)?
             .split_whitespace()
-            .next()
-            .ok_or_else(|| io::Error::other("sha256sum returned no digest"))?;
+            .last()
+            .ok_or_else(|| io::Error::other("openssl returned no digest"))?;
         assert_eq!(expected, independent);
         Ok(())
     }
