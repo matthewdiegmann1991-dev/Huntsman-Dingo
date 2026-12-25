@@ -296,6 +296,12 @@ fn val(v:ValueRef<'_>)->String{
     match v{ValueRef::Null=>String::new(),ValueRef::Integer(x)=>x.to_string(),ValueRef::Real(x)=>x.to_string(),
         ValueRef::Text(x)=>String::from_utf8_lossy(x).into_owned(),ValueRef::Blob(x)=>format!("hex:{}",x.iter().map(|b|format!("{b:02x}")).collect::<String>())}
 }
+fn read_table_columns(source: &Connection, table: &str) -> Result<Vec<String>> {
+    let escaped = table.replace('"', "\"\"");
+    let statement = source.prepare(&format!("SELECT * FROM \"{escaped}\""))?;
+    Ok(statement.column_names().iter().map(|name| name.to_ascii_lowercase()).collect())
+}
+
 fn read_table(source:&Connection,table:&str)->Result<SqliteTableData>{
     let esc=table.replace('"',"\"\"");
     let mut stmt=source.prepare(&format!("SELECT * FROM \"{esc}\""))?;
@@ -304,6 +310,30 @@ fn read_table(source:&Connection,table:&str)->Result<SqliteTableData>{
     while let Some(r)=cursor.next()?{let mut map=BTreeMap::new();for(i,n)in names.iter().enumerate(){map.insert(n.clone(),val(r.get_ref(i)?));}rows.push(map);}
     Ok(SqliteTableData { columns: names, rows })
 }
+fn for_each_table_row<F>(
+    source: &Connection,
+    table: &str,
+    columns: &[String],
+    mut visit: F,
+) -> Result<u64>
+where
+    F: FnMut(u64, &BTreeMap<String, String>) -> Result<()>,
+{
+    let escaped = table.replace('"', "\"\"");
+    let mut statement = source.prepare(&format!("SELECT * FROM \"{escaped}\""))?;
+    let mut cursor = statement.query([])?;
+    let mut record_number = 0_u64;
+    while let Some(record) = cursor.next()? {
+        record_number += 1;
+        let mut values = BTreeMap::new();
+        for (index, column) in columns.iter().enumerate() {
+            values.insert(column.clone(), val(record.get_ref(index)?));
+        }
+        visit(record_number, &values)?;
+    }
+    Ok(record_number)
+}
+
 fn import_sqlite(db:&Connection,hash:&str,path:&Path)->Result<Stats>{
     let source=Connection::open_with_flags(path,OpenFlags::SQLITE_OPEN_READ_ONLY|OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
     source.pragma_update(None, "query_only", "ON")?;
@@ -318,25 +348,51 @@ fn import_sqlite(db:&Connection,hash:&str,path:&Path)->Result<Stats>{
         let raw_bssid=field(&r,&["bssid","mac"])?;let b=normalize_bssid(raw_bssid).unwrap_or_else(||raw_bssid.to_ascii_lowercase());Some((b,r))
     }).collect::<BTreeMap<_,_>>()}else{BTreeMap::new()};
     let mut st=Stats::default();
-    for table in names{
-        let data=read_table(&source,&table)?;let cols=data.columns;let rows=data.rows;
-        db.execute("INSERT OR REPLACE INTO source_tables(source_sha256,table_name,columns_json,row_count) VALUES(?1,?2,?3,?4)",
-            params![hash,table,serde_json::to_string(&cols)?,rows.len()as i64])?;
-        st.tables+=1;
-        for(i,rawrow)in rows.iter().enumerate(){
-            let n=(i+1)as u64;st.rows+=1;
-            let raw=serde_json::to_string(rawrow)?;
-            if insert_raw(db,hash,&table,n,&raw)?{st.inserted+=1;}
-            if table=="route"{if insert_route(db,hash,n,rawrow)?{st.routes+=1;}continue;}
-            let mut merged=rawrow.clone();
-            if table=="location"{
-                if let Some(raw_bssid)=field(rawrow,&["bssid"]){let b=normalize_bssid(raw_bssid).unwrap_or_else(||raw_bssid.to_ascii_lowercase());
-                    if let Some(net)=network.get(&b){for(k,v)in net{if !v.is_empty(){merged.entry(k.clone()).or_insert_with(||v.clone());}}}
+    for table in names {
+        let columns = read_table_columns(&source, &table)?;
+        db.execute(
+            "INSERT OR REPLACE INTO source_tables(source_sha256,table_name,columns_json,row_count) VALUES(?1,?2,?3,0)",
+            params![hash, table, serde_json::to_string(&columns)?],
+        )?;
+        st.tables += 1;
+
+        let table_rows = for_each_table_row(&source, &table, &columns, |record_number, rawrow| {
+            st.rows += 1;
+            let raw = serde_json::to_string(rawrow)?;
+            if insert_raw(db, hash, &table, record_number, &raw)? {
+                st.inserted += 1;
+            }
+            if table == "route" {
+                if insert_route(db, hash, record_number, rawrow)? {
+                    st.routes += 1;
+                }
+                return Ok(());
+            }
+
+            let mut merged = rawrow.clone();
+            if table == "location" {
+                if let Some(raw_bssid) = field(rawrow, &["bssid"]) {
+                    let key = normalize_bssid(raw_bssid)
+                        .unwrap_or_else(|| raw_bssid.to_ascii_lowercase());
+                    if let Some(network_row) = network.get(&key) {
+                        for (name, value) in network_row {
+                            if !value.is_empty() {
+                                merged.entry(name.clone()).or_insert_with(|| value.clone());
+                            }
+                        }
+                    }
                 }
             }
-            let _ = insert_observation(db,hash,&table,n,&merged)?;
-        }
-    }Ok(st)
+            let _ = insert_observation(db, hash, &table, record_number, &merged)?;
+            Ok(())
+        })?;
+
+        db.execute(
+            "UPDATE source_tables SET row_count=?3 WHERE source_sha256=?1 AND table_name=?2",
+            params![hash, table, table_rows as i64],
+        )?;
+    }
+    Ok(st)
 }
 
 fn attrs(open:&str)->BTreeMap<String,String>{
