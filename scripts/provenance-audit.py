@@ -213,11 +213,24 @@ def classify(path: str, expected: str, current_exists: bool,
 
 
 def audit(repo: pathlib.Path, manifest_path: pathlib.Path,
-          expected_head: str | None) -> dict:
+          expected_head: str | None,
+          baseline_head: str | None = None) -> dict:
     os.chdir(repo)
     head = run_git(["rev-parse", "HEAD"]).decode().strip()
     if expected_head and head != expected_head:
         raise AuditError(f"HEAD mismatch: expected {expected_head}, found {head}")
+    baseline_is_ancestor = None
+    if baseline_head:
+        run_git(["cat-file", "-e", f"{baseline_head}^{{commit}}"])
+        ancestor = subprocess.run(
+            ["git", "merge-base", "--is-ancestor", baseline_head, head],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        if ancestor.returncode != 0:
+            raise AuditError(
+                f"baseline {baseline_head} is not an ancestor of current HEAD {head}"
+            )
+        baseline_is_ancestor = True
 
     branch_raw = subprocess.run(
         ["git", "symbolic-ref", "-q", "--short", "HEAD"],
@@ -374,6 +387,8 @@ def audit(repo: pathlib.Path, manifest_path: pathlib.Path,
         "generated_unix_time": int(time.time()),
         "repository": str(repo.resolve()),
         "head": head,
+        "baseline_head": baseline_head,
+        "baseline_is_ancestor": baseline_is_ancestor,
         "branch": branch,
         "detached_head": branch is None,
         "worktree_dirty": bool(status),
@@ -400,7 +415,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=pathlib.Path, default=pathlib.Path.cwd())
     parser.add_argument("--manifest", type=pathlib.Path, default=pathlib.Path("PROVENANCE.json"))
-    parser.add_argument("--expected-head", default=DEFAULT_HEAD)
+    parser.add_argument("--expected-head", default=None,
+                        help="optional exact current HEAD assertion")
+    parser.add_argument("--baseline-head", default=DEFAULT_HEAD,
+                        help="required historical baseline commit; must be an ancestor of HEAD")
     parser.add_argument("--output", type=pathlib.Path, required=True)
     args = parser.parse_args()
 
@@ -408,7 +426,10 @@ def main() -> int:
     if output.exists():
         raise AuditError(f"refusing to overwrite existing report: {output}")
     manifest = args.manifest if args.manifest.is_absolute() else args.repo / args.manifest
-    report = audit(args.repo.resolve(), manifest.resolve(), args.expected_head)
+    report = audit(
+        args.repo.resolve(), manifest.resolve(),
+        args.expected_head, args.baseline_head
+    )
     payload = (json.dumps(report, indent=2, ensure_ascii=True) + "\n").encode()
     # Exclusive creation prevents races and accidental evidence replacement.
     with output.open("xb") as stream:
@@ -421,6 +442,7 @@ def main() -> int:
             and report["fsck_exit_code"] == 0
         ) else "FAIL",
         "head": report["head"],
+        "baseline_head": report["baseline_head"],
         "detached_head": report["detached_head"],
         "objects": report["git_objects_total"],
         "commits": report["git_commits_scanned"],
