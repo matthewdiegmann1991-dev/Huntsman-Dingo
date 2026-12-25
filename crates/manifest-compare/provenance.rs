@@ -206,10 +206,14 @@ fn scan_objects(repo: &Path) -> io::Result<(u64, u64, String, String, BTreeMap<S
         }
         let oid = std::str::from_utf8(fields[0])
             .map_err(|_| io::Error::other("non-ASCII Git object ID"))?;
-        objects = objects.saturating_add(1);
+        objects = objects
+            .checked_add(1)
+            .ok_or_else(|| io::Error::other("Git object count overflow"))?;
         let object_type = std::str::from_utf8(fields[1])
             .map_err(|_| io::Error::other("non-UTF-8 Git object type"))?;
-        let type_count = object_type_counts.entry(object_type.to_owned()).or_default();
+        let type_count = object_type_counts
+            .entry(object_type.to_owned())
+            .or_default();
         *type_count = type_count
             .checked_add(1)
             .ok_or_else(|| io::Error::other("Git object type count overflow"))?;
@@ -218,7 +222,9 @@ fn scan_objects(repo: &Path) -> io::Result<(u64, u64, String, String, BTreeMap<S
         object_inventory_hasher.update(fields[1]);
         object_inventory_hasher.update(b"\n");
         if fields[1] == b"blob" {
-            blobs = blobs.saturating_add(1);
+            blobs = blobs
+                .checked_add(1)
+                .ok_or_else(|| io::Error::other("Git blob count overflow"))?;
             let digest = batch.hash_blob(oid)?;
             blob_inventory_hasher.update(oid.as_bytes());
             blob_inventory_hasher.update(&[0]);
@@ -269,7 +275,7 @@ fn count_reachable_objects(repo: &Path) -> io::Result<u64> {
             break;
         }
         let oid = line.strip_suffix(b"\n").unwrap_or(&line);
-        let oid = oid.strip_suffix(b"\\r").unwrap_or(oid);
+        let oid = oid.strip_suffix(b"\r").unwrap_or(oid);
         if !matches!(oid.len(), 40 | 64) || !oid.iter().all(u8::is_ascii_hexdigit) {
             return Err(io::Error::other("malformed object ID from git rev-list"));
         }
