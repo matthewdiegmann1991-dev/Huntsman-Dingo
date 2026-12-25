@@ -17,7 +17,7 @@ Huntsman-Dingo's GEOINT layer begins with a curated, dependency-free Rust regist
 | Composite Gazetteer of Australia | Geoscience Australia and jurisdictional naming authorities | National official place-name reference | https://services.ga.gov.au/gis/rest/services/Composite_Gazetteer_of_Australia/MapServer |
 | Queensland Place Names Gazetteer | Queensland Government | Official Queensland place names and gazettal metadata | https://www.qld.gov.au/environment/land/title/place-names/search |
 | ELVIS | Geoscience Australia / ICSM contributors | LiDAR, DEM, DSM, point clouds and elevation metadata | https://www.ga.gov.au/scientific-topics/national-location-information/elvis-elevation-information-system |
-| Historical Aerial Photography Explorer | Geoscience Australia | Historical aerial image discovery | https://www.ga.gov.au/scientific-topics/national-location-information/national-geospatial-data |
+| Historical Aerial Photography Explorer | Geoscience Australia | Historical aerial image discovery | https://www.ga.gov.au/scientific-topics/national-location-information/historical-aerial-photography |
 | Digital Earth Australia | Geoscience Australia | Analysis-ready Earth observation products | https://knowledge.dea.ga.gov.au/ |
 | ASGS Edition 4 | Australian Bureau of Statistics | Current statistical geography | https://www.abs.gov.au/statistics/standards/australian-statistical-geography-standard-asgs/latest-release |
 | ASGS geospatial services | Australian Bureau of Statistics | Service-based access to published boundaries | https://www.abs.gov.au/statistics/standards/australian-statistical-geography-standard-asgs/edition-4-july-2026-june-2031/access-and-downloads/geospatial-web-services |
