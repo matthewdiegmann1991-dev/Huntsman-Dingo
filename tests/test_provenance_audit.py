@@ -241,8 +241,6 @@ class GitIntegrationTests(unittest.TestCase):
             self.assertTrue(report["worktree_dirty"])
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
 class AdversarialHistoryTests(unittest.TestCase):
