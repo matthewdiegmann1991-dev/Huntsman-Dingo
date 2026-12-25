@@ -1,6 +1,7 @@
 #!/data/data/com.termux/files/usr/bin/bash
 # Read-only OPPO/Android/WiGLE package audit. Does not alter app or system settings.
 set -u
+set -o pipefail
 umask 077
 
 stamp="$(date -u +%Y%m%dT%H%M%SZ 2>/dev/null || printf 'unknown-time')"
@@ -45,9 +46,16 @@ run() {
 
     printf '\n===== WIGLE_PACKAGE_METADATA =====\n'
     if [ -x /system/bin/dumpsys ]; then
-        /system/bin/dumpsys package net.wigle.wigleandroid 2>&1 |
-            grep -E 'Package \[|versionCode=|versionName=|firstInstallTime=|lastUpdateTime=|requested permissions:|install permissions:|runtime permissions:|ACCESS_FINE_LOCATION|ACCESS_COARSE_LOCATION|ACCESS_WIFI_STATE|CHANGE_WIFI_STATE|BLUETOOTH_SCAN|BLUETOOTH_CONNECT|FOREGROUND_SERVICE|POST_NOTIFICATIONS' ||
-            printf 'status=UNKNOWN_OR_BLOCKED reason=no_matching_package_metadata\n'
+        package_dump="$(/system/bin/dumpsys package net.wigle.wigleandroid 2>&1)"
+        package_rc=$?
+        printf 'dumpsys_exit_code=%s\n' "$package_rc"
+        if [ "$package_rc" -eq 0 ]; then
+            printf '%s\n' "$package_dump" |
+                grep -E 'Package \[|versionCode=|versionName=|firstInstallTime=|lastUpdateTime=|requested permissions:|install permissions:|runtime permissions:|ACCESS_FINE_LOCATION|ACCESS_COARSE_LOCATION|ACCESS_WIFI_STATE|CHANGE_WIFI_STATE|BLUETOOTH_SCAN|BLUETOOTH_CONNECT|FOREGROUND_SERVICE|POST_NOTIFICATIONS' ||
+                printf 'status=UNKNOWN reason=no_matching_package_metadata\n'
+        else
+            printf 'status=UNKNOWN_OR_BLOCKED\n%s\n' "$package_dump"
+        fi
     else
         printf 'status=BLOCKED reason=dumpsys_unavailable\n'
     fi
@@ -71,11 +79,27 @@ run() {
 
     printf '\n===== DEVICE_IDLE_WHITELIST =====\n'
     if [ -x /system/bin/dumpsys ]; then
-        /system/bin/dumpsys deviceidle whitelist 2>&1 |
-            grep -F 'net.wigle.wigleandroid' ||
-            printf 'status=UNKNOWN_OR_BLOCKED reason=package_not_listed_or_command_denied\n'
+        idle_dump="$(/system/bin/dumpsys deviceidle whitelist 2>&1)"
+        idle_rc=$?
+        printf 'dumpsys_exit_code=%s\n' "$idle_rc"
+        if [ "$idle_rc" -ne 0 ]; then
+            printf 'status=UNKNOWN_OR_BLOCKED\n%s\n' "$idle_dump"
+        elif printf '%s\n' "$idle_dump" | grep -Fq 'net.wigle.wigleandroid'; then
+            printf 'status=WHITELISTED\n'
+            printf '%s\n' "$idle_dump" | grep -F 'net.wigle.wigleandroid'
+        else
+            printf 'status=NOT_WHITELISTED\n'
+        fi
     else
         printf 'status=BLOCKED reason=dumpsys_unavailable\n'
+    fi
+
+    printf '\n===== APP_STANDBY_BUCKET =====\n'
+    if [ -x /system/bin/am ]; then
+        /system/bin/am get-standby-bucket net.wigle.wigleandroid 2>&1
+        printf 'exit_code=%s\n' "$?"
+    else
+        printf 'status=BLOCKED reason=am_unavailable\n'
     fi
 
     printf '\n===== AUDIT_LIMITATIONS =====\n'
