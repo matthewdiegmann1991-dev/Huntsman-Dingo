@@ -242,7 +242,7 @@ mod tests {
             let history = root.join("history.jsonl");
             std::fs::write(
                 &history,
-                b"{\\"classification\\":\\"rename\\",\\"old_path_utf8\\":\\"historical.txt\\",\\"new_path_utf8\\":\\"renamed.txt\\"}\\n{\\"classification\\":\\"historical_deletion\\",\\"old_path_utf8\\":\\"renamed.txt\\"}\\n",
+                b"{\"classification\":\"rename\",\"old_path_utf8\":\"historical.txt\",\"new_path_utf8\":\"renamed.txt\"}\n{\"classification\":\"historical_deletion\",\"old_path_utf8\":\"renamed.txt\"}\n",
             )?;
             let report = audit(&repo, &manifest, &history)?;
             assert_eq!(report["inventories_assessed_independently"], true);
