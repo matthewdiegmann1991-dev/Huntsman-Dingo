@@ -693,6 +693,8 @@ mod tests {
             assert!(records.contains("\"old_blob_sha256\""), "{records}");
             assert!(records.contains("\"new_blob_sha256\""), "{records}");
             assert!(records.contains("\"old_path_bytes_hex\""), "{records}");
+            assert!(records.contains("\\"commit_tree_oid\\""), "{records}");
+            assert!(records.contains("\\"parent_commits\\""), "{records}");
             Ok(())
         })();
         let cleanup = std::fs::remove_dir_all(&root);
