@@ -75,3 +75,7 @@ It intentionally does not read WiGLE's private SharedPreferences or application 
 - A scan interval is a requested cadence, not a guarantee of a fresh hardware scan or new observation.
 - Never infer physical occupancy, device ownership or a person's identity from a BSSID observation.
 - No preference should be changed automatically based only on upstream defaults.
+
+## Additional Android diagnostics
+
+The read-only device audit also queries the package's Android AppOps and Doze whitelist membership, plus the app standby bucket where the platform exposes it. A successful query that does not list the package is reported separately from a failed or blocked system query. This remains a snapshot: it does not prove that scans are fresh, that background work will be scheduled, or that ColorOS will not impose additional restrictions. No permission, AppOps, battery, or scan setting is changed by the script.
