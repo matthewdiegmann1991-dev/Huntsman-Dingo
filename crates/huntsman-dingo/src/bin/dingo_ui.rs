@@ -609,7 +609,10 @@ mod tests {
             let addr = listener.local_addr()?;
             let mut client = TcpStream::connect(addr)?;
             client.set_read_timeout(Some(Duration::from_secs(3)))?;
-            write!(client, "GET /health HTTP/1.1\r\nHost: {addr}\r\n{headers}\r\n")?;
+            write!(
+                client,
+                "GET /health HTTP/1.1\r\nHost: {addr}\r\n{headers}\r\n"
+            )?;
             handle_client(listener.accept()?.0);
             let mut response = String::new();
             client.read_to_string(&mut response)?;
