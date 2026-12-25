@@ -154,6 +154,8 @@ fn write_event(
     writer: &mut impl Write,
     blobs: &mut BlobReader,
     commit: &str,
+    tree_oid: &str,
+    parents: &[String],
     status: &str,
     old_mode: &str,
     new_mode: &str,
@@ -184,7 +186,8 @@ fn write_event(
     };
     let record = json!({
         "schema": "huntsman-path-history-event-v1",
-        "commit": commit, "status": status, "classification": kind,
+        "commit": commit, "commit_tree_oid": tree_oid, "parent_commits": parents,
+        "status": status, "classification": kind,
         "old_mode": old_mode, "new_mode": new_mode,
         "old_blob_oid": std::str::from_utf8(old_oid).ok(),
         "new_blob_oid": std::str::from_utf8(new_oid).ok(),
@@ -202,6 +205,8 @@ fn write_event(
 fn parse_commit_diff(
     repo: &Path,
     commit: &str,
+    tree_oid: &str,
+    parents: &[String],
     writer: &mut impl Write,
     blobs: &mut BlobReader,
 ) -> io::Result<u64> {
@@ -283,6 +288,8 @@ fn parse_commit_diff(
             writer,
             blobs,
             commit,
+            tree_oid,
+            parents,
             status,
             old_mode,
             new_mode,
@@ -331,11 +338,12 @@ pub fn reconstruct(repo: &Path, destination: &Path) -> io::Result<(u64, u64)> {
         let mut commits_child = git_child(
             repo,
             &[
-                "rev-list",
+                "log",
                 "--reverse",
                 "--topo-order",
                 "--all",
                 "--reflog",
+                "--format=%H%x09%T%x09%P",
                 "HEAD",
             ],
         )?;
@@ -357,12 +365,24 @@ pub fn reconstruct(repo: &Path, destination: &Path) -> io::Result<(u64, u64)> {
             while matches!(commit_line.last(), Some(b'\n' | b'\r')) {
                 commit_line.pop();
             }
-            let commit = std::str::from_utf8(&commit_line).map_err(io::Error::other)?;
-            if commit.is_empty() {
+            let line = std::str::from_utf8(&commit_line).map_err(io::Error::other)?;
+            if line.is_empty() {
                 continue;
             }
+            let mut fields = line.splitn(3, '\\t');
+            let commit = fields.next().ok_or_else(|| io::Error::other("missing commit ID"))?;
+            let tree_oid = fields.next().ok_or_else(|| io::Error::other("missing commit tree ID"))?;
+            let parents: Vec<String> = fields
+                .next()
+                .unwrap_or("")
+                .split_whitespace()
+                .map(str::to_owned)
+                .collect();
+            if !matches!(commit.len(), 40 | 64) || !matches!(tree_oid.len(), 40 | 64) {
+                return Err(io::Error::other("malformed commit or tree object ID"));
+            }
             event_count = event_count
-                .checked_add(parse_commit_diff(repo, commit, &mut file, &mut blobs)?)
+                .checked_add(parse_commit_diff(repo, commit, tree_oid, &parents, &mut file, &mut blobs)?)
                 .ok_or_else(|| io::Error::other("history event count overflow"))?;
             commit_count = commit_count
                 .checked_add(1)
