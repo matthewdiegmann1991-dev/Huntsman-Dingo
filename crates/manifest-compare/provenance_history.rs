@@ -372,8 +372,12 @@ pub fn reconstruct(repo: &Path, destination: &Path) -> io::Result<(u64, u64)> {
                 continue;
             }
             let mut fields = line.splitn(3, '\t');
-            let commit = fields.next().ok_or_else(|| io::Error::other("missing commit ID"))?;
-            let tree_oid = fields.next().ok_or_else(|| io::Error::other("missing commit tree ID"))?;
+            let commit = fields
+                .next()
+                .ok_or_else(|| io::Error::other("missing commit ID"))?;
+            let tree_oid = fields
+                .next()
+                .ok_or_else(|| io::Error::other("missing commit tree ID"))?;
             let parents: Vec<String> = fields
                 .next()
                 .unwrap_or("")
@@ -384,7 +388,9 @@ pub fn reconstruct(repo: &Path, destination: &Path) -> io::Result<(u64, u64)> {
                 return Err(io::Error::other("malformed commit or tree object ID"));
             }
             event_count = event_count
-                .checked_add(parse_commit_diff(repo, commit, tree_oid, &parents, &mut file, &mut blobs)?)
+                .checked_add(parse_commit_diff(
+                    repo, commit, tree_oid, &parents, &mut file, &mut blobs,
+                )?)
                 .ok_or_else(|| io::Error::other("history event count overflow"))?;
             commit_count = commit_count
                 .checked_add(1)
