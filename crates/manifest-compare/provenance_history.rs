@@ -190,6 +190,18 @@ fn write_event(
     } else {
         None
     };
+    let old_object_oid = std::str::from_utf8(old_oid).ok();
+    let new_object_oid = std::str::from_utf8(new_oid).ok();
+    let old_blob_oid = if old_mode.starts_with("100") || old_mode == "120000" {
+        old_object_oid
+    } else {
+        None
+    };
+    let new_blob_oid = if new_mode.starts_with("100") || new_mode == "120000" {
+        new_object_oid
+    } else {
+        None
+    };
     let kind = match status.as_bytes().first().copied() {
         Some(b'A') => "addition",
         Some(b'D') => "historical_deletion",
@@ -205,8 +217,10 @@ fn write_event(
         "commit": commit, "commit_tree_oid": tree_oid, "parent_commits": parents,
         "status": status, "classification": kind,
         "old_mode": old_mode, "new_mode": new_mode,
-        "old_blob_oid": std::str::from_utf8(old_oid).ok(),
-        "new_blob_oid": std::str::from_utf8(new_oid).ok(),
+        "old_object_oid": old_object_oid,
+        "new_object_oid": new_object_oid,
+        "old_blob_oid": old_blob_oid,
+        "new_blob_oid": new_blob_oid,
         "old_blob_sha256": old_sha256, "new_blob_sha256": new_sha256,
         "old_path_bytes_hex": old_path.map(path_hex),
         "new_path_bytes_hex": new_path.map(path_hex),
