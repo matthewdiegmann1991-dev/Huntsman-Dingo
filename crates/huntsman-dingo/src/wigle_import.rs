@@ -104,6 +104,7 @@ fn init_db(db: &Connection) -> Result<()> {
            source_sha256 TEXT NOT NULL, record_key TEXT NOT NULL, source_table TEXT NOT NULL,
            source_record INTEGER NOT NULL, network_id TEXT, bssid TEXT, bssid_normalized TEXT, ssid TEXT, auth_mode TEXT,
            first_seen_raw TEXT, first_seen_utc TEXT, channel TEXT, frequency_mhz REAL, rssi_dbm REAL,
+           address_kind TEXT, mac_address_scope TEXT,
            latitude REAL, longitude REAL, altitude_m REAL, accuracy_m REAL, hdop REAL, rcois TEXT, mfgr_id TEXT,
            record_type TEXT, raw_json TEXT NOT NULL,
            PRIMARY KEY(source_sha256,record_key)
@@ -117,6 +118,11 @@ fn init_db(db: &Connection) -> Result<()> {
          CREATE INDEX IF NOT EXISTS observations_bssid ON observations(bssid);
          CREATE INDEX IF NOT EXISTS observations_time ON observations(first_seen_utc);
          CREATE INDEX IF NOT EXISTS observations_location ON observations(latitude,longitude);
+         CREATE TABLE IF NOT EXISTS observation_fingerprints(
+           fingerprint_sha256 TEXT NOT NULL, source_sha256 TEXT NOT NULL, record_key TEXT NOT NULL,
+           PRIMARY KEY(fingerprint_sha256,source_sha256,record_key)
+         );
+         CREATE INDEX IF NOT EXISTS observation_fingerprints_lookup ON observation_fingerprints(fingerprint_sha256);
          CREATE TABLE IF NOT EXISTS import_runs(
            source_sha256 TEXT NOT NULL, run_unix INTEGER NOT NULL, rows_seen INTEGER NOT NULL,
            rows_inserted INTEGER NOT NULL, status TEXT NOT NULL
@@ -131,6 +137,12 @@ fn init_db(db: &Connection) -> Result<()> {
     }
     if !columns.contains("hdop") {
         db.execute("ALTER TABLE observations ADD COLUMN hdop REAL", [])?;
+    }
+    if !columns.contains("address_kind") {
+        db.execute("ALTER TABLE observations ADD COLUMN address_kind TEXT", [])?;
+    }
+    if !columns.contains("mac_address_scope") {
+        db.execute("ALTER TABLE observations ADD COLUMN mac_address_scope TEXT", [])?;
     }
     db.execute_batch("CREATE INDEX IF NOT EXISTS observations_bssid_normalized ON observations(bssid_normalized);")?;
     Ok(())
@@ -162,6 +174,37 @@ fn normalize_bssid(raw: &str) -> Option<String> {
     Some((0..6).map(|i| hex[i * 2..i * 2 + 2].to_ascii_lowercase()).collect::<Vec<_>>().join(":"))
 }
 
+fn address_kind(table: &str, row: &BTreeMap<String,String>) -> Option<&'static str> {
+    let hint = format!("{} {} {}", table, field(row, &["type","recordtype","radio","technology"]).unwrap_or(""), field(row, &["networktype"]).unwrap_or("")).to_ascii_lowercase();
+    if hint.contains("bluetooth") || hint.contains("ble") || hint.contains("bt_") || hint == "bt" || hint.contains("bt ") { Some("bluetooth") }
+    else if hint.contains("wifi") || hint.contains("wi-fi") || table == "network" || table == "location" || table == "csv" { Some("wifi") }
+    else { None }
+}
+
+fn mac_address_scope(raw: &str) -> Option<&'static str> {
+    let normalized = normalize_bssid(raw)?;
+    let first = u8::from_str_radix(&normalized[0..2], 16).ok()?;
+    if first & 1 != 0 { Some("multicast_or_group") }
+    else if first & 2 != 0 { Some("locally_administered_unicast") }
+    else { Some("universally_administered_unicast_candidate") }
+}
+
+fn observation_fingerprint(row: &BTreeMap<String,String>, table: &str) -> Option<String> {
+    let address = field(row, &["mac","bssid","address","macaddress"]).and_then(normalize_bssid)?;
+    let observed = field(row, &["firstseen","first_seen","timestamp","time","datetime","observed_at","lasttime"])?;
+    let canonical = json!({
+        "address": address,
+        "kind": address_kind(table, row).unwrap_or("unknown"),
+        "ssid": field(row, &["ssid","networkname"]),
+        "frequency": number(row, &["frequency","frequency_mhz","freq"]),
+        "rssi": number(row, &["rssi","level","signal","signalstrength"]),
+        "latitude": number(row, &["currentlatitude","latitude","lat"]),
+        "longitude": number(row, &["currentlongitude","longitude","lon","lng"]),
+        "observed_raw": observed,
+    });
+    Some(sha256(canonical.to_string().as_bytes()))
+}
+
 fn insert_observation(db: &Connection, hash: &str, table: &str, index: u64, row: &BTreeMap<String,String>) -> Result<bool> {
     let raw = serde_json::to_string(row)?;
     let inserted = insert_raw(db,hash,table,index,&raw)?;
@@ -171,18 +214,24 @@ fn insert_observation(db: &Connection, hash: &str, table: &str, index: u64, row:
     let first = field(row,&["firstseen","first_seen","timestamp","time","datetime","observed_at","lasttime"]);
     let accuracy_m = number(row,&["accuracymeters","accuracy_m"]).or_else(|| if table == "location" { number(row,&["accuracy"]) } else { None });
     let key = format!("{table}:{index}");
+    let raw_address = field(row,&["mac","bssid","address","macaddress"]);
+    let kind = address_kind(table, row);
+    let scope = raw_address.and_then(mac_address_scope);
     db.execute(
-        "INSERT OR IGNORE INTO observations(source_sha256,record_key,source_table,source_record,network_id,bssid,bssid_normalized,ssid,auth_mode,first_seen_raw,first_seen_utc,channel,frequency_mhz,rssi_dbm,latitude,longitude,altitude_m,accuracy_m,hdop,rcois,mfgr_id,record_type,raw_json)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23)",
+        "INSERT OR IGNORE INTO observations(source_sha256,record_key,source_table,source_record,network_id,bssid,bssid_normalized,ssid,auth_mode,first_seen_raw,first_seen_utc,channel,frequency_mhz,rssi_dbm,address_kind,mac_address_scope,latitude,longitude,altitude_m,accuracy_m,hdop,rcois,mfgr_id,record_type,raw_json)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25)",
         params![hash,key,table,index as i64,
             field(row,&["networkid","network_id","netid"]),field(row,&["mac","bssid","address","macaddress"]),
-            field(row,&["mac","bssid","address","macaddress"]).and_then(normalize_bssid),
+            raw_address.and_then(normalize_bssid),
             field(row,&["ssid","networkname"]),field(row,&["authmode","auth_mode","capabilities","security"]),
             first,utc_candidate(first),field(row,&["channel"]),number(row,&["frequency","frequency_mhz","freq"]),
-            number(row,&["rssi","level","signal","signalstrength"]),if valid_geo {lat} else {None},
+            number(row,&["rssi","level","signal","signalstrength"]),kind,scope,if valid_geo {lat} else {None},
             if valid_geo {lon} else {None},number(row,&["altitudemeters","altitude","ele"]),
             accuracy_m,number(row,&["hdop"]),field(row,&["rcois"]),
             field(row,&["mfgrid","manufacturerid","manufacturer_id"]),field(row,&["type","recordtype"]),raw])?;
+    if let Some(fingerprint) = observation_fingerprint(row, table) {
+        db.execute("INSERT OR IGNORE INTO observation_fingerprints(fingerprint_sha256,source_sha256,record_key) VALUES(?1,?2,?3)", params![fingerprint,hash,key])?;
+    }
     Ok(inserted)
 }
 fn insert_route(db: &Connection, hash: &str, index: u64, row: &BTreeMap<String,String>) -> Result<bool> {
@@ -490,6 +539,40 @@ mod tests{
             .expect("schema columns");
         assert!(columns.contains("bssid_normalized"));
         assert!(columns.contains("hdop"));
+    }
+
+    #[test]
+    fn address_classification_and_cross_export_fingerprints_are_non_destructive() {
+        assert_eq!(mac_address_scope("82:92:5e:af:76:c2"), Some("locally_administered_unicast"));
+        assert_eq!(mac_address_scope("d6:92:5e:af:76:c9"), Some("locally_administered_unicast"));
+        assert_eq!(mac_address_scope("00:11:22:33:44:55"), Some("universally_administered_unicast_candidate"));
+        assert_eq!(mac_address_scope("01:00:5e:00:00:01"), Some("multicast_or_group"));
+        assert_eq!(mac_address_scope("invalid"), None);
+
+        let mut wifi = BTreeMap::new();
+        wifi.insert("type".into(), "WIFI".into());
+        wifi.insert("mac".into(), "AA:BB:CC:DD:EE:FF".into());
+        wifi.insert("firstseen".into(), "2026-12-26 01:02:03".into());
+        wifi.insert("ssid".into(), "Fixture".into());
+        wifi.insert("rssi".into(), "-61".into());
+        assert_eq!(address_kind("csv", &wifi), Some("wifi"));
+        assert_eq!(observation_fingerprint(&wifi, "csv"), observation_fingerprint(&wifi, "csv"));
+
+        let mut ble = BTreeMap::new();
+        ble.insert("type".into(), "BLE".into());
+        ble.insert("address".into(), "AA:BB:CC:DD:EE:FF".into());
+        ble.insert("timestamp".into(), "2026-12-26T01:02:03Z".into());
+        assert_eq!(address_kind("bluetooth_devices", &ble), Some("bluetooth"));
+        assert_ne!(observation_fingerprint(&wifi, "csv"), observation_fingerprint(&ble, "bluetooth_devices"));
+
+        let db = Connection::open_in_memory().expect("db");
+        init_db(&db).expect("schema");
+        insert_observation(&db, "source-a", "csv", 1, &wifi).expect("first import");
+        insert_observation(&db, "source-b", "csv", 1, &wifi).expect("second source import");
+        let links: i64 = db.query_row("SELECT COUNT(*) FROM observation_fingerprints", [], |r| r.get(0)).expect("fingerprint links");
+        assert_eq!(links, 2, "matching observations remain separately attributable to both source files");
+        let observations: i64 = db.query_row("SELECT COUNT(*) FROM observations", [], |r| r.get(0)).expect("observations");
+        assert_eq!(observations, 2, "cross-source matching never deletes or merges original observations");
     }
 
 }
