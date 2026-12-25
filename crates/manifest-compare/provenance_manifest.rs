@@ -186,3 +186,54 @@ pub fn audit(repo: &Path, manifest: &Path, history: &Path) -> io::Result<Value> 
         "inventories_assessed_independently": true
     }))
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn original_and_derived_inventories_remain_independent() -> io::Result<()> {
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).map_err(io::Error::other)?.as_nanos();
+        let root = std::env::temp_dir().join(format!("huntsman-manifest-{}-{nonce}", std::process::id()));
+        let repo = root.join("repo");
+        std::fs::create_dir_all(&repo)?;
+        let result = (|| -> io::Result<()> {
+            std::fs::write(repo.join("original.txt"), b"original bytes\n")?;
+            std::fs::write(repo.join("derived.txt"), b"derived bytes\n")?;
+            let original_hash = hash_file(&repo.join("original.txt"))?;
+            let derived_hash = hash_file(&repo.join("derived.txt"))?;
+            let manifest = root.join("PROVENANCE.json");
+            let value = json!({
+                "files": [
+                    {"path":"original.txt","sha256":original_hash},
+                    {"path":"removed.txt","sha256":"a".repeat(64)}
+                ],
+                "derived_workspace": {
+                    "current_file_hashes": [
+                        {"path":"derived.txt","sha256":derived_hash},
+                        {"path":"missing-derived.txt","sha256":"b".repeat(64)}
+                    ],
+                    "removed_lockfiles": ["removed.txt"]
+                }
+            });
+            std::fs::write(&manifest, serde_json::to_vec(&value).map_err(io::Error::other)?)?;
+            let history = root.join("history.jsonl");
+            std::fs::write(&history, b"")?;
+            let report = audit(&repo, &manifest, &history)?;
+            assert_eq!(report["inventories_assessed_independently"], true);
+            assert_eq!(report["original_inventory"]["declared_count"], 2);
+            assert_eq!(report["derived_inventory"]["declared_count"], 2);
+            assert_eq!(report["original_inventory"]["entries"][0]["classification"], "match");
+            assert_eq!(report["original_inventory"]["entries"][1]["classification"], "manifest_declared_removal");
+            assert_eq!(report["derived_inventory"]["entries"][0]["classification"], "match");
+            assert_eq!(report["derived_inventory"]["entries"][1]["classification"], "unexplained_loss_candidate");
+            Ok(())
+        })();
+        let cleanup = std::fs::remove_dir_all(&root);
+        result?;
+        cleanup?;
+        Ok(())
+    }
+}
