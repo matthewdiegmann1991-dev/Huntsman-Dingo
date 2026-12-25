@@ -7,7 +7,7 @@ cargo build --locked --release -p huntsman-dingo --bin wigle-import
 ## Import
 wigle-import INPUT --vault PRIVATE_ORIGINALS_DIR --db DERIVED_EVIDENCE.sqlite3
 
-Originals are copied into a SHA-256 content-addressed vault with exclusive creation. Existing vault objects are re-hashed before reuse. The source path is opened read-only and never written. The importer refuses an output database that aliases the input.
+Originals are copied into a SHA-256 content-addressed vault with exclusive creation. On Unix/Android the vault directory is set to owner-only mode 0700 and preserved files to read-only mode 0400; the derived database is owner-only mode 0600. Existing vault objects are re-hashed before reuse. The source path is opened read-only and never written. This is write-protection and tamper evidence, not hardware WORM: the owner or root can still change permissions. The importer refuses an output database that aliases the input.
 
 The derived database stores source manifests, discovered SQLite table schemas, raw source rows, normalised observations and route points. Re-imports are idempotent on source digest plus source-table plus source-record identity. Unknown columns remain in raw JSON. WiGLE CSV metadata headers are retained.
 
