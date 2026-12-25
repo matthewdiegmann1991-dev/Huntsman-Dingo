@@ -144,8 +144,8 @@ fn parse_commit_diff(repo: &Path, commit: &str, writer: &mut impl Write, blobs: 
         let mut old_path = Vec::new();
         if reader.read_until(0, &mut old_path)? == 0 { return Err(io::Error::other("raw diff missing path")); }
         if old_path.last() == Some(&0) { old_path.pop(); }
+        let mut new_path = Vec::new();
         let (old_path_ref, new_path_ref) = if status.starts_with('R') || status.starts_with('C') {
-            let mut new_path = Vec::new();
             if reader.read_until(0, &mut new_path)? == 0 { return Err(io::Error::other("raw rename/copy missing destination path")); }
             if new_path.last() == Some(&0) { new_path.pop(); }
             (Some(old_path.as_slice()), Some(new_path.as_slice()))
