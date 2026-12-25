@@ -94,6 +94,15 @@ fn request(s: &TcpStream, host: &str) -> Result<Reply, u16> {
     if fields.contains_key("origin") && get("origin") != origin {
         return Err(403);
     }
+    // Read-only routes do not consume request bodies. Accept only absent or
+    // nonempty decimal zero Content-Length; duplicate fields and TE were rejected above.
+    if matches!(route, "GET / HTTP/1.1" | "GET /example HTTP/1.1")
+        && fields
+            .get("content-length")
+            .is_some_and(|length| length.is_empty() || !length.bytes().all(|b| b == b'0'))
+    {
+        return Err(400);
+    }
     let form = match route {
         "GET / HTTP/1.1" => return Ok((200, HTML, PAGE.into())),
         "GET /example HTTP/1.1" => return Ok((200, JSON, include_str!("case.json").into())),
@@ -252,6 +261,41 @@ mod tests {
                 response.starts_with(&format!("HTTP/1.1 {status} ")),
                 "{status}: {response}"
             );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn read_only_routes_reject_invalid_body_framing() -> Result<(), Box<dyn std::error::Error>> {
+        for path in ["/", "/example"] {
+            for (fields, status) in [
+                ("", 200),
+                ("Content-Length: 0\r\n", 200),
+                ("Content-Length: 000\r\n", 200),
+                ("Content-Length: 1\r\n", 400),
+                ("Content-Length: +0\r\n", 400),
+                ("Content-Length: \r\n", 400),
+                ("Content-Length: 0x0\r\n", 400),
+                ("Content-Length: 0\r\nContent-Length: 0\r\n", 400),
+                ("Transfer-Encoding: chunked\r\n", 400),
+            ] {
+                let listener = TcpListener::bind("127.0.0.1:0")?;
+                let addr = listener.local_addr()?;
+                let mut client = TcpStream::connect(addr)?;
+                client.set_read_timeout(Some(Duration::from_secs(3)))?;
+                write!(
+                    client,
+                    "GET {path} HTTP/1.1\r\nHost: {addr}\r\n{fields}\r\n"
+                )?;
+                client.shutdown(std::net::Shutdown::Write)?;
+                handle(listener.accept()?.0, &addr.to_string())?;
+                let mut response = String::new();
+                client.read_to_string(&mut response)?;
+                assert!(
+                    response.starts_with(&format!("HTTP/1.1 {status} ")),
+                    "{path} {fields:?}: expected {status}, got {response}"
+                );
+            }
         }
         Ok(())
     }
