@@ -595,6 +595,50 @@ mod tests{
     }
 
     #[test]
+    fn failed_import_rolls_back_derived_rows_but_preserves_original_bytes() {
+        let root = std::env::temp_dir().join(format!("wigle-rollback-{}-{}", std::process::id(), now_unix()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).expect("create test directory");
+        let input = root.join("invalid.csv");
+        let vault = root.join("vault");
+        let database = root.join("derived.sqlite3");
+        let original = b"MAC,mac\naa,bb\n";
+        fs::write(&input, original).expect("write invalid CSV fixture");
+
+        assert!(import_path(&input, &vault, &database).is_err());
+        assert_eq!(fs::read(&input).expect("source remains intact"), original);
+
+        let hash = sha256(original);
+        let preserved = vault.join(format!("{hash}.csv"));
+        assert_eq!(fs::read(&preserved).expect("preserved source"), original);
+
+        let db = Connection::open(&database).expect("open derived database");
+        let source_count: i64 = db.query_row("SELECT COUNT(*) FROM source_files", [], |row| row.get(0))
+            .expect("source manifest count");
+        let raw_count: i64 = db.query_row("SELECT COUNT(*) FROM source_rows", [], |row| row.get(0))
+            .expect("raw source count");
+        assert_eq!(source_count, 0);
+        assert_eq!(raw_count, 0);
+        drop(db);
+        fs::remove_dir_all(root).expect("remove test directory");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn derived_database_hardlink_to_source_is_rejected() {
+        let root = std::env::temp_dir().join(format!("wigle-hardlink-{}-{}", std::process::id(), now_unix()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).expect("create test directory");
+        let input = root.join("source.csv");
+        let alias = root.join("derived.sqlite3");
+        fs::write(&input, b"MAC,SSID\n").expect("write source");
+        fs::hard_link(&input, &alias).expect("create hardlink");
+        assert!(import_path(&input, &root.join("vault"), &alias).is_err());
+        assert_eq!(fs::read(&input).expect("source unchanged"), b"MAC,SSID\n");
+        fs::remove_dir_all(root).expect("remove test directory");
+    }
+
+    #[test]
     fn derived_database_is_created_private_and_symlinks_are_rejected() {
         let root = std::env::temp_dir().join(format!("wigle-db-{}-{}", std::process::id(), now_unix()));
         let _ = fs::remove_dir_all(&root);
