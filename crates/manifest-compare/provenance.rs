@@ -229,6 +229,50 @@ fn scan_objects(repo: &Path) -> io::Result<(u64, u64, String, String, BTreeMap<S
     Ok((objects, blobs, hex(&object_inventory_hasher.finalize()), hex(&blob_inventory_hasher.finalize()), object_type_counts))
 }
 
+fn count_reachable_objects(repo: &Path) -> io::Result<u64> {
+    let child = Command::new("git")
+        .args([
+            "rev-list",
+            "--objects",
+            "--no-object-names",
+            "--all",
+            "--reflog",
+            "HEAD",
+        ])
+        .current_dir(repo)
+        .env("GIT_NO_REPLACE_OBJECTS", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let mut child = ChildGuard::new(child);
+    let stdout = child
+        .child
+        .stdout
+        .take()
+        .ok_or_else(|| io::Error::other("reachable-object stdout unavailable"))?;
+    let mut reader = BufReader::new(stdout);
+    let mut count = 0u64;
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        if reader.read_until(b'\\n', &mut line)? == 0 {
+            break;
+        }
+        let oid = line.strip_suffix(b"\\n").unwrap_or(&line);
+        let oid = oid.strip_suffix(b"\\r").unwrap_or(oid);
+        if !matches!(oid.len(), 40 | 64) || !oid.iter().all(u8::is_ascii_hexdigit) {
+            return Err(io::Error::other("malformed object ID from git rev-list"));
+        }
+        count = count
+            .checked_add(1)
+            .ok_or_else(|| io::Error::other("reachable object count overflow"))?;
+    }
+    drop(reader);
+    child.wait_success("git rev-list --objects")?;
+    Ok(count)
+}
+
 fn git_output(repo: &Path, args: &[&str]) -> io::Result<String> {
     let output = Command::new("git")
         .args(args)
@@ -322,6 +366,9 @@ fn run() -> io::Result<()> {
         "shallow_repository": shallow,
         "git_object_format": object_format,
         "git_objects_scanned": objects,
+        "git_objects_reachable_from_refs_head_or_reflogs": reachable_objects,
+        "available_unreachable_object_count": objects.saturating_sub(reachable_objects),
+        "reachable_object_scope": "all refs, HEAD, and reflogs; Git rev-list object traversal",
         "git_blobs_sha256_scanned": blobs,
         "git_object_type_counts": object_type_counts,
         "ordered_git_object_inventory_fingerprint": object_inventory_fingerprint,
@@ -377,6 +424,8 @@ fn run() -> io::Result<()> {
             "status": "PASS",
             "head": head,
             "objects": objects,
+            "reachable_objects": reachable_objects,
+            "available_unreachable_object_count": objects.saturating_sub(reachable_objects),
             "blobs": blobs,
             "ordered_git_object_inventory_fingerprint": object_inventory_fingerprint,
             "ordered_blob_sha256_inventory_fingerprint": blob_inventory_fingerprint,
@@ -497,10 +546,12 @@ mod tests {
                 return Err(io::Error::other("git hash-object failed in fixture"));
             }
             let (objects, blobs, object_fingerprint, blob_fingerprint, type_counts) = scan_objects(&repo)?;
+            let reachable = count_reachable_objects(&repo)?;
             assert!(
                 objects >= 4,
                 "expected commits, trees and blobs to be inventoried"
             );
+            assert!(reachable < objects, "orphan blob must be excluded from reachable traversal");
             assert!(
                 blobs >= 2,
                 "expected committed and orphan blobs to be inventoried"
