@@ -99,10 +99,10 @@ def hash_all_blobs(
                 raise AuditError("git cat-file batch pipes were not created")
 
             for oid in blob_oids:
-                proc.stdin.write(oid.encode("ascii") + b"\\n")
+                proc.stdin.write(oid.encode("ascii") + b"\n")
                 proc.stdin.flush()
 
-                header = proc.stdout.readline().rstrip(b"\\n").split()
+                header = proc.stdout.readline().rstrip(b"\n").split()
                 if len(header) != 3 or header[1] != b"blob":
                     raise AuditError(f"unexpected blob response for {oid}")
 
@@ -122,7 +122,7 @@ def hash_all_blobs(
                     digest.update(chunk)
                     remaining -= len(chunk)
 
-                if proc.stdout.read(1) != b"\\n":
+                if proc.stdout.read(1) != b"\n":
                     raise AuditError(f"missing batch delimiter for {oid}")
 
                 value = digest.hexdigest()
