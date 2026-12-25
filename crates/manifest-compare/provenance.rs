@@ -1,5 +1,8 @@
 #![forbid(unsafe_code)]
 
+#[path = "provenance_history.rs"]
+mod history;
+
 use std::{
     collections::BTreeMap,
     env,
@@ -378,6 +381,10 @@ fn run() -> io::Result<()> {
             "reachable object count ({reachable_objects}) exceeds available object count ({objects})"
         )));
     }
+    let history_output = output.with_extension("history.jsonl");
+    let (historical_commits_scanned, historical_path_events) =
+        history::reconstruct(&repo, &history_output)?;
+
     let generated_unix_time = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(io::Error::other)?
@@ -403,8 +410,12 @@ fn run() -> io::Result<()> {
         "ordered_sha256_inventory_fingerprint": blob_inventory_fingerprint,
         "inventory_fingerprint_order": "Git cat-file --batch-all-objects enumeration order",
         "sha256_scope": "raw blob contents; independent of Git object ID format",
-        "path_history_reconstruction": "NOT_YET_IMPLEMENTED",
-        "manifest_classification": "NOT_YET_IMPLEMENTED",
+        "path_history_reconstruction": "STREAMED_NDJSON_EVENTS",
+        "historical_commits_scanned": historical_commits_scanned,
+        "historical_path_events": historical_path_events,
+        "historical_path_events_file": history_output,
+        "manifest_classification": "NOT_POSSIBLE_WITHOUT_INDEPENDENT_BASELINE_MANIFEST",
+        "unexplained_loss_assessment": "NOT_POSSIBLE_WITHOUT_BASELINE_INVENTORY",
         "available_object_database_scan_complete": true,
         "full_historical_reconstruction_complete": false
     });
