@@ -519,11 +519,12 @@ def main() -> int:
     print(json.dumps({
         "status": "PASS" if (
             report["scan_complete"] and report["manifest_unchanged"]
-            and report["fsck_exit_code"] == 0
+            and report["history_complete"] and report["fsck_exit_code"] == 0
         ) else "FAIL",
         "head": report["head"],
         "baseline_head": report["baseline_head"],
         "detached_head": report["detached_head"],
+        "history_complete": report["history_complete"],
         "objects": report["git_objects_total"],
         "commits": report["git_commits_scanned"],
         "blobs": report["git_blobs_scanned"],
@@ -533,6 +534,7 @@ def main() -> int:
     return 0 if (
         report["scan_complete"]
         and report["manifest_unchanged"]
+        and report["history_complete"]
         and report["fsck_exit_code"] == 0
     ) else 1
 
