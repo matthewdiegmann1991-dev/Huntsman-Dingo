@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib.util
 import json
 import socket
 import sys
@@ -8,8 +9,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-import validate_geoint_endpoints as target
+validator_path = Path(__file__).resolve().parents[1] / "scripts" / "validate-geoint-endpoints.py"
+spec = importlib.util.spec_from_file_location("validate_geoint_endpoints", validator_path)
+if spec is None or spec.loader is None:
+    raise RuntimeError("could not load GEOINT endpoint validator")
+target = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(target)
 
 
 class GeoIntEndpointPolicyTests(unittest.TestCase):
@@ -62,8 +67,8 @@ class GeoIntEndpointPolicyTests(unittest.TestCase):
         )
         with patch.object(target, "resolve_public_ips", return_value=("1.1.1.1",)):
             config, probes = target.validate_registry(registry)
-        self.assertEqual(len(config["endpoints"]), 58)
-        self.assertEqual(len(probes), 51)
+        self.assertEqual(len(config["endpoints"]), 62)
+        self.assertEqual(len(probes), 56)
         self.assertTrue(all(row[5] in target.ALLOWED_HOSTS for row in probes))
 
     def test_policy_rejects_private_targets(self):

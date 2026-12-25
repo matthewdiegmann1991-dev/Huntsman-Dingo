@@ -71,15 +71,18 @@ The Rust module tests catalogue completeness, unique identifiers, HTTPS discover
 
 ## Configured service endpoints
 
-The machine-readable endpoint registry is `config/geoint/endpoints.json`. It contains 58 entries:
+The machine-readable endpoint registry is `config/geoint/endpoints.json`. It contains 62 entries (56 public service endpoints enabled for metadata health checks and 6 catalogue-only or access-restricted entries):
 - 17 ASGS Edition 4 (2026) ArcGIS MapServer endpoints listed by ABS.
 - 16 ASGS Edition 3 (2021) historical ArcGIS MapServer endpoints.
-- Queensland QSCF FeatureServer, QSCF Foundation MapServer, mining permits MapServer/WMS, and Geological Survey WMS/WFS.
+- Queensland QSCF LPPF FeatureServer and MapServer, QSCF Foundation FeatureServer and MapServer, current QSCF time-aware MapServer, legacy DCDB time-aware FeatureServer, mining permits MapServer/WMS, and Geological Survey WMS/WFS.
 - National Composite Gazetteer ArcGIS REST, WMS and WFS services.
 - Digital Earth Australia WMS, WMTS and WCS services.
-- Geoscience Australia basemap, topographic index, surface geology, critical minerals, SRTM DEM and geophysical grid services.
+- Geoscience Australia basemap, topographic index, surface geology, critical minerals, SRTM DEM, 5 m LiDAR-derived DEM and geophysical grid services.
 - Catalogue-only records for G-NAF, ELVIS, historical aerial imagery, QSpatial and Queensland Globe; these are deliberately not represented as live APIs.
 - Queensland SISP imagery is disabled pending access/terms confirmation.
+- Queensland's current QSCF time-aware MapServer reports a time extent beginning 1997-07-01 and `hasLiveData: false`; the future end bound in metadata is not proof of future observations.
+- The legacy DCDB time-aware FeatureServer contains parcel history from August 1997 to the current state. Its dates describe editing activity, not legal registration dates. Treat it as a distinct legacy source, not a substitute for QSCF.
+- QSCF is authoritative for graphical parcel representation, not legal boundary evidence; cadastral survey plans and title records remain the relevant legal references.
 
 The API route `GET /api/geoint/endpoints` and CLI command `geoint-endpoints` expose the same embedded registry. Endpoint probes are opt-in and are run with `scripts/verify-geoint-endpoints.sh`; they use HTTPS GET requests, TLS verification, bounded timeouts and no credentials. A successful HTTP response is not sufficient by itself: ArcGIS JSON and OGC XML response content is also checked.
 
@@ -93,3 +96,15 @@ bash scripts/verify-geoint-endpoints.sh
 
 Requirements: `curl`, `jq`, Bash. The script does not download datasets or query personal records. It checks public service metadata/capabilities only. Run it on the intended Termux device to establish mobile-network reachability; a hosted CI runner cannot prove the phone's DNS, carrier or TLS path.
 
+
+### Key verified service URLs
+
+- Queensland QSCF LPPF FeatureServer: https://spatial-gis.information.qld.gov.au/arcgis/rest/services/PlanningCadastre/QSCF_LandParcelPropertyFramework/FeatureServer
+- Queensland QSCF LPPF MapServer: https://spatial-gis.information.qld.gov.au/arcgis/rest/services/PlanningCadastre/QSCF_LandParcelPropertyFramework/MapServer
+- Queensland QSCF LPPF Time-Aware MapServer: https://spatial-gis.information.qld.gov.au/arcgis/rest/services/PlanningCadastre/QSCF_LandParcelPropertyFramework_TimeAware/MapServer
+- Queensland legacy DCDB Time-Aware FeatureServer: https://spatial-gis.information.qld.gov.au/arcgis/rest/services/PlanningCadastre/LandParcelPropertyFramework_TimeAware/FeatureServer
+- Queensland QSCF Foundation FeatureServer: https://spatial-gis.information.qld.gov.au/arcgis/rest/services/Basemaps/QSCF_FoundationData/FeatureServer
+- Queensland QSCF Foundation MapServer: https://spatial-gis.information.qld.gov.au/arcgis/rest/services/Basemaps/QSCF_FoundationData/MapServer
+- Geoscience Australia 5 m LiDAR-derived DEM service: https://services.ga.gov.au/gis/rest/services/DEM_LiDAR_5m_2025/MapServer
+
+The 5 m DEM is derived from 236 LiDAR surveys acquired between 2001 and 2015, covering more than 245,000 km². The service suffix 2025 is not a claim that all source observations were acquired in 2025.

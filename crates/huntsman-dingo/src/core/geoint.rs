@@ -414,7 +414,7 @@ mod tests {
     fn endpoint_registry_is_valid_and_has_expected_coverage() {
         let count = validate_endpoint_registry();
         assert!(count.is_ok());
-        assert!(count.unwrap_or_default() >= 50);
+        assert!(count.unwrap_or_default() >= 60);
         assert!(endpoints_json().contains("abs-asgs-2026-sa1"));
         assert!(endpoints_json().contains("qld-qscf-feature"));
         assert!(endpoints_json().contains("dea-ows-wcs"));

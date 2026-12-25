@@ -46,6 +46,8 @@ jobs:
           set -euo pipefail
           jq -e '.schema_version == 1 and (.endpoints | length >= 50) and ([.endpoints[].id] | length == (unique | length)) and all(.endpoints[]; (.url | startswith("https://")) and ((.enabled == false) or (.healthcheck_url | type == "string")))' config/geoint/endpoints.json
           bash -n scripts/verify-geoint-endpoints.sh
+      - name: GEOINT endpoint policy tests
+        run: python3 -m unittest discover -s tests -p 'test_geoint_endpoints.py'
       - name: Formatting
         run: cargo fmt --all -- --check
       - name: Locked metadata
