@@ -2,7 +2,7 @@ name: Rust source checks
 
 on:
   push:
-    branches: [main]
+    branches: [main, "refactor/wigle-integration-*"]
   pull_request:
     branches: [main]
   workflow_dispatch:
