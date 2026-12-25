@@ -42,3 +42,17 @@ The derived observation schema keeps the original BSSID text and a separate cano
 The derived observation schema records `address_kind` (`wifi`, `bluetooth`, or unknown) when the source table or explicit source type identifies the radio technology. It also records the IEEE 802 MAC address-bit classification in `mac_address_scope`: multicast/group, locally administered unicast, or universally administered unicast candidate. A locally administered bit is evidence of local administration only; it does **not** prove that an address was randomised, identify a device, or establish ownership.
 
 `observation_fingerprints` stores SHA-256 fingerprints for records with a valid 48-bit address and an explicit source timestamp. The fingerprint includes address, inferred radio kind, SSID, frequency, RSSI, coordinates and the unmodified timestamp. It links matching records across source files without merging, deleting, or suppressing the original observations. This is exact-field matching, not fuzzy deduplication; changes in any included field can prevent a match. Raw source records remain authoritative.
+
+
+## BLE evidence and temporal cross-export correlation
+
+Bluetooth-classified records are additionally copied into the derived `ble_observations` table. The row retains source SHA-256, source record key, raw and normalized address, address-bit scope, raw timestamp, separately qualified UTC timestamp, RSSI, transmit power, service UUIDs, manufacturer data, local name and raw JSON. The original `source_rows` and `observations` remain intact. This is an evidence index, not a claim that every source format's BLE schema is fully understood.
+
+Cross-source matches are stored in `observation_matches` and never collapse source records:
+
+- **confirmed** means the canonical fingerprint is identical. It is an exact data match, not proof that the physical transmitter is the same device.
+- **candidate** means the normalized address and radio classification agree and both records have parseable explicit UTC timestamps within 120 seconds, but their canonical fingerprints differ. Human review is required.
+- Records without valid normalized addresses, recognized radio type, or explicit parseable UTC timestamps are not time-correlated. Naive timestamps are not silently treated as UTC.
+- RSSI, local name and manufacturer data remain evidence fields; RSSI differences do not silently discard observations.
+
+The temporal SQL uses SQLite's ISO-8601 timestamp parser. Timestamp strings that SQLite cannot parse remain preserved as raw evidence but do not produce temporal matches. MAC address scope is a bit-level classification only; it cannot establish MAC randomisation, hardware identity, ownership or physical-device continuity.
