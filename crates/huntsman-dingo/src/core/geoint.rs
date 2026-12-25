@@ -246,6 +246,8 @@ pub fn endpoints_json() -> &'static str {
 
 const ALLOWED_ENDPOINT_HOSTS: &[&str] = &[
     "data.gov.au",
+    "data.gnss.ga.gov.au",
+    "metadata.gnss.ga.gov.au",
     "ecat.ga.gov.au",
     "explorer.dea.ga.gov.au",
     "linkeddata.pid.geoscience.gov.au",
@@ -365,7 +367,7 @@ fn validate_endpoint_registry_json(raw: &str) -> Result<usize, &'static str> {
                 .get("healthcheck_kind")
                 .and_then(serde_json::Value::as_str)
                 .ok_or("health-check kind is missing")?;
-            if !matches!(kind, "arcgis-json" | "arcgis-directory-json" | "ogc-xml" | "ckan-json" | "stac-json" | "ogc-api-json" | "geonetwork-json") {
+            if !matches!(kind, "arcgis-json" | "arcgis-directory-json" | "ogc-xml" | "ckan-json" | "stac-json" | "ogc-api-json" | "geonetwork-json" | "gnss-json") {
                 return Err("health-check kind is not supported");
             }
         }
