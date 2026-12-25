@@ -145,7 +145,7 @@ fn number(row: &BTreeMap<String,String>, names: &[&str]) -> Option<f64> {
 fn utc_candidate(raw: Option<&str>) -> Option<String> {
     let s = raw?.trim();
     if s.is_empty() { None }
-    else if s.ends_with('Z') || s.ends_with('z') || s.contains('+') || s.rfind('-').is_some_and(|i| i > 10) { Some(s.to_string()) }
+    else if s.ends_with('Z') || s.ends_with('z') { Some(s.to_string()) }
     else if s.len() == 19 && s.as_bytes().get(10) == Some(&b' ') { Some(format!("{}Z",s.replace(' ',"T"))) }
     else { None }
 }
@@ -395,7 +395,7 @@ mod tests{
             "CREATE TABLE network(bssid TEXT PRIMARY KEY, ssid TEXT, frequency INTEGER, capabilities TEXT, rcois TEXT, mfgrid INTEGER, type TEXT);
              CREATE TABLE location(_id INTEGER PRIMARY KEY, bssid TEXT, level INTEGER, lat REAL, lon REAL, altitude REAL, accuracy REAL, time INTEGER, external INTEGER, mfgrid INTEGER);
              CREATE TABLE route(_id INTEGER PRIMARY KEY, run_id INTEGER, wifi_visible INTEGER, cell_visible INTEGER, bt_visible INTEGER, lat REAL, lon REAL, altitude REAL, accuracy REAL, time INTEGER);
-             INSERT INTO network VALUES('aa:bb:cc:dd:ee:ff','Fixture AP',2437,'[WPA2-PSK]','',0,'WIFI');
+             INSERT INTO network VALUES('AA-BB-CC-DD-EE-FF','Fixture AP',2437,'[WPA2-PSK]','',0,'WIFI');
              INSERT INTO location VALUES(1,'aa:bb:cc:dd:ee:ff',-63,-27.4,153.0,22.0,4.5,1798333323,0,0);
              INSERT INTO route VALUES(1,7,2,0,0,-27.4,153.0,22.0,4.5,1798333323);"
         ).expect("populate source fixture");
@@ -406,13 +406,14 @@ mod tests{
         assert_eq!(stats.tables, 3);
         assert_eq!(stats.rows, 3);
         assert_eq!(stats.routes, 1);
-        let observation: (String, f64, f64) = derived.query_row(
-            "SELECT ssid, rssi_dbm, latitude FROM observations WHERE source_table='location'",
-            [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        let observation: (String, f64, f64, String) = derived.query_row(
+            "SELECT ssid, rssi_dbm, latitude, bssid_normalized FROM observations WHERE source_table='location'",
+            [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
         ).expect("joined location observation");
         assert_eq!(observation.0, "Fixture AP");
         assert!((observation.1 + 63.0).abs() < 0.000001);
         assert!((observation.2 + 27.4).abs() < 0.000001);
+        assert_eq!(observation.3, "aa:bb:cc:dd:ee:ff");
         let route_count: i64 = derived.query_row("SELECT COUNT(*) FROM routes", [], |row| row.get(0)).expect("route count");
         assert_eq!(route_count, 1);
         drop(derived);
