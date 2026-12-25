@@ -215,6 +215,8 @@ fn parse_commit_diff(
         "--root",
         "-r",
         "--raw",
+        "--no-ext-diff",
+        "--no-textconv",
         "-z",
         "--no-commit-id",
         "-M",
@@ -389,7 +391,7 @@ pub fn reconstruct(repo: &Path, destination: &Path) -> io::Result<(u64, u64)> {
                 .ok_or_else(|| io::Error::other("commit count overflow"))?;
         }
         drop(commits);
-        commits_child.wait("git rev-list")?;
+        commits_child.wait("git log")?;
         blobs.finish()?;
         file.sync_all()?;
         fs::hard_link(&temp, destination)?;
