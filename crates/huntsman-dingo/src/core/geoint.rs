@@ -7,13 +7,15 @@
 //! accuracy must be captured at ingestion time; catalogue inclusion is not
 //! evidence that a particular layer is current or fit for a specific purpose.
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Jurisdiction {
     Australia,
     Queensland,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum DataTheme {
     Foundation,
     StatisticalBoundaries,
@@ -24,7 +26,7 @@ pub enum DataTheme {
     HistoricalImagery,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub struct DatasetSource {
     pub id: &'static str,
     pub name: &'static str,
@@ -228,6 +230,11 @@ pub fn validate_lon_lat(longitude: f64, latitude: f64) -> Result<(), &'static st
         return Err("latitude must be finite and within -90..=90");
     }
     Ok(())
+}
+
+/// Serialises the curated discovery catalogue for local read-only interfaces.
+pub fn catalogue_json() -> Result<String, serde_json::Error> {
+    serde_json::to_string(DATASET_SOURCES)
 }
 
 pub fn find_source(id: &str) -> Option<&'static DatasetSource> {

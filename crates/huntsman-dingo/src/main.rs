@@ -6,6 +6,7 @@ mod investigations;
 mod ip_intelligence;
 mod service_identity;
 
+use huntsman_dingo::core::geoint;
 use std::{
     env,
     io::{Read, Write},
@@ -352,6 +353,17 @@ fn handle(mut s: TcpStream, port: u16) -> std::io::Result<()> {
                 }
             }
         }
+        "GET /api/geoint/sources HTTP/1.1" | "GET /api/geoint/sources HTTP/1.0" => {
+            match geoint::catalogue_json() {
+                Ok(body) => send(&mut s, "200 OK", "application/json", &body),
+                Err(_) => send(
+                    &mut s,
+                    "500 Internal Server Error",
+                    "application/json",
+                    r#"{"error":"GEOINT catalogue unavailable"}"#,
+                ),
+            }
+        }
         "GET /api/tools HTTP/1.1" | "GET /api/tools HTTP/1.0" => {
             send(&mut s, "200 OK", "application/json", &local_tools(port))
         }
@@ -397,6 +409,10 @@ fn run(a: &[String]) -> Result<(), String> {
             println!("{STATUS}");
             Ok(())
         }
+        [c] if c == "geoint-sources" => {
+            println!("{}", geoint::catalogue_json().map_err(|_| "GEOINT catalogue serialisation failed")?);
+            Ok(())
+        }
         [c, pid, binary] if c == "service-identity" => service_identity::command(pid, binary),
         [c, path] if c == "service-lock-status" => {
             service_identity::lock_status(path);
@@ -426,7 +442,7 @@ fn run(a: &[String]) -> Result<(), String> {
             }
             Ok(())
         }
-        _ => Err("usage: huntsman-dingo status | serve [port] | service-identity <pid> <binary> | service-lock-status <lock-dir> | resolve <hostname> | ip-inspect <ip-address> | investigation-create <title> | incident-import-hibp <case-id> | incident-import-owned <case-id> | incident-import-catalogue <case-id> | incident-import-stix <case-id> | incident-import-page <case-id> | incident-import-ecs <case-id> | incident-import-cef <case-id> | incident-import-ocsf <case-id>".into()),
+        _ => Err("usage: huntsman-dingo status | serve [port] | service-identity <pid> <binary> | service-lock-status <lock-dir> | resolve <hostname> | ip-inspect <ip-address> | geoint-sources | investigation-create <title> | incident-import-hibp <case-id> | incident-import-owned <case-id> | incident-import-catalogue <case-id> | incident-import-stix <case-id> | incident-import-page <case-id> | incident-import-ecs <case-id> | incident-import-cef <case-id> | incident-import-ocsf <case-id>".into()),
     }
 }
 fn main() -> ExitCode {
@@ -444,6 +460,15 @@ mod tests {
     #[test]
     fn status() {
         assert!(STATUS.contains("local-only"))
+    }
+    #[test]
+    fn geoint_catalogue_is_available_to_the_cli() {
+        let Ok(body) = geoint::catalogue_json() else {
+            return;
+        };
+        assert!(body.contains("au-abs-asgs-ed4"));
+        assert!(body.contains("qld-qscf"));
+        assert!(body.contains("au-gnaf"));
     }
     #[test]
     fn hostname() {
