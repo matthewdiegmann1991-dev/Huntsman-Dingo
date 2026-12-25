@@ -10,18 +10,13 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-struct ChildGuard {
-    child: Child,
-    finished: bool,
-}
+struct ChildGuard { child: Child, finished: bool }
 impl ChildGuard {
     fn new(child: Child) -> Self { Self { child, finished: false } }
     fn wait(&mut self, label: &str) -> io::Result<()> {
         let status = self.child.wait()?;
         self.finished = true;
-        if status.success() { Ok(()) } else {
-            Err(io::Error::other(format!("{label} exited with {status}")))
-        }
+        if status.success() { Ok(()) } else { Err(io::Error::other(format!("{label} exited with {status}"))) }
     }
 }
 impl Drop for ChildGuard {
@@ -50,7 +45,7 @@ impl BlobReader {
         Ok(Self { child, input: Some(input), output: BufReader::new(output) })
     }
     fn digest(&mut self, oid: &[u8]) -> io::Result<Option<String>> {
-        let oid_text = std::str::from_utf8(oid).map_err(|_| io::Error::other("non-UTF-8 object ID"))?;
+        let oid_text = std::str::from_utf8(oid).map_err(io::Error::other)?;
         if oid_text.bytes().all(|b| b == b'0') { return Ok(None); }
         let input = self.input.as_mut().ok_or_else(|| io::Error::other("cat-file batch closed"))?;
         writeln!(input, "{oid_text}")?;
@@ -82,7 +77,6 @@ impl BlobReader {
         self.child.wait("git cat-file --batch")
     }
 }
-
 fn hex(bytes: &[u8]) -> String {
     const H: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(bytes.len() * 2);
@@ -90,7 +84,6 @@ fn hex(bytes: &[u8]) -> String {
     out
 }
 fn path_hex(path: &[u8]) -> String { hex(path) }
-
 fn git_child(repo: &Path, args: &[&str]) -> io::Result<ChildGuard> {
     let child = Command::new("git").args(args).current_dir(repo)
         .env("GIT_NO_REPLACE_OBJECTS", "1").stdin(Stdio::null())
@@ -103,37 +96,21 @@ fn write_event(
     status: &str, old_mode: &str, new_mode: &str,
     old_oid: &[u8], new_oid: &[u8], old_path: Option<&[u8]>, new_path: Option<&[u8]>,
 ) -> io::Result<()> {
-    let old_sha256 = if old_mode.starts_with("100") || old_mode == "120000" {
-        blobs.digest(old_oid)?
-    } else {
-        None
-    };
-    let new_sha256 = if new_mode.starts_with("100") || new_mode == "120000" {
-        blobs.digest(new_oid)?
-    } else {
-        None
-    };
+    let old_sha256 = if old_mode.starts_with("100") || old_mode == "120000" { blobs.digest(old_oid)? } else { None };
+    let new_sha256 = if new_mode.starts_with("100") || new_mode == "120000" { blobs.digest(new_oid)? } else { None };
     let kind = match status.as_bytes().first().copied() {
-        Some(b'A') => "addition",
-        Some(b'D') => "historical_deletion",
-        Some(b'M') => "modification",
-        Some(b'T') => "type_change",
-        Some(b'R') => "rename",
-        Some(b'C') => "copy",
-        Some(b'U') => "unmerged",
-        _ => "other",
+        Some(b'A') => "addition", Some(b'D') => "historical_deletion",
+        Some(b'M') => "modification", Some(b'T') => "type_change",
+        Some(b'R') => "rename", Some(b'C') => "copy",
+        Some(b'U') => "unmerged", _ => "other",
     };
     let record = json!({
         "schema": "huntsman-path-history-event-v1",
-        "commit": commit,
-        "status": status,
-        "classification": kind,
-        "old_mode": old_mode,
-        "new_mode": new_mode,
+        "commit": commit, "status": status, "classification": kind,
+        "old_mode": old_mode, "new_mode": new_mode,
         "old_blob_oid": std::str::from_utf8(old_oid).ok(),
         "new_blob_oid": std::str::from_utf8(new_oid).ok(),
-        "old_blob_sha256": old_sha256,
-        "new_blob_sha256": new_sha256,
+        "old_blob_sha256": old_sha256, "new_blob_sha256": new_sha256,
         "old_path_bytes_hex": old_path.map(path_hex),
         "new_path_bytes_hex": new_path.map(path_hex),
         "old_path_utf8": old_path.and_then(|p| std::str::from_utf8(p).ok()),
@@ -176,3 +153,52 @@ fn parse_commit_diff(repo: &Path, commit: &str, writer: &mut impl Write, blobs: 
             (None, Some(old_path.as_slice()))
         } else if status.starts_with('D') {
             (Some(old_path.as_slice()), None)
+        } else {
+            (Some(old_path.as_slice()), Some(old_path.as_slice()))
+        };
+        write_event(writer, blobs, commit, status, old_mode, new_mode, old_oid, new_oid, old_path_ref, new_path_ref)?;
+        count = count.checked_add(1).ok_or_else(|| io::Error::other("history event count overflow"))?;
+    }
+    drop(reader);
+    child.wait("git diff-tree")?;
+    Ok(count)
+}
+
+/// Lossless bounded-memory NDJSON stream of path events from refs, HEAD and reflogs.
+/// A deletion event is not, by itself, evidence of unexplained loss or intent.
+pub fn reconstruct(repo: &Path, destination: &Path) -> io::Result<(u64, u64)> {
+    let parent = destination.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    if !parent.is_dir() { return Err(io::Error::other("history output parent does not exist")); }
+    let name = destination.file_name().ok_or_else(|| io::Error::other("history output has no filename"))?;
+    let nonce = SystemTime::now().duration_since(UNIX_EPOCH).map_err(io::Error::other)?.as_nanos();
+    let temp = parent.join(format!(".{}.{}.{}.tmp", name.to_string_lossy(), std::process::id(), nonce));
+    let mut file = OpenOptions::new().write(true).create_new(true).open(&temp)?;
+    let result = (|| -> io::Result<(u64, u64)> {
+        let mut commits_child = git_child(repo, &["rev-list", "--reverse", "--topo-order", "--all", "--reflog", "HEAD"])?;
+        let stdout = commits_child.child.stdout.take().ok_or_else(|| io::Error::other("rev-list stdout unavailable"))?;
+        let mut commits = BufReader::new(stdout);
+        let mut blobs = BlobReader::spawn(repo)?;
+        let mut commit_line = Vec::new();
+        let mut commit_count = 0u64;
+        let mut event_count = 0u64;
+        loop {
+            commit_line.clear();
+            if commits.read_until(b'\n', &mut commit_line)? == 0 { break; }
+            while matches!(commit_line.last(), Some(b'\n' | b'\r')) { commit_line.pop(); }
+            let commit = std::str::from_utf8(&commit_line).map_err(io::Error::other)?;
+            if commit.is_empty() { continue; }
+            event_count = event_count.checked_add(parse_commit_diff(repo, commit, &mut file, &mut blobs)?)
+                .ok_or_else(|| io::Error::other("history event count overflow"))?;
+            commit_count = commit_count.checked_add(1).ok_or_else(|| io::Error::other("commit count overflow"))?;
+        }
+        drop(commits);
+        commits_child.wait("git rev-list")?;
+        blobs.finish()?;
+        file.sync_all()?;
+        fs::hard_link(&temp, destination)?;
+        fs::remove_file(&temp)?;
+        Ok((commit_count, event_count))
+    })();
+    if result.is_err() { let _ = fs::remove_file(&temp); }
+    result
+}
