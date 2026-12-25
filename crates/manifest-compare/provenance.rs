@@ -2,6 +2,8 @@
 
 #[path = "provenance_history.rs"]
 mod history;
+#[path = "provenance_manifest.rs"]
+mod manifest;
 
 use std::{
     collections::BTreeMap,
@@ -310,8 +312,9 @@ fn git_output(repo: &Path, args: &[&str]) -> io::Result<String> {
         .map_err(|_| io::Error::other("git returned non-UTF-8 metadata"))
 }
 
-fn parse_args() -> io::Result<(PathBuf, PathBuf)> {
+fn parse_args() -> io::Result<(PathBuf, PathBuf, PathBuf)> {
     let mut repo = PathBuf::from(".");
+    let mut manifest = PathBuf::from("PROVENANCE.json");
     let mut output = None;
     let mut args = env::args_os().skip(1);
     while let Some(arg) = args.next() {
@@ -322,6 +325,12 @@ fn parse_args() -> io::Result<(PathBuf, PathBuf)> {
                     .map(PathBuf::from)
                     .ok_or_else(|| io::Error::other("--repo requires a path"))?;
             }
+            Some("--manifest") => {
+                manifest = args
+                    .next()
+                    .map(PathBuf::from)
+                    .ok_or_else(|| io::Error::other("--manifest requires a path"))?;
+            }
             Some("--output") => {
                 output = Some(
                     args.next()
@@ -330,7 +339,7 @@ fn parse_args() -> io::Result<(PathBuf, PathBuf)> {
                 );
             }
             Some("--help") | Some("-h") => {
-                println!("provenance-audit --repo PATH --output NEW_REPORT.json");
+                println!("provenance-audit --repo PATH --manifest PROVENANCE.json --output NEW_REPORT.json");
                 std::process::exit(0);
             }
             _ => return Err(io::Error::other("unknown argument; use --help")),
@@ -338,12 +347,13 @@ fn parse_args() -> io::Result<(PathBuf, PathBuf)> {
     }
     Ok((
         repo,
+        manifest,
         output.ok_or_else(|| io::Error::other("--output is required"))?,
     ))
 }
 
 fn run() -> io::Result<()> {
-    let (repo, output) = parse_args()?;
+    let (repo, manifest_path, output) = parse_args()?;
     let repo = repo.canonicalize()?;
     if !repo.is_dir() {
         return Err(io::Error::other("repository path is not a directory"));
@@ -385,6 +395,13 @@ fn run() -> io::Result<()> {
     let (historical_commits_scanned, historical_path_events) =
         history::reconstruct(&repo, &history_output)?;
 
+    let manifest_path = if manifest_path.is_absolute() {
+        manifest_path
+    } else {
+        repo.join(manifest_path)
+    };
+    let manifest_assessment = manifest::audit(&repo, &manifest_path, &history_output)?;
+
     let generated_unix_time = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(io::Error::other)?
@@ -414,8 +431,9 @@ fn run() -> io::Result<()> {
         "historical_commits_scanned": historical_commits_scanned,
         "historical_path_events": historical_path_events,
         "historical_path_events_file": history_output,
-        "manifest_classification": "NOT_POSSIBLE_WITHOUT_INDEPENDENT_BASELINE_MANIFEST",
-        "unexplained_loss_assessment": "NOT_POSSIBLE_WITHOUT_BASELINE_INVENTORY",
+        "manifest_classification": "INDEPENDENT_INVENTORIES_ASSESSED",
+        "unexplained_loss_assessment": "CANDIDATES_REPORTED_WITH_RENAME_LINEAGE",
+        "manifest_assessment": manifest_assessment,
         "available_object_database_scan_complete": true,
         "full_historical_reconstruction_complete": false
     });
