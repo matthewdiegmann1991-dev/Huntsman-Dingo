@@ -42,6 +42,12 @@ jobs:
           for f in scripts/*.sh; do bash -n "$f"; done
           ! grep -n 'staywatch' scripts/*.sh
 
+      - name: GEOINT endpoint policy tests
+        run: |
+          set -euo pipefail
+          python3 -m py_compile scripts/validate-geoint-endpoints.py tests/test_geoint_endpoints.py
+          python3 -m unittest discover -s tests -p 'test_geoint_endpoints.py' -v
+
       - name: Bootstrap source-status regression
         run: bash scripts/test-bootstrap-status.sh
 
