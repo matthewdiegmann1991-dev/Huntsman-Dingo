@@ -64,3 +64,36 @@ jobs:
           fi
           printf 'SOURCE_CHECK_SHA=%s\n' "$GITHUB_SHA"
           printf 'SOURCE_CHECK_PLATFORM=ubuntu-latest-not-android\n'
+
+  android-aarch64:
+    name: Android AArch64 cross-compile (not device execution)
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout exact revision
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Android SDK and NDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Install Rust Android target and NDK toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup target add aarch64-linux-android
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          test -n "$SDK_ROOT"
+          sdkmanager --sdk_root="$SDK_ROOT" --install "ndk;27.2.12479018"
+          echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
+      - name: Check and build provenance auditor for Android AArch64
+        shell: bash
+        run: |
+          set -euo pipefail
+          NDK_BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC_aarch64_linux_android="$NDK_BIN/aarch64-linux-android24-clang"
+          export AR_aarch64_linux_android="$NDK_BIN/llvm-ar"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK_BIN/aarch64-linux-android24-clang"
+          cargo check --locked -p manifest-compare --bin provenance-audit --target aarch64-linux-android
+          cargo build --locked --release -p manifest-compare --bin provenance-audit --target aarch64-linux-android

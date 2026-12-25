@@ -1,0 +1,336 @@
+#![forbid(unsafe_code)]
+
+use ring::digest::{Context, SHA256};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs::File,
+    io::{self, BufRead, BufReader, Read},
+    path::{Component, Path, PathBuf},
+};
+
+fn hex(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        out.push(char::from(DIGITS[(byte >> 4) as usize]));
+        out.push(char::from(DIGITS[(byte & 0x0f) as usize]));
+    }
+    out
+}
+
+fn hash_file(path: &Path) -> io::Result<String> {
+    let mut file = File::open(path)?;
+    let mut context = Context::new(&SHA256);
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        context.update(&buffer[..read]);
+    }
+    Ok(hex(context.finish().as_ref()))
+}
+
+fn safe_path(repo: &Path, raw: &str) -> io::Result<PathBuf> {
+    let relative = Path::new(raw);
+    if relative.as_os_str().is_empty()
+        || relative
+            .components()
+            .any(|part| !matches!(part, Component::Normal(_)))
+    {
+        return Err(io::Error::other(
+            "manifest path is not a safe relative path",
+        ));
+    }
+    let joined = repo.join(relative);
+    let canonical = joined.canonicalize()?;
+    if !canonical.starts_with(repo) {
+        return Err(io::Error::other(
+            "manifest path resolves outside repository",
+        ));
+    }
+    if !canonical.is_file() {
+        return Err(io::Error::other("manifest path is not a regular file"));
+    }
+    Ok(canonical)
+}
+
+fn string_array<'a>(value: Option<&'a Value>, label: &str) -> io::Result<&'a [Value]> {
+    value
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .ok_or_else(|| {
+            io::Error::other(format!("manifest field {label} is missing or not an array"))
+        })
+}
+
+struct RenameLineage {
+    current: BTreeMap<String, String>,
+    deleted: BTreeSet<String>,
+}
+
+fn read_rename_lineage(history: &Path, paths: &[String]) -> io::Result<RenameLineage> {
+    let mut current = BTreeMap::<String, String>::new();
+    let mut reverse = BTreeMap::<String, Vec<String>>::new();
+    let mut deleted = BTreeSet::new();
+    for path in paths {
+        current.entry(path.clone()).or_insert_with(|| path.clone());
+        reverse.entry(path.clone()).or_default().push(path.clone());
+    }
+    let file = File::open(history)?;
+    for line in BufReader::new(file).lines() {
+        let line = line?;
+        if line.is_empty() {
+            continue;
+        }
+        let event: Value = serde_json::from_str(&line).map_err(io::Error::other)?;
+        match event.get("classification").and_then(Value::as_str) {
+            Some("rename") => {
+                let Some(old) = event.get("old_path_utf8").and_then(Value::as_str) else {
+                    continue;
+                };
+                let Some(new) = event.get("new_path_utf8").and_then(Value::as_str) else {
+                    continue;
+                };
+                if let Some(origins) = reverse.remove(old) {
+                    for origin in &origins {
+                        current.insert(origin.clone(), new.to_owned());
+                    }
+                    reverse.entry(new.to_owned()).or_default().extend(origins);
+                }
+            }
+            Some("historical_deletion") => {
+                let Some(old) = event.get("old_path_utf8").and_then(Value::as_str) else {
+                    continue;
+                };
+                if let Some(origins) = reverse.remove(old) {
+                    deleted.extend(origins);
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(RenameLineage { current, deleted })
+}
+
+fn inventory_rows(
+    repo: &Path,
+    rows: &[Value],
+    declared_removed: &BTreeSet<String>,
+    lineage: &RenameLineage,
+) -> io::Result<Value> {
+    let mut entries = Vec::with_capacity(rows.len());
+    let mut counts = BTreeMap::<String, u64>::new();
+    for (index, row) in rows.iter().enumerate() {
+        let path = row
+            .get("path")
+            .and_then(Value::as_str)
+            .ok_or_else(|| io::Error::other(format!("inventory row {index} has no string path")))?;
+        let expected = row
+            .get("sha256")
+            .and_then(Value::as_str)
+            .ok_or_else(|| io::Error::other(format!("inventory row {index} has no SHA-256")))?;
+        if expected.len() != 64 || !expected.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(io::Error::other(format!(
+                "inventory row {index} has invalid SHA-256"
+            )));
+        }
+        let (actual_path, actual_hash, classification) = match safe_path(repo, path) {
+            Ok(file) => {
+                let actual = hash_file(&file)?;
+                let status = if actual.eq_ignore_ascii_case(expected) {
+                    "match"
+                } else {
+                    "content_changed"
+                };
+                (path.to_owned(), Some(actual), status)
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                if declared_removed.contains(path) {
+                    (path.to_owned(), None, "manifest_declared_removal")
+                } else if lineage.deleted.contains(path) {
+                    (path.to_owned(), None, "historical_deletion_observed")
+                } else if let Some(candidate) = lineage
+                    .current
+                    .get(path)
+                    .filter(|candidate| candidate.as_str() != path)
+                {
+                    match safe_path(repo, candidate) {
+                        Ok(file) => {
+                            let actual = hash_file(&file)?;
+                            let status = if actual.eq_ignore_ascii_case(expected) {
+                                "historically_renamed_match"
+                            } else {
+                                "historically_renamed_content_changed"
+                            };
+                            (candidate.clone(), Some(actual), status)
+                        }
+                        Err(_) => (path.to_owned(), None, "unexplained_loss_candidate"),
+                    }
+                } else {
+                    (path.to_owned(), None, "unexplained_loss_candidate")
+                }
+            }
+            Err(error)
+                if error.to_string().contains("safe relative path")
+                    || error.to_string().contains("outside repository") =>
+            {
+                (path.to_owned(), None, "invalid_or_unsafe_path")
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotADirectory => {
+                (path.to_owned(), None, "missing_or_not_a_file")
+            }
+            Err(error) => return Err(error),
+        };
+        let count = counts.entry(classification.to_owned()).or_default();
+        *count = count
+            .checked_add(1)
+            .ok_or_else(|| io::Error::other("inventory classification count overflow"))?;
+        entries.push(json!({
+            "path": path,
+            "resolved_current_path": actual_path,
+            "expected_sha256": expected.to_ascii_lowercase(),
+            "actual_sha256": actual_hash,
+            "classification": classification
+        }));
+    }
+    Ok(json!({
+        "declared_count": rows.len(),
+        "classification_counts": counts,
+        "entries": entries
+    }))
+}
+
+/// Compares the original and derived inventories separately. The manifest is
+/// bounded to 16 MiB; file content hashing is streamed in 64 KiB blocks.
+pub fn audit(repo: &Path, manifest: &Path, history: &Path) -> io::Result<Value> {
+    let metadata = manifest.metadata()?;
+    if metadata.len() > 16 * 1024 * 1024 {
+        return Err(io::Error::other("provenance manifest exceeds 16 MiB"));
+    }
+    let bytes = std::fs::read(manifest)?;
+    let root: Value = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+    let original = string_array(root.get("files"), "files")?;
+    let derived = string_array(
+        root.get("derived_workspace")
+            .and_then(|v| v.get("current_file_hashes")),
+        "derived_workspace.current_file_hashes",
+    )?;
+    let removed_values = root
+        .get("derived_workspace")
+        .and_then(|v| v.get("removed_lockfiles"));
+    let removed = match removed_values {
+        Some(value) => string_array(Some(value), "derived_workspace.removed_lockfiles")?
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect::<BTreeSet<_>>(),
+        None => BTreeSet::new(),
+    };
+    let mut paths = Vec::new();
+    for row in original.iter().chain(derived.iter()) {
+        if let Some(path) = row.get("path").and_then(Value::as_str) {
+            paths.push(path.to_owned());
+        }
+    }
+    let lineage = read_rename_lineage(history, &paths)?;
+    let original_result = inventory_rows(repo, original, &removed, &lineage)?;
+    let derived_result = inventory_rows(repo, derived, &removed, &lineage)?;
+    Ok(json!({
+        "manifest": manifest.display().to_string(),
+        "original_inventory": original_result,
+        "derived_inventory": derived_result,
+        "declared_removed_lockfiles": removed,
+        "removal_semantics": "manifest_declared_removal_is_explicit_metadata_not_proof_of_intent",
+        "loss_semantics": "unexplained_loss_candidate_is_unresolved_until rename lineage and independent source evidence are exhausted",
+        "inventories_assessed_independently": true
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn original_and_derived_inventories_remain_independent() -> io::Result<()> {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(io::Error::other)?
+            .as_nanos();
+        let root =
+            std::env::temp_dir().join(format!("huntsman-manifest-{}-{nonce}", std::process::id()));
+        let repo = root.join("repo");
+        std::fs::create_dir_all(&repo)?;
+        let result = (|| -> io::Result<()> {
+            std::fs::write(repo.join("original.txt"), b"original bytes\n")?;
+            std::fs::write(repo.join("derived.txt"), b"derived bytes\n")?;
+            let original_hash = hash_file(&repo.join("original.txt"))?;
+            let derived_hash = hash_file(&repo.join("derived.txt"))?;
+            let manifest = root.join("PROVENANCE.json");
+            let value = json!({
+                "files": [
+                    {"path":"original.txt","sha256":original_hash},
+                    {"path":"removed.txt","sha256":"a".repeat(64)},
+                    {"path":"historical.txt","sha256":"c".repeat(64)},
+                    {"path":"unexplained.txt","sha256":"d".repeat(64)}
+                ],
+                "derived_workspace": {
+                    "current_file_hashes": [
+                        {"path":"derived.txt","sha256":derived_hash},
+                        {"path":"missing-derived.txt","sha256":"b".repeat(64)}
+                    ],
+                    "removed_lockfiles": ["removed.txt"]
+                }
+            });
+            std::fs::write(
+                &manifest,
+                serde_json::to_vec(&value).map_err(io::Error::other)?,
+            )?;
+            let history = root.join("history.jsonl");
+            std::fs::write(
+                &history,
+                b"{\"classification\":\"rename\",\"old_path_utf8\":\"historical.txt\",\"new_path_utf8\":\"renamed.txt\"}\n{\"classification\":\"historical_deletion\",\"old_path_utf8\":\"renamed.txt\"}\n",
+            )?;
+            let report = audit(&repo, &manifest, &history)?;
+            assert!(
+                report["inventories_assessed_independently"]
+                    .as_bool()
+                    .unwrap_or(false)
+            );
+            assert_eq!(report["original_inventory"]["declared_count"], 4);
+            assert_eq!(report["derived_inventory"]["declared_count"], 2);
+            assert_eq!(
+                report["original_inventory"]["entries"][0]["classification"],
+                "match"
+            );
+            assert_eq!(
+                report["original_inventory"]["entries"][1]["classification"],
+                "manifest_declared_removal"
+            );
+            assert_eq!(
+                report["original_inventory"]["entries"][2]["classification"],
+                "historical_deletion_observed"
+            );
+            assert_eq!(
+                report["original_inventory"]["entries"][3]["classification"],
+                "unexplained_loss_candidate"
+            );
+            assert_eq!(
+                report["derived_inventory"]["entries"][0]["classification"],
+                "match"
+            );
+            assert_eq!(
+                report["derived_inventory"]["entries"][1]["classification"],
+                "unexplained_loss_candidate"
+            );
+            Ok(())
+        })();
+        let cleanup = std::fs::remove_dir_all(&root);
+        result?;
+        cleanup?;
+        Ok(())
+    }
+}
