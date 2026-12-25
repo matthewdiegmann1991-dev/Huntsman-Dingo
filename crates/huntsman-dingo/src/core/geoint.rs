@@ -367,7 +367,17 @@ fn validate_endpoint_registry_json(raw: &str) -> Result<usize, &'static str> {
                 .get("healthcheck_kind")
                 .and_then(serde_json::Value::as_str)
                 .ok_or("health-check kind is missing")?;
-            if !matches!(kind, "arcgis-json" | "arcgis-directory-json" | "ogc-xml" | "ckan-json" | "stac-json" | "ogc-api-json" | "geonetwork-json" | "gnss-json") {
+            if !matches!(
+                kind,
+                "arcgis-json"
+                    | "arcgis-directory-json"
+                    | "ogc-xml"
+                    | "ckan-json"
+                    | "stac-json"
+                    | "ogc-api-json"
+                    | "geonetwork-json"
+                    | "gnss-json"
+            ) {
                 return Err("health-check kind is not supported");
             }
         }
@@ -434,8 +444,7 @@ mod tests {
     }
 
     #[test]
-    fn endpoint_registry_rejects_private_network_policy()
-    -> Result<(), Box<dyn std::error::Error>>
+    fn endpoint_registry_rejects_private_network_policy() -> Result<(), Box<dyn std::error::Error>>
     {
         let mut value: serde_json::Value = serde_json::from_str(ENDPOINTS_JSON)?;
         value["policy"]["allow_private_network_targets"] = serde_json::json!(true);
