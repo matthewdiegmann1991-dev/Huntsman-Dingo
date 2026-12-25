@@ -53,14 +53,19 @@ fn send(s: &mut TcpStream, code: &str, typ: &str, body: &str) -> std::io::Result
 }
 
 fn http_status(response: &[u8]) -> Option<u16> {
-    let line = response.split(|byte| *byte == b'\n').next()?;
-    let line = std::str::from_utf8(line).ok()?.trim_end_matches('\r');
-    let mut fields = line.split_ascii_whitespace();
-    let version = fields.next()?;
+    let line = response.split_inclusive(|byte| *byte == b'\n').next()?;
+    let line = std::str::from_utf8(line.strip_suffix(b"\r\n")?).ok()?;
+    let (version, rest) = line.split_once(' ')?;
     if version != "HTTP/1.1" && version != "HTTP/1.0" {
         return None;
     }
-    fields.next()?.parse().ok()
+    let code = rest.split(' ').next()?;
+    if code.len() != 3 || !code.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    code.parse::<u16>()
+        .ok()
+        .filter(|code| (100..=599).contains(code))
 }
 
 fn loopback_health(tool: &LocalTool) -> String {
