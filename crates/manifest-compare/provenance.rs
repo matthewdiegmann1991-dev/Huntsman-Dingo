@@ -407,7 +407,7 @@ fn run() -> io::Result<()> {
         "head": head,
         "objects": objects,
         "blobs": blobs,
-        "sha256_inventory_fingerprint": inventory_fingerprint,
+        "ordered_sha256_inventory_fingerprint": inventory_fingerprint,
         "shallow_repository": shallow,
         "report": output
     })).map_err(io::Error::other)?);
