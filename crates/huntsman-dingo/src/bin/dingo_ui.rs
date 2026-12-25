@@ -322,13 +322,15 @@ fn parse_request_line(raw: &str) -> Option<(&str, &str)> {
     Some((method, path))
 }
 
-// Accept only local authorities. HTTP/1.1 requires one Host header;
-// preserve HTTP/1.0 clients without Host, but reject foreign or duplicate values.
-fn valid_request_authority(raw: &str, port: u16) -> bool {
+// Accept only local authorities and body-free requests. HTTP/1.1 requires
+// one Host header; HTTP/1.0 may omit it. The read-only console does not
+// consume request bodies, so only one explicitly zero length is permitted.
+fn valid_request_headers(raw: &str, port: u16) -> bool {
     let Some((request_line, headers)) = raw.split_once("\r\n") else {
         return false;
     };
     let mut host = None;
+    let mut has_content_length = false;
     for line in headers.split("\r\n").take_while(|line| !line.is_empty()) {
         let Some((name, value)) = line.split_once(':') else {
             return false;
@@ -340,6 +342,16 @@ fn valid_request_authority(raw: &str, port: u16) -> bool {
             || value.bytes().any(|b| (b < 0x20 && b != b'\t') || b == 0x7f)
         {
             return false;
+        }
+        if name.eq_ignore_ascii_case("transfer-encoding") {
+            return false;
+        }
+        if name.eq_ignore_ascii_case("content-length") {
+            let length = value.trim_matches([' ', '\t']);
+            if has_content_length || length.is_empty() || !length.bytes().all(|b| b == b'0') {
+                return false;
+            }
+            has_content_length = true;
         }
         if name.eq_ignore_ascii_case("host")
             && host.replace(value.trim_matches([' ', '\t'])).is_some()
@@ -449,7 +461,7 @@ fn handle_client(mut stream: TcpStream) {
         Some((method, path))
             if stream
                 .local_addr()
-                .is_ok_and(|addr| valid_request_authority(&req, addr.port())) =>
+                .is_ok_and(|addr| valid_request_headers(&req, addr.port())) =>
         {
             let (code, reason, ctype, body, is_head) = route_request(method, path);
             write_response(&mut stream, code, reason, ctype, &body, is_head);
