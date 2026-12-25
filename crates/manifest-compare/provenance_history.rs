@@ -5,7 +5,7 @@ use serde_json::json;
 use std::{
     fs::{self, OpenOptions},
     io::{self, BufRead, BufReader, Read, Write},
-    path::{Path, PathBuf},
+    path::Path,
     process::{Child, Command, Stdio},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -103,8 +103,16 @@ fn write_event(
     status: &str, old_mode: &str, new_mode: &str,
     old_oid: &[u8], new_oid: &[u8], old_path: Option<&[u8]>, new_path: Option<&[u8]>,
 ) -> io::Result<()> {
-    let old_sha256 = blobs.digest(old_oid)?;
-    let new_sha256 = blobs.digest(new_oid)?;
+    let old_sha256 = if old_mode.starts_with("100") || old_mode == "120000" {
+        blobs.digest(old_oid)?
+    } else {
+        None
+    };
+    let new_sha256 = if new_mode.starts_with("100") || new_mode == "120000" {
+        blobs.digest(new_oid)?
+    } else {
+        None
+    };
     let kind = match status.as_bytes().first().copied() {
         Some(b'A') => "addition",
         Some(b'D') => "historical_deletion",
@@ -137,7 +145,7 @@ fn write_event(
 }
 
 fn parse_commit_diff(repo: &Path, commit: &str, writer: &mut impl Write, blobs: &mut BlobReader) -> io::Result<u64> {
-    let args = ["diff-tree", "--root", "-r", "--raw", "-z", "--no-commit-id", "-M", "-C", "-m", commit];
+    let args = ["diff-tree", "--root", "-r", "--raw", "-z", "--no-commit-id", "-M", "-C", "--find-copies-harder", "-m", commit];
     let mut child = git_child(repo, &args)?;
     let stdout = child.child.stdout.take().ok_or_else(|| io::Error::other("diff-tree stdout unavailable"))?;
     let mut reader = BufReader::new(stdout);
@@ -168,52 +176,3 @@ fn parse_commit_diff(repo: &Path, commit: &str, writer: &mut impl Write, blobs: 
             (None, Some(old_path.as_slice()))
         } else if status.starts_with('D') {
             (Some(old_path.as_slice()), None)
-        } else {
-            (Some(old_path.as_slice()), Some(old_path.as_slice()))
-        };
-        write_event(writer, blobs, commit, status, old_mode, new_mode, old_oid, new_oid, old_path_ref, new_path_ref)?;
-        count = count.checked_add(1).ok_or_else(|| io::Error::other("history event count overflow"))?;
-    }
-    drop(reader);
-    child.wait("git diff-tree")?;
-    Ok(count)
-}
-
-/// Writes a lossless, bounded-memory NDJSON event stream for commits reachable
-/// from refs, HEAD, or reflogs. Historical deletions are events, not loss claims.
-pub fn reconstruct(repo: &Path, destination: &Path) -> io::Result<(u64, u64)> {
-    let parent = destination.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    if !parent.is_dir() { return Err(io::Error::other("history output parent does not exist")); }
-    let name = destination.file_name().ok_or_else(|| io::Error::other("history output has no filename"))?;
-    let nonce = SystemTime::now().duration_since(UNIX_EPOCH).map_err(io::Error::other)?.as_nanos();
-    let temp = parent.join(format!(".{}.{}.{}.tmp", name.to_string_lossy(), std::process::id(), nonce));
-    let mut file = OpenOptions::new().write(true).create_new(true).open(&temp)?;
-    let result = (|| -> io::Result<(u64, u64)> {
-        let mut commits_child = git_child(repo, &["rev-list", "--reverse", "--topo-order", "--all", "--reflog", "HEAD"])?;
-        let stdout = commits_child.child.stdout.take().ok_or_else(|| io::Error::other("rev-list stdout unavailable"))?;
-        let mut commits = BufReader::new(stdout);
-        let mut blobs = BlobReader::spawn(repo)?;
-        let mut commit_line = Vec::new();
-        let mut commit_count = 0u64;
-        let mut event_count = 0u64;
-        loop {
-            commit_line.clear();
-            if commits.read_until(b'\n', &mut commit_line)? == 0 { break; }
-            while matches!(commit_line.last(), Some(b'\n' | b'\r')) { commit_line.pop(); }
-            let commit = std::str::from_utf8(&commit_line).map_err(io::Error::other)?;
-            if commit.is_empty() { continue; }
-            event_count = event_count.checked_add(parse_commit_diff(repo, commit, &mut file, &mut blobs)?)
-                .ok_or_else(|| io::Error::other("history event count overflow"))?;
-            commit_count = commit_count.checked_add(1).ok_or_else(|| io::Error::other("commit count overflow"))?;
-        }
-        drop(commits);
-        commits_child.wait("git rev-list")?;
-        blobs.finish()?;
-        file.sync_all()?;
-        fs::hard_link(&temp, destination)?;
-        fs::remove_file(&temp)?;
-        Ok((commit_count, event_count))
-    })();
-    if result.is_err() { let _ = fs::remove_file(&temp); }
-    result
-}
