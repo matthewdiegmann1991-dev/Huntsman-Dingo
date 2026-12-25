@@ -704,4 +704,29 @@ mod tests {
         Ok(())
     }
 
+
+    #[test]
+    fn ring_sha256_matches_independent_sha256sum() -> io::Result<()> {
+        let input = vec![b'Z'; 1_000_003];
+        let mut hasher = Sha256::new();
+        for chunk in input.chunks(8191) { hasher.update(chunk); }
+        let expected = hex(&hasher.finalize());
+        let mut child = Command::new("sha256sum")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        child.stdin.take().ok_or_else(|| io::Error::other("sha256sum stdin unavailable"))?
+            .write_all(&input)?;
+        let output = child.wait_with_output()?;
+        if !output.status.success() { return Err(io::Error::other("sha256sum failed")); }
+        let independent = std::str::from_utf8(&output.stdout)
+            .map_err(io::Error::other)?
+            .split_whitespace()
+            .next()
+            .ok_or_else(|| io::Error::other("sha256sum returned no digest"))?;
+        assert_eq!(expected, independent);
+        Ok(())
+    }
+
 }
