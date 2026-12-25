@@ -39,7 +39,7 @@ jobs:
       - name: Shell syntax and Staywatch exclusion
         run: |
           set -euo pipefail
-          bash -n scripts/*.sh
+          for f in scripts/*.sh; do bash -n "$f"; done
           ! grep -n 'staywatch' scripts/*.sh
 
       - name: Bootstrap source-status regression
@@ -50,6 +50,12 @@ jobs:
           set -euo pipefail
           git fetch --no-tags --depth=1 origin 4075f33ef0cd8e7135399552ad4f399e29272cdf
           bash scripts/test-pinned-bootstrap.sh
+
+      - name: Native source pin fixture regression
+        run: bash scripts/test-native-source-check.sh
+
+      - name: Installer rollback fixture regression
+        run: bash scripts/test-install-recovery.sh
 
       - name: Native ELF header fixture regression
         run: bash scripts/test-elf-check.sh
