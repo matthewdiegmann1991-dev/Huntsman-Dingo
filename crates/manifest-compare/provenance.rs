@@ -616,13 +616,20 @@ mod tests {
 
     #[test]
     fn history_reconstructs_renames_copies_modifications_and_deletions() -> io::Result<()> {
-        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).map_err(io::Error::other)?.as_nanos();
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(io::Error::other)?
+            .as_nanos();
         let root = env::temp_dir().join(format!("huntsman-history-{}-{nonce}", std::process::id()));
         let repo = root.join("repo");
         std::fs::create_dir_all(&repo)?;
         let run_git = |args: &[&str]| -> io::Result<()> {
             let status = Command::new("git").args(args).current_dir(&repo).status()?;
-            if status.success() { Ok(()) } else { Err(io::Error::other(format!("git {args:?} failed: {status}"))) }
+            if status.success() {
+                Ok(())
+            } else {
+                Err(io::Error::other(format!("git {args:?} failed: {status}")))
+            }
         };
         let result = (|| -> io::Result<()> {
             run_git(&["init", "-q"])?;
@@ -642,17 +649,29 @@ mod tests {
             run_git(&["rm", "-q", "beta.txt"])?;
             run_git(&["commit", "-qm", "delete"])?;
             run_git(&["checkout", "--detach", "HEAD"])?;
-            let detached = Command::new("git").args(["symbolic-ref", "-q", "--short", "HEAD"]).current_dir(&repo).status()?;
+            let detached = Command::new("git")
+                .args(["symbolic-ref", "-q", "--short", "HEAD"])
+                .current_dir(&repo)
+                .status()?;
             assert_eq!(detached.code(), Some(1), "fixture must be detached");
             let history = root.join("history.jsonl");
             let (commits, events) = history::reconstruct(&repo, &history)?;
             assert!(commits >= 5);
             assert!(events >= 5);
             let records = std::fs::read_to_string(&history)?;
-            assert!(records.contains("\"classification\":\"rename\""), "{records}");
+            assert!(
+                records.contains("\"classification\":\"rename\""),
+                "{records}"
+            );
             assert!(records.contains("\"classification\":\"copy\""), "{records}");
-            assert!(records.contains("\"classification\":\"modification\""), "{records}");
-            assert!(records.contains("\"classification\":\"historical_deletion\""), "{records}");
+            assert!(
+                records.contains("\"classification\":\"modification\""),
+                "{records}"
+            );
+            assert!(
+                records.contains("\"classification\":\"historical_deletion\""),
+                "{records}"
+            );
             assert!(records.contains("\"old_blob_sha256\""), "{records}");
             assert!(records.contains("\"new_blob_sha256\""), "{records}");
             assert!(records.contains("\"old_path_bytes_hex\""), "{records}");
@@ -678,7 +697,10 @@ mod tests {
             };
             run(&source, &["init", "-q"])?;
             run(&source, &["config", "user.name", "Shallow Test"])?;
-            run(&source, &["config", "user.email", "shallow@example.invalid"])?;
+            run(
+                &source,
+                &["config", "user.email", "shallow@example.invalid"],
+            )?;
             std::fs::write(source.join("one.txt"), b"one\n")?;
             run(&source, &["add", "-A"])?;
             run(&source, &["commit", "-qm", "one"])?;
@@ -686,16 +708,25 @@ mod tests {
             run(&source, &["add", "-A"])?;
             run(&source, &["commit", "-qm", "two"])?;
             let url = format!("file://{}", source.display());
-            let status = Command::new("git").args(["clone", "--quiet", "--depth=1", "--no-local", &url])
-                .arg(&clone).status()?;
-            if !status.success() { return Err(io::Error::other("shallow clone failed")); }
-            let shallow = Command::new("git").args(["rev-parse", "--is-shallow-repository"])
-                .current_dir(&clone).output()?;
+            let status = Command::new("git")
+                .args(["clone", "--quiet", "--depth=1", "--no-local", &url])
+                .arg(&clone)
+                .status()?;
+            if !status.success() {
+                return Err(io::Error::other("shallow clone failed"));
+            }
+            let shallow = Command::new("git")
+                .args(["rev-parse", "--is-shallow-repository"])
+                .current_dir(&clone)
+                .output()?;
             assert!(shallow.status.success());
             assert_eq!(String::from_utf8_lossy(&shallow.stdout).trim(), "true");
             let history = root.join("shallow-history.jsonl");
             let (commits, _) = history::reconstruct(&clone, &history)?;
-            assert_eq!(commits, 1, "depth-one clone should expose one reachable commit");
+            assert_eq!(
+                commits, 1,
+                "depth-one clone should expose one reachable commit"
+            );
             Ok(())
         })();
         let cleanup = std::fs::remove_dir_all(&root);
@@ -709,17 +740,24 @@ mod tests {
     fn ring_sha256_matches_independent_sha256sum() -> io::Result<()> {
         let input = vec![b'Z'; 1_000_003];
         let mut hasher = Sha256::new();
-        for chunk in input.chunks(8191) { hasher.update(chunk); }
+        for chunk in input.chunks(8191) {
+            hasher.update(chunk);
+        }
         let expected = hex(&hasher.finalize());
         let mut child = Command::new("sha256sum")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()?;
-        child.stdin.take().ok_or_else(|| io::Error::other("sha256sum stdin unavailable"))?
+        child
+            .stdin
+            .take()
+            .ok_or_else(|| io::Error::other("sha256sum stdin unavailable"))?
             .write_all(&input)?;
         let output = child.wait_with_output()?;
-        if !output.status.success() { return Err(io::Error::other("sha256sum failed")); }
+        if !output.status.success() {
+            return Err(io::Error::other("sha256sum failed"));
+        }
         let independent = std::str::from_utf8(&output.stdout)
             .map_err(io::Error::other)?
             .split_whitespace()
