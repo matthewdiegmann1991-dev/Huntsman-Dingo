@@ -245,7 +245,7 @@ mod tests {
                 b"{\"classification\":\"rename\",\"old_path_utf8\":\"historical.txt\",\"new_path_utf8\":\"renamed.txt\"}\n{\"classification\":\"historical_deletion\",\"old_path_utf8\":\"renamed.txt\"}\n",
             )?;
             let report = audit(&repo, &manifest, &history)?;
-            assert_eq!(report["inventories_assessed_independently"], true);
+            assert!(report["inventories_assessed_independently"].as_bool().unwrap_or(false));
             assert_eq!(report["original_inventory"]["declared_count"], 4);
             assert_eq!(report["derived_inventory"]["declared_count"], 2);
             assert_eq!(report["original_inventory"]["entries"][0]["classification"], "match");
