@@ -81,7 +81,7 @@ class GeoIntEndpointPolicyTests(unittest.TestCase):
         self.assertNotIn("--insecure", script)
         self.assertIn("--resolve", script)
         self.assertIn("--max-filesize 1048576", script)
-        self.assertIn(r"--write-out $'%{http_code}\t%{time_total}\n'", script)
+        self.assertIn(r"--write-out '%{http_code}\t%{time_total}\n' "$probe"", script)
 
     def test_policy_rejects_private_targets(self):
         registry = (
