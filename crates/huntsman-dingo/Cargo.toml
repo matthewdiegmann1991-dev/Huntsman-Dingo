@@ -4,6 +4,10 @@ default-run = "huntsman-dingo"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.87"
+[features]
+# Used by NDK CI only; native Termux keeps using its packaged SQLite library.
+android-cross-sqlite = ["rusqlite/bundled"]
+
 [dependencies]
 rusqlite = "0.32"
 serde = { workspace = true }
