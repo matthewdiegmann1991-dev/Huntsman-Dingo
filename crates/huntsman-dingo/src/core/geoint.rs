@@ -244,35 +244,119 @@ pub fn endpoints_json() -> &'static str {
     ENDPOINTS_JSON
 }
 
-/// Validates endpoint identifiers, HTTPS-only URLs, and health-check declarations.
-pub fn validate_endpoint_registry() -> Result<usize, &'static str> {
+const ALLOWED_ENDPOINT_HOSTS: &[&str] = &[
+    "data.gov.au",
+    "elevation.fsdf.org.au",
+    "geo.abs.gov.au",
+    "geology.information.qld.gov.au",
+    "ows.dea.ga.gov.au",
+    "qldglobe.information.qld.gov.au",
+    "qldspatial.information.qld.gov.au",
+    "services.ga.gov.au",
+    "spatial-gis.information.qld.gov.au",
+    "spatial-img.information.qld.gov.au",
+    "www.ga.gov.au",
+];
+
+fn endpoint_https_host(url: &str) -> Option<&str> {
+    if url.chars().any(char::is_whitespace) {
+        return None;
+    }
+    let authority = url.strip_prefix("https://")?.split(['/', '?', '#']).next()?;
+    if authority.is_empty()
+        || authority.len() > 253
+        || authority
+            .chars()
+            .any(|character| matches!(character, '@' | ':' | '%' | '\\'))
+        || !authority
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'.' || byte == b'-')
+    {
+        return None;
+    }
+    Some(authority)
+}
+
+fn validate_endpoint_registry_json(raw: &str) -> Result<usize, &'static str> {
     let value: serde_json::Value =
-        serde_json::from_str(ENDPOINTS_JSON).map_err(|_| "invalid endpoint registry JSON")?;
+        serde_json::from_str(raw).map_err(|_| "invalid endpoint registry JSON")?;
     if value.get("schema_version").and_then(serde_json::Value::as_u64) != Some(1) {
         return Err("unsupported endpoint registry schema");
+    }
+    let policy = value
+        .get("policy")
+        .and_then(serde_json::Value::as_object)
+        .ok_or("endpoint registry has no safety policy")?;
+    for (key, expected) in [
+        ("public_only", true),
+        ("allow_private_network_targets", false),
+        ("allow_credentials", false),
+        ("allow_person_tracking", false),
+        ("automatic_downloads", false),
+        ("verify_tls", true),
+    ] {
+        if policy.get(key).and_then(serde_json::Value::as_bool) != Some(expected) {
+            return Err("endpoint registry violates required safety policy");
+        }
+    }
+    let concurrency = value
+        .get("max_concurrent_probes")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or("endpoint concurrency is missing")?;
+    if !(1..=8).contains(&concurrency) {
+        return Err("endpoint concurrency is outside 1..=8");
     }
     let endpoints = value
         .get("endpoints")
         .and_then(serde_json::Value::as_array)
         .ok_or("endpoint registry has no endpoint array")?;
+    if endpoints.is_empty() || endpoints.len() > 128 {
+        return Err("endpoint registry size is outside 1..=128");
+    }
     for (index, endpoint) in endpoints.iter().enumerate() {
-        let id = endpoint.get("id").and_then(serde_json::Value::as_str)
+        let id = endpoint
+            .get("id")
+            .and_then(serde_json::Value::as_str)
             .ok_or("endpoint id is missing")?;
-        let url = endpoint.get("url").and_then(serde_json::Value::as_str)
+        let url = endpoint
+            .get("url")
+            .and_then(serde_json::Value::as_str)
             .ok_or("endpoint URL is missing")?;
-        let enabled = endpoint.get("enabled").and_then(serde_json::Value::as_bool)
+        let enabled = endpoint
+            .get("enabled")
+            .and_then(serde_json::Value::as_bool)
             .ok_or("endpoint enabled flag is missing")?;
-        let probe = endpoint.get("healthcheck_url")
-            .and_then(serde_json::Value::as_str);
-        if id.is_empty() || !url.starts_with("https://") {
-            return Err("endpoint id or HTTPS URL is invalid");
+        if id.is_empty()
+            || id.len() > 64
+            || !id
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+            || endpoint.get("auth").and_then(serde_json::Value::as_str) != Some("none")
+        {
+            return Err("endpoint identifier or authentication policy is invalid");
         }
+        let host = endpoint_https_host(url).ok_or("endpoint URL is not a valid HTTPS authority")?;
+        if !ALLOWED_ENDPOINT_HOSTS.contains(&host) {
+            return Err("endpoint host is not allowlisted");
+        }
+        let probe = endpoint
+            .get("healthcheck_url")
+            .and_then(serde_json::Value::as_str);
         if enabled && probe.is_none() {
             return Err("enabled endpoint must have a health-check URL");
         }
         if let Some(probe_url) = probe {
-            if !probe_url.starts_with("https://") {
-                return Err("health-check URL must use HTTPS");
+            let probe_host = endpoint_https_host(probe_url)
+                .ok_or("health-check URL is not a valid HTTPS authority")?;
+            if probe_host != host || !ALLOWED_ENDPOINT_HOSTS.contains(&probe_host) {
+                return Err("health-check URL must use the same allowlisted HTTPS host");
+            }
+            let kind = endpoint
+                .get("healthcheck_kind")
+                .and_then(serde_json::Value::as_str)
+                .ok_or("health-check kind is missing")?;
+            if !matches!(kind, "arcgis-json" | "ogc-xml") {
+                return Err("health-check kind is not supported");
             }
         }
         if endpoints[..index].iter().any(|prior| {
@@ -282,6 +366,11 @@ pub fn validate_endpoint_registry() -> Result<usize, &'static str> {
         }
     }
     Ok(endpoints.len())
+}
+
+/// Validates endpoint identifiers, HTTPS authorities, public-host policy and health-check declarations.
+pub fn validate_endpoint_registry() -> Result<usize, &'static str> {
+    validate_endpoint_registry_json(ENDPOINTS_JSON)
 }
 
 pub fn find_source(id: &str) -> Option<&'static DatasetSource> {
@@ -329,6 +418,22 @@ mod tests {
         assert!(endpoints_json().contains("abs-asgs-2026-sa1"));
         assert!(endpoints_json().contains("qld-qscf-feature"));
         assert!(endpoints_json().contains("dea-ows-wcs"));
+    }
+
+    #[test]
+    fn endpoint_registry_rejects_private_network_policy() -> Result<(), Box<dyn std::error::Error>> {
+        let mut value: serde_json::Value = serde_json::from_str(ENDPOINTS_JSON)?;
+        value["policy"]["allow_private_network_targets"] = serde_json::json!(true);
+        assert!(validate_endpoint_registry_json(&value.to_string()).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn endpoint_registry_rejects_unapproved_hosts() -> Result<(), Box<dyn std::error::Error>> {
+        let mut value: serde_json::Value = serde_json::from_str(ENDPOINTS_JSON)?;
+        value["endpoints"][0]["url"] = serde_json::json!("https://127.0.0.1/service");
+        assert!(validate_endpoint_registry_json(&value.to_string()).is_err());
+        Ok(())
     }
 
     #[test]
