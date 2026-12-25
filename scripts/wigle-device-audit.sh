@@ -87,8 +87,12 @@ run() {
 } > "$report" 2>&1
 
 if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum "$report" > "$report.sha256"
-    chmod 600 "$report" "$report.sha256" 2>/dev/null || true
+    if (cd "$out" && sha256sum "$(basename "$report")" > "$(basename "$report").sha256"); then
+        chmod 600 "$report" "$report.sha256" 2>/dev/null || true
+    else
+        printf 'Integrity check: FAIL (manifest creation failed)\n' >&2
+        exit 1
+    fi
     if (cd "$out" && sha256sum -c "$(basename "$report").sha256"); then
         printf 'Integrity check: PASS\n'
     else
