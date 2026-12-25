@@ -466,4 +466,26 @@ mod tests{
         assert_eq!(values.1, None);
     }
 
+    #[test]
+    fn init_db_migrates_previous_observation_schema() {
+        let db = Connection::open_in_memory().expect("derived db");
+        db.execute_batch(
+            "CREATE TABLE observations(
+               source_sha256 TEXT NOT NULL, record_key TEXT NOT NULL, source_table TEXT NOT NULL,
+               source_record INTEGER NOT NULL, network_id TEXT, bssid TEXT, ssid TEXT, auth_mode TEXT,
+               first_seen_raw TEXT, first_seen_utc TEXT, channel TEXT, frequency_mhz REAL, rssi_dbm REAL,
+               latitude REAL, longitude REAL, altitude_m REAL, accuracy_m REAL, rcois TEXT, mfgr_id TEXT,
+               record_type TEXT, raw_json TEXT NOT NULL, PRIMARY KEY(source_sha256,record_key)
+             );"
+        ).expect("create previous schema");
+        init_db(&db).expect("migrate derived schema");
+        let mut stmt = db.prepare("PRAGMA table_info(observations)").expect("schema query");
+        let columns = stmt.query_map([], |row| row.get::<_, String>(1))
+            .expect("schema rows")
+            .collect::<std::result::Result<BTreeSet<_>, _>>()
+            .expect("schema columns");
+        assert!(columns.contains("bssid_normalized"));
+        assert!(columns.contains("hdop"));
+    }
+
 }
