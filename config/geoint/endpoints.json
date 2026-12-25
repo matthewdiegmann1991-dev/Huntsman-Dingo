@@ -1105,6 +1105,34 @@
       "enabled": true,
       "default_crs": "GDA2020 source; service/layer CRS metadata required",
       "notes": "Map rendering and identify service for GSQ mineral permits, licences and leases."
+    },
+    {
+      "id": "ga-gnss-rinex-query",
+      "name": "Geoscience Australia GNSS RINEX Query API",
+      "jurisdiction": "australia",
+      "theme": "gnss-positioning",
+      "protocol": "rest-json",
+      "url": "https://data.gnss.ga.gov.au/api/rinexFiles",
+      "healthcheck_url": "https://data.gnss.ga.gov.au/api/rinexFiles?stationId=STR1&startDate=2019-01-01T00:00:00Z&endDate=2019-01-02T00:00:00Z&filePeriod=01D&fileType=obs&rinexVersion=2,3",
+      "healthcheck_kind": "gnss-json",
+      "auth": "none",
+      "enabled": true,
+      "default_crs": "station geodetic reference metadata; RINEX observation epochs",
+      "notes": "Public read-only RINEX file search. Open records are anonymous; restricted CORS data may require a GA ID token. Query result metadata includes siteId, startDate, file type, file location and metadataStatus."
+    },
+    {
+      "id": "ga-gnss-site-logs-api",
+      "name": "Geoscience Australia GNSS CORS site-log metadata API",
+      "jurisdiction": "australia",
+      "theme": "gnss-station-metadata",
+      "protocol": "geodesyml-api",
+      "url": "https://metadata.gnss.ga.gov.au/api/siteLogs/",
+      "healthcheck_url": null,
+      "healthcheck_kind": "none",
+      "auth": "none",
+      "enabled": false,
+      "default_crs": "station metadata / reference frame specific",
+      "notes": "Public GeodesyML API for current and historical CORS site metadata. Disabled from automatic probes until exact GET query/response contract is validated; metadata may include station locations and equipment history."
     }
   ]
 }
