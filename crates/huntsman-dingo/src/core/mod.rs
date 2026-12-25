@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod domain;
+pub mod geoint;
 pub mod graph;
 pub mod ingest;
 pub mod ledger;
