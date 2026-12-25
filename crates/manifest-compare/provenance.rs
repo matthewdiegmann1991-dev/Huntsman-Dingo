@@ -803,7 +803,10 @@ mod tests {
     fn history_preserves_non_utf8_path_bytes() -> io::Result<()> {
         use std::os::unix::ffi::OsStringExt;
 
-        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).map_err(io::Error::other)?.as_nanos();
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(io::Error::other)?
+            .as_nanos();
         let root = env::temp_dir().join(format!("huntsman-nonutf8-{}-{nonce}", std::process::id()));
         let repo = root.join("repo");
         std::fs::create_dir_all(&repo)?;
