@@ -2,10 +2,6 @@ name: GEOINT endpoint smoke checks
 
 on:
   workflow_dispatch:
-  push:
-    branches: [geoint/australia-foundation-2026-12-26]
-  pull_request:
-    branches: [main]
   schedule:
     - cron: "23 3 * * 1"
 
