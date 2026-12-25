@@ -369,11 +369,11 @@ fn run() -> io::Result<()> {
         "branch": branch,
         "detached_head": branch_output.status.code().unwrap_or(1) != 0,
         "shallow_repository": shallow,
-        "git_history_complete": !shallow,
         "git_object_format": object_format,
         "git_objects_scanned": objects,
         "git_blobs_sha256_scanned": blobs,
-        "sha256_inventory_fingerprint": inventory_fingerprint,
+        "ordered_sha256_inventory_fingerprint": inventory_fingerprint,
+        "inventory_fingerprint_order": "Git cat-file --batch-all-objects enumeration order",
         "sha256_scope": "raw blob contents; independent of Git object ID format",
         "path_history_reconstruction": "NOT_YET_IMPLEMENTED",
         "manifest_classification": "NOT_YET_IMPLEMENTED",
@@ -458,6 +458,19 @@ mod tests {
     }
 
     #[test]
+    fn sha256_long_known_vector() {
+        let mut hasher = Sha256::new();
+        let chunk = [b'a'; 1000];
+        for _ in 0..1000 {
+            hasher.update(&chunk);
+        }
+        assert_eq!(
+            hex(&hasher.finalize()),
+            "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
+        );
+    }
+
+    #[test]
     fn git_inventory_streams_committed_and_orphan_blobs() -> io::Result<()> {
         let nonce = SystemTime::now().duration_since(UNIX_EPOCH)
             .map_err(io::Error::other)?.as_nanos();
@@ -485,6 +498,9 @@ mod tests {
             assert!(objects >= 4, "expected commits, trees and blobs to be inventoried");
             assert!(blobs >= 2, "expected committed and orphan blobs to be inventoried");
             assert_eq!(fingerprint.len(), 64);
+            let mut failing_batch = CatFileBatch::spawn(&repo)?;
+            assert!(failing_batch.hash_blob("not-a-valid-object-id").is_err());
+            drop(failing_batch);
             Ok(())
         })();
         let cleanup = std::fs::remove_dir_all(&repo);
