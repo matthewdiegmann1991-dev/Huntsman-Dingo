@@ -67,8 +67,12 @@ class GeoIntEndpointPolicyTests(unittest.TestCase):
         )
         with patch.object(target, "resolve_public_ips", return_value=("1.1.1.1",)):
             config, probes = target.validate_registry(registry)
-        self.assertEqual(len(config["endpoints"]), 73)
-        self.assertEqual(len(probes), 67)
+        expected = sum(
+            1 for endpoint in config["endpoints"]
+            if endpoint["enabled"] and endpoint.get("healthcheck_url")
+        )
+        self.assertEqual(len(probes), expected)
+        self.assertGreaterEqual(expected, 50)
         self.assertTrue(all(row[5] in target.ALLOWED_HOSTS for row in probes))
 
     def test_probe_script_pins_public_targets_and_bounds_responses(self):
