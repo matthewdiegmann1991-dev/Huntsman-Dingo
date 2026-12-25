@@ -47,7 +47,7 @@ probe_one() {
       --max-filesize 1048576 --user-agent "$UA" \
       --header 'Accept: application/json, application/xml, text/xml;q=0.9' \
       "${resolve_args[@]}" --output "$body" \
-      --write-out  >"$meta" 2>/dev/null; then
+      --write-out '%{http_code}\t%{time_total}\n' "$probe" >"$meta" 2>/dev/null; then
     IFS=$'\t' read -r code elapsed <"$meta"
     state=PASS
     if [[ "$code" != 2* ]]; then
