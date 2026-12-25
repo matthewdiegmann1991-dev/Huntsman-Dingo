@@ -64,6 +64,8 @@ probe_one() {
       jq -e 'type == "object" and ((.collections | type == "array") or (.features | type == "array") or (.links | type == "array"))' "$body" >/dev/null 2>&1 || state=CONTENT_FAIL
     elif [[ "$kind" == "geonetwork-json" ]]; then
       jq -e 'type == "object" and (has("siteId") or has("metadata") or has("version"))' "$body" >/dev/null 2>&1 || state=CONTENT_FAIL
+    elif [[ "$kind" == "gnss-json" ]]; then
+      jq -e 'type == "array" and all(.[]; type == "object" and has("siteId") and has("fileType") and has("startDate"))' "$body" >/dev/null 2>&1 || state=CONTENT_FAIL
     elif [[ "$kind" == "ogc-xml" ]]; then
       grep -Eiq 'Capabilities' "$body" || state=CONTENT_FAIL
       if grep -Eiq 'ExceptionReport|ServiceExceptionReport' "$body"; then state=CONTENT_FAIL; fi
