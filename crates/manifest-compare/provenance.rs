@@ -339,7 +339,9 @@ fn parse_args() -> io::Result<(PathBuf, PathBuf, PathBuf)> {
                 );
             }
             Some("--help") | Some("-h") => {
-                println!("provenance-audit --repo PATH --manifest PROVENANCE.json --output NEW_REPORT.json");
+                println!(
+                    "provenance-audit --repo PATH --manifest PROVENANCE.json --output NEW_REPORT.json"
+                );
                 std::process::exit(0);
             }
             _ => return Err(io::Error::other("unknown argument; use --help")),
@@ -707,7 +709,10 @@ mod tests {
 
     #[test]
     fn shallow_history_is_reported_as_partial_by_git() -> io::Result<()> {
-        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).map_err(io::Error::other)?.as_nanos();
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(io::Error::other)?
+            .as_nanos();
         let root = env::temp_dir().join(format!("huntsman-shallow-{}-{nonce}", std::process::id()));
         let source = root.join("source");
         let clone = root.join("clone");
@@ -715,7 +720,11 @@ mod tests {
         let result = (|| -> io::Result<()> {
             let run = |repo: &Path, args: &[&str]| -> io::Result<()> {
                 let status = Command::new("git").args(args).current_dir(repo).status()?;
-                if status.success() { Ok(()) } else { Err(io::Error::other(format!("git {args:?} failed: {status}"))) }
+                if status.success() {
+                    Ok(())
+                } else {
+                    Err(io::Error::other(format!("git {args:?} failed: {status}")))
+                }
             };
             run(&source, &["init", "-q"])?;
             run(&source, &["config", "user.name", "Shallow Test"])?;
@@ -757,9 +766,8 @@ mod tests {
         Ok(())
     }
 
-
     #[test]
-    fn ring_sha256_matches_independent_sha256sum() -> io::Result<()> {
+    fn ring_sha256_matches_openssl() -> io::Result<()> {
         let input = vec![b'Z'; 1_000_003];
         let mut hasher = Sha256::new();
         for chunk in input.chunks(8191) {
@@ -790,7 +798,6 @@ mod tests {
         Ok(())
     }
 
-
     #[cfg(unix)]
     #[test]
     fn history_preserves_non_utf8_path_bytes() -> io::Result<()> {
@@ -808,19 +815,33 @@ mod tests {
             ] {
                 let args: Vec<&str> = args.into_iter().filter(|s| !s.is_empty()).collect();
                 let status = Command::new("git").args(args).current_dir(&repo).status()?;
-                if !status.success() { return Err(io::Error::other("git fixture setup failed")); }
+                if !status.success() {
+                    return Err(io::Error::other("git fixture setup failed"));
+                }
             }
             let name = std::ffi::OsString::from_vec(vec![0xff, b'.', b't', b'x', b't']);
             std::fs::write(repo.join(name), b"opaque path bytes\n")?;
-            let add = Command::new("git").args(["add", "-A"]).current_dir(&repo).status()?;
-            if !add.success() { return Err(io::Error::other("git add failed")); }
-            let commit = Command::new("git").args(["commit", "-qm", "non-UTF8 path"])
-                .current_dir(&repo).status()?;
-            if !commit.success() { return Err(io::Error::other("git commit failed")); }
+            let add = Command::new("git")
+                .args(["add", "-A"])
+                .current_dir(&repo)
+                .status()?;
+            if !add.success() {
+                return Err(io::Error::other("git add failed"));
+            }
+            let commit = Command::new("git")
+                .args(["commit", "-qm", "non-UTF8 path"])
+                .current_dir(&repo)
+                .status()?;
+            if !commit.success() {
+                return Err(io::Error::other("git commit failed"));
+            }
             let history = root.join("history.jsonl");
             history::reconstruct(&repo, &history)?;
             let records = std::fs::read_to_string(history)?;
-            assert!(records.contains("\"new_path_bytes_hex\":\"ff2e747874\""), "{records}");
+            assert!(
+                records.contains("\"new_path_bytes_hex\":\"ff2e747874\""),
+                "{records}"
+            );
             assert!(records.contains("\"new_path_utf8\":null"), "{records}");
             Ok(())
         })();
@@ -829,5 +850,4 @@ mod tests {
         cleanup?;
         Ok(())
     }
-
 }
