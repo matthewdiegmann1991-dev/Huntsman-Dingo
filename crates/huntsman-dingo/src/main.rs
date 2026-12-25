@@ -552,6 +552,24 @@ mod tests {
     }
 
     #[test]
+    fn health_check_rejects_incomplete_and_malformed_status_lines() {
+        for response in [
+            b"HTTP/1.1 200".as_slice(),
+            b"HTTP/1.1 200 OK",
+            b"HTTP/1.1 200 OK\n",
+            b"HTTP/1.1 +200 OK\r\n",
+            b"HTTP/1.1 0200 OK\r\n",
+            b"HTTP/1.1 20 OK\r\n",
+            b"HTTP/1.1 600 Unknown\r\n",
+            b"HTTP/1.1\t200 OK\r\n",
+        ] {
+            assert_eq!(http_status(response), None, "{response:?}");
+        }
+        assert_eq!(http_status(b"HTTP/1.1 204 No Content\r\n"), Some(204));
+        assert_eq!(http_status(b"HTTP/1.0 503 Unavailable\r\n"), Some(503));
+    }
+
+    #[test]
     fn health_check_requires_successful_http_response() {
         assert_eq!(http_status(b"HTTP/1.1 200 OK\r\n"), Some(200));
         assert_eq!(http_status(b"HTTP/1.0 503 Unavailable\r\n"), Some(503));
