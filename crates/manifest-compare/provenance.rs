@@ -213,7 +213,7 @@ fn scan_objects(repo: &Path) -> io::Result<(u64, u64, String, String, BTreeMap<S
         object_inventory_hasher.update(fields[0]);
         object_inventory_hasher.update(&[0]);
         object_inventory_hasher.update(fields[1]);
-        object_inventory_hasher.update(b"\\n");
+        object_inventory_hasher.update(b"\n");
         if fields[1] == b"blob" {
             blobs = blobs.saturating_add(1);
             let digest = batch.hash_blob(oid)?;
@@ -256,10 +256,10 @@ fn count_reachable_objects(repo: &Path) -> io::Result<u64> {
     let mut line = Vec::new();
     loop {
         line.clear();
-        if reader.read_until(b'\\n', &mut line)? == 0 {
+        if reader.read_until(b'\n', &mut line)? == 0 {
             break;
         }
-        let oid = line.strip_suffix(b"\\n").unwrap_or(&line);
+        let oid = line.strip_suffix(b"\n").unwrap_or(&line);
         let oid = oid.strip_suffix(b"\\r").unwrap_or(oid);
         if !matches!(oid.len(), 40 | 64) || !oid.iter().all(u8::is_ascii_hexdigit) {
             return Err(io::Error::other("malformed object ID from git rev-list"));
