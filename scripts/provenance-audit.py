@@ -14,10 +14,10 @@ import json
 import os
 import pathlib
 import subprocess
+import stat
 import sys
 import time
 from collections import Counter
-from typing import BinaryIO
 
 SCHEMA = "huntsman-provenance-audit-v1"
 DEFAULT_HEAD = "d3761811ecd68348798f33bf37e097c7f6ad08fd"
@@ -45,18 +45,6 @@ def sha256_file(path: pathlib.Path) -> str:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             h.update(chunk)
     return h.hexdigest()
-
-
-def read_exact(stream: BinaryIO, count: int) -> bytes:
-    chunks = []
-    remaining = count
-    while remaining:
-        part = stream.read(min(1024 * 1024, remaining))
-        if not part:
-            raise AuditError("truncated git cat-file batch response")
-        chunks.append(part)
-        remaining -= len(part)
-    return b"".join(chunks)
 
 
 def object_inventory() -> dict[str, str]:
@@ -263,6 +251,12 @@ def audit(repo: pathlib.Path, manifest_path: pathlib.Path,
                 raise AuditError(f"{section}[{index}] lacks path or sha256")
             if len(digest) != 64 or any(c not in "0123456789abcdefABCDEF" for c in digest):
                 raise AuditError(f"{section}[{index}] has invalid SHA-256")
+            pure_path = pathlib.PurePosixPath(path)
+            if (
+                not path or "\x00" in path or pure_path.is_absolute()
+                or ".." in pure_path.parts
+            ):
+                raise AuditError(f"{section}[{index}] has unsafe repository path")
             raw_path = path.encode("utf-8")
             target_paths.add(raw_path)
             records.append({
@@ -271,6 +265,7 @@ def audit(repo: pathlib.Path, manifest_path: pathlib.Path,
                 "expected_sha256": digest.lower(),
             })
 
+    repo_root = repo.resolve()
     objects = object_inventory()
     all_commits = sorted(oid for oid, kind in objects.items() if kind == "commit")
     all_blobs = sorted(oid for oid, kind in objects.items() if kind == "blob")
@@ -282,7 +277,7 @@ def audit(repo: pathlib.Path, manifest_path: pathlib.Path,
     head_paths = set(head_blobs)
 
     reachable_raw = run_git(
-        ["rev-list", "--all", "--reflog", "--objects"], check=False
+        ["rev-list", "--all", "--reflog", "--objects"]
     )
     reachable = set()
     for line in reachable_raw.splitlines():
@@ -295,9 +290,22 @@ def audit(repo: pathlib.Path, manifest_path: pathlib.Path,
         path = record["path"]
         raw_path = record["path"].encode("utf-8")
         expected = record["expected_sha256"]
-        current = pathlib.Path(path)
-        current_exists = current.is_file()
-        current_hash = sha256_file(current) if current_exists else None
+        current = repo_root / pathlib.PurePosixPath(path)
+        parent_real = current.parent.resolve()
+        if not parent_real.is_relative_to(repo_root):
+            raise AuditError(f"manifest path escapes repository through a symlink: {path}")
+        try:
+            mode = current.lstat().st_mode
+            current_exists = True
+            if stat.S_ISREG(mode):
+                current_hash = sha256_file(current)
+            elif stat.S_ISLNK(mode):
+                current_hash = hashlib.sha256(os.fsencode(os.readlink(current))).hexdigest()
+            else:
+                current_hash = None
+        except FileNotFoundError:
+            current_exists = False
+            current_hash = None
         history = []
         for item in observed[raw_path]:
             actual = blob_hashes.get(item["blob_oid"])
