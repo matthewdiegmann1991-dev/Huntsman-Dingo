@@ -226,7 +226,9 @@ mod tests {
             let value = json!({
                 "files": [
                     {"path":"original.txt","sha256":original_hash},
-                    {"path":"removed.txt","sha256":"a".repeat(64)}
+                    {"path":"removed.txt","sha256":"a".repeat(64)},
+                    {"path":"historical.txt","sha256":"c".repeat(64)},
+                    {"path":"unexplained.txt","sha256":"d".repeat(64)}
                 ],
                 "derived_workspace": {
                     "current_file_hashes": [
@@ -238,13 +240,18 @@ mod tests {
             });
             std::fs::write(&manifest, serde_json::to_vec(&value).map_err(io::Error::other)?)?;
             let history = root.join("history.jsonl");
-            std::fs::write(&history, b"")?;
+            std::fs::write(
+                &history,
+                b"{\\"classification\\":\\"rename\\",\\"old_path_utf8\\":\\"historical.txt\\",\\"new_path_utf8\\":\\"renamed.txt\\"}\\n{\\"classification\\":\\"historical_deletion\\",\\"old_path_utf8\\":\\"renamed.txt\\"}\\n",
+            )?;
             let report = audit(&repo, &manifest, &history)?;
             assert_eq!(report["inventories_assessed_independently"], true);
-            assert_eq!(report["original_inventory"]["declared_count"], 2);
+            assert_eq!(report["original_inventory"]["declared_count"], 4);
             assert_eq!(report["derived_inventory"]["declared_count"], 2);
             assert_eq!(report["original_inventory"]["entries"][0]["classification"], "match");
             assert_eq!(report["original_inventory"]["entries"][1]["classification"], "manifest_declared_removal");
+            assert_eq!(report["original_inventory"]["entries"][2]["classification"], "historical_deletion_observed");
+            assert_eq!(report["original_inventory"]["entries"][3]["classification"], "unexplained_loss_candidate");
             assert_eq!(report["derived_inventory"]["entries"][0]["classification"], "match");
             assert_eq!(report["derived_inventory"]["entries"][1]["classification"], "unexplained_loss_candidate");
             Ok(())
