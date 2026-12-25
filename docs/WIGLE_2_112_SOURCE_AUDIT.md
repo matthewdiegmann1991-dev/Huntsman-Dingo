@@ -67,7 +67,10 @@ It intentionally does not read WiGLE's private SharedPreferences or application 
 ## Interpretation constraints
 
 - Android 10+ documents foreground scan request throttling of four scans per two minutes and background aggregate throttling of one scan per 30 minutes, unless the Developer Options local-testing override is enabled.
-- Passive receipt of scan-result broadcasts is available to apps on Android 10+, but that does not prove this particular WiGLE build uses it for all scan operations.
+- WiGLE 2.112 registers SCAN_RESULTS_AVAILABLE_ACTION and actively calls WifiManager.startScan() on its timer using a dedicated executor.
+- Its receiver checks EXTRA_RESULTS_UPDATED and skips getScanResults() when Android reports that results were not updated; this avoids treating stale scan results as fresh observations.
+- The WiGLE source documents a retry/backoff path for rejected scans and explicitly notes that Deep Doze can block startScan even when battery optimisation is exempted.
+- The 1/2/3-second intervals are requested scan cadences, not guaranteed hardware scan rates. Android's platform limits and OEM behaviour still apply.
 - ColorOS may impose additional background restrictions.
 - A scan interval is a requested cadence, not a guarantee of a fresh hardware scan or new observation.
 - Never infer physical occupancy, device ownership or a person's identity from a BSSID observation.
