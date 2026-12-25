@@ -14,6 +14,13 @@ impl TypedId {
         if kind.is_empty() {
             return Err("id kind must not be empty");
         }
+        // Display uses the first colon as the kind/value delimiter.
+        if !kind
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        {
+            return Err("id kind contains disallowed characters");
+        }
         if trimmed.is_empty() || trimmed.len() > 128 {
             return Err("id value must be 1..=128 bytes");
         }
@@ -105,6 +112,26 @@ mod tests {
         }
         assert!(TypedId::new("entity", "").is_err());
         assert!(TypedId::new("entity", "bad id!").is_err());
+    }
+
+    #[test]
+    fn typed_id_kind_preserves_unambiguous_display() {
+        // Colons remain legal in values, but a colon in a kind would
+        // make distinct typed IDs display as the same graph key.
+        assert!(TypedId::new("a:b", "c").is_err());
+        assert_eq!(
+            TypedId::new("a", "b:c").map(|id| id.to_string()),
+            Ok("a:b:c".to_string())
+        );
+        for kind in ["", "a b", " a", "a\n", "é", "a/b"] {
+            assert!(TypedId::new(kind, "value").is_err(), "{kind:?}");
+        }
+        for kind in ["source", "SOURCE", "source-v2", "source_v2", "source.v2"] {
+            assert_eq!(
+                TypedId::new(kind, " value ").map(|id| id.to_string()),
+                Ok(format!("{kind}:value"))
+            );
+        }
     }
 
     #[test]
