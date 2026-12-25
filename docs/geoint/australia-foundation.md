@@ -13,6 +13,9 @@ Huntsman-Dingo's GEOINT layer begins with a curated, dependency-free Rust regist
 | Source | Custodian | Primary use | Discovery |
 |---|---|---|---|
 | Digital Atlas of Australia | Geoscience Australia | National place-based data discovery and analysis | https://www.ga.gov.au/scientific-topics/national-location-information/digital-atlas-of-australia |
+| G-NAF | Geoscape Australia / Australian Government | Physical-address reference geocoding | https://www.industry.gov.au/publications/geocoded-national-address-file-g-naf-and-administrative-boundaries-ab-data |
+| Composite Gazetteer of Australia | Geoscience Australia and jurisdictional naming authorities | National official place-name reference | https://services.ga.gov.au/gis/rest/services/Composite_Gazetteer_of_Australia/MapServer |
+| Queensland Place Names Gazetteer | Queensland Government | Official Queensland place names and gazettal metadata | https://www.qld.gov.au/environment/land/title/place-names/search |
 | ELVIS | Geoscience Australia / ICSM contributors | LiDAR, DEM, DSM, point clouds and elevation metadata | https://www.ga.gov.au/scientific-topics/national-location-information/elvis-elevation-information-system |
 | Historical Aerial Photography Explorer | Geoscience Australia | Historical aerial image discovery | https://www.ga.gov.au/scientific-topics/national-location-information/national-geospatial-data |
 | Digital Earth Australia | Geoscience Australia | Analysis-ready Earth observation products | https://knowledge.dea.ga.gov.au/ |
@@ -29,6 +32,8 @@ Huntsman-Dingo's GEOINT layer begins with a curated, dependency-free Rust regist
 - ASGS Edition 4 boundary files use GDA2020. ABS geospatial services convert them to WGS84 for basemap alignment. Preserve source CRS and service CRS separately.
 - The ABS Web Linked Data API was decommissioned; do not build new Edition 4 ingestion around it.
 - Queensland QSCF is available through Queensland Globe, QSpatial and Spatial Portal. Parcel geometry is not evidence of ownership, occupation, tenancy or personal identity.
+- G-NAF is a physical-address reference dataset and is described by the Australian Government as updated quarterly. An address record is not evidence of current occupancy, ownership or identity.
+- The Composite Gazetteer aggregates jurisdictionally maintained place names. Geoscience Australia warns that point accuracy varies and is not suitable for precise positioning or safety-of-life navigation.
 - QSpatial metadata controls the licence and permitted use of each item. Do not assume every layer is open or redistributable.
 - Queensland Globe documentation lists WMS, WMTS and ESRI REST support and says WFS is not supported in the viewer. This is a viewer limitation, not a claim that Queensland has no WFS services elsewhere.
 - ELVIS availability, resolution and acquisition date vary by area and dataset. Capture metadata at the item level.
