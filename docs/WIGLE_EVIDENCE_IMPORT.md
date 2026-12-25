@@ -11,7 +11,7 @@ Originals are copied into a SHA-256 content-addressed vault with exclusive creat
 
 The derived database stores source manifests, discovered SQLite table schemas, raw source rows, normalised observations and route points. Re-imports are idempotent on source digest plus source-table plus source-record identity. Unknown columns remain in raw JSON. WiGLE CSV metadata headers are retained.
 
-WiGLE's documented FirstSeen CSV value is UTC. The importer retains the exact source value and adds a UTC candidate only for the unambiguous YYYY-MM-DD HH:MM:SS form. GPX timestamps retain their original RFC3339 text. No timestamp is rewritten in source evidence.
+WiGLE's documented FirstSeen CSV value is UTC, but the importer currently takes a deliberately conservative normalisation approach: it copies a value into first_seen_utc only when the source text carries an explicit Z designator. The timezone-naive CSV FirstSeen value is retained exactly in first_seen_raw and is not promoted into first_seen_utc. GPX timestamps retain their original RFC3339 text. No timestamp is rewritten in source evidence.
 
 SQLite imports use read-only mode, run quick_check, enumerate tables and columns dynamically, preserve all table rows, and join the standard WiGLE location.bssid field to network metadata when available. Original SQLite remains authoritative.
 
