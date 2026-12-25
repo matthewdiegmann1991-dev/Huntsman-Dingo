@@ -353,6 +353,9 @@ fn handle(mut s: TcpStream, port: u16) -> std::io::Result<()> {
                 }
             }
         }
+        "GET /api/geoint/endpoints HTTP/1.1" | "GET /api/geoint/endpoints HTTP/1.0" => {
+            send(&mut s, "200 OK", "application/json", geoint::endpoints_json())
+        }
         "GET /api/geoint/sources HTTP/1.1" | "GET /api/geoint/sources HTTP/1.0" => {
             match geoint::catalogue_json() {
                 Ok(body) => send(&mut s, "200 OK", "application/json", &body),
@@ -409,6 +412,10 @@ fn run(a: &[String]) -> Result<(), String> {
             println!("{STATUS}");
             Ok(())
         }
+        [c] if c == "geoint-endpoints" => {
+            println!("{}", geoint::endpoints_json());
+            Ok(())
+        }
         [c] if c == "geoint-sources" => {
             println!(
                 "{}",
@@ -445,7 +452,7 @@ fn run(a: &[String]) -> Result<(), String> {
             }
             Ok(())
         }
-        _ => Err("usage: huntsman-dingo status | serve [port] | service-identity <pid> <binary> | service-lock-status <lock-dir> | resolve <hostname> | ip-inspect <ip-address> | geoint-sources | investigation-create <title> | incident-import-hibp <case-id> | incident-import-owned <case-id> | incident-import-catalogue <case-id> | incident-import-stix <case-id> | incident-import-page <case-id> | incident-import-ecs <case-id> | incident-import-cef <case-id> | incident-import-ocsf <case-id>".into()),
+        _ => Err("usage: huntsman-dingo status | serve [port] | service-identity <pid> <binary> | service-lock-status <lock-dir> | resolve <hostname> | ip-inspect <ip-address> | geoint-sources | geoint-endpoints | investigation-create <title> | incident-import-hibp <case-id> | incident-import-owned <case-id> | incident-import-catalogue <case-id> | incident-import-stix <case-id> | incident-import-page <case-id> | incident-import-ecs <case-id> | incident-import-cef <case-id> | incident-import-ocsf <case-id>".into()),
     }
 }
 fn main() -> ExitCode {
@@ -470,8 +477,34 @@ mod tests {
         assert!(body.contains("au-abs-asgs-ed4"));
         assert!(body.contains("qld-qscf"));
         assert!(body.contains("au-gnaf"));
+        assert!(geoint::validate_endpoint_registry().is_ok());
         Ok(())
     }
+    #[test]
+    fn geoint_endpoints_endpoint_returns_configured_registry() -> Result<(), Box<dyn std::error::Error>> {
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let address = listener.local_addr()?;
+        let client = std::thread::spawn(move || -> std::io::Result<Vec<u8>> {
+            let mut socket = TcpStream::connect(address)?;
+            let request = format!(
+                "GET /api/geoint/endpoints HTTP/1.1\\r\\nHost: 127.0.0.1:{}\\r\\n\\r\\n",
+                address.port()
+            );
+            socket.write_all(request.as_bytes())?;
+            socket.shutdown(std::net::Shutdown::Write)?;
+            let mut response = Vec::new();
+            socket.read_to_end(&mut response)?;
+            Ok(response)
+        });
+        let (stream, _) = listener.accept()?;
+        handle(stream, address.port())?;
+        let response = String::from_utf8(client.join().map_err(|_| "endpoint HTTP client panicked")??)?;
+        assert!(response.starts_with("HTTP/1.1 200 OK"));
+        assert!(response.contains("abs-asgs-2026-sa1"));
+        assert!(response.contains("qld-qscf-feature"));
+        Ok(())
+    }
+
     #[test]
     fn hostname() {
         assert!(resolve("bad/name").is_err())

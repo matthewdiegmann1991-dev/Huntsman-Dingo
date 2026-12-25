@@ -68,3 +68,28 @@ The Rust module tests catalogue completeness, unique identifiers, HTTPS discover
 - QSpatial: https://qldspatial.information.qld.gov.au/catalogue/custom/index.page
 - Queensland Spatial Cadastral Fabric: https://www.nrmmrrd.qld.gov.au/data-mapping/initiatives/cadastral-address-modernisation-project
 - Queensland Globe help: https://qldglobe.information.qld.gov.au/help-info/import-data.html
+
+## Configured service endpoints
+
+The machine-readable endpoint registry is `config/geoint/endpoints.json`. It contains 58 entries:
+- 17 ASGS Edition 4 (2026) ArcGIS MapServer endpoints listed by ABS.
+- 16 ASGS Edition 3 (2021) historical ArcGIS MapServer endpoints.
+- Queensland QSCF FeatureServer, QSCF Foundation MapServer, mining permits MapServer/WMS, and Geological Survey WMS/WFS.
+- National Composite Gazetteer ArcGIS REST, WMS and WFS services.
+- Digital Earth Australia WMS, WMTS and WCS services.
+- Geoscience Australia basemap, topographic index, surface geology, critical minerals, SRTM DEM and geophysical grid services.
+- Catalogue-only records for G-NAF, ELVIS, historical aerial imagery, QSpatial and Queensland Globe; these are deliberately not represented as live APIs.
+- Queensland SISP imagery is disabled pending access/terms confirmation.
+
+The API route `GET /api/geoint/endpoints` and CLI command `geoint-endpoints` expose the same embedded registry. Endpoint probes are opt-in and are run with `scripts/verify-geoint-endpoints.sh`; they use HTTPS GET requests, TLS verification, bounded timeouts and no credentials. A successful HTTP response is not sufficient by itself: ArcGIS JSON and OGC XML response content is also checked.
+
+### Endpoint verification
+
+Run from the repository root:
+
+```bash
+bash scripts/verify-geoint-endpoints.sh
+```
+
+Requirements: `curl`, `jq`, Bash. The script does not download datasets or query personal records. It checks public service metadata/capabilities only. Run it on the intended Termux device to establish mobile-network reachability; a hosted CI runner cannot prove the phone's DNS, carrier or TLS path.
+

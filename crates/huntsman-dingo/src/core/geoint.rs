@@ -237,6 +237,53 @@ pub fn catalogue_json() -> Result<String, serde_json::Error> {
     serde_json::to_string(DATASET_SOURCES)
 }
 
+/// Embedded public endpoint configuration. The manifest is read-only at runtime.
+const ENDPOINTS_JSON: &str = include_str!("../../../../config/geoint/endpoints.json");
+
+pub fn endpoints_json() -> &'static str {
+    ENDPOINTS_JSON
+}
+
+/// Validates endpoint identifiers, HTTPS-only URLs, and health-check declarations.
+pub fn validate_endpoint_registry() -> Result<usize, &'static str> {
+    let value: serde_json::Value =
+        serde_json::from_str(ENDPOINTS_JSON).map_err(|_| "invalid endpoint registry JSON")?;
+    if value.get("schema_version").and_then(serde_json::Value::as_u64) != Some(1) {
+        return Err("unsupported endpoint registry schema");
+    }
+    let endpoints = value
+        .get("endpoints")
+        .and_then(serde_json::Value::as_array)
+        .ok_or("endpoint registry has no endpoint array")?;
+    for (index, endpoint) in endpoints.iter().enumerate() {
+        let id = endpoint.get("id").and_then(serde_json::Value::as_str)
+            .ok_or("endpoint id is missing")?;
+        let url = endpoint.get("url").and_then(serde_json::Value::as_str)
+            .ok_or("endpoint URL is missing")?;
+        let enabled = endpoint.get("enabled").and_then(serde_json::Value::as_bool)
+            .ok_or("endpoint enabled flag is missing")?;
+        let probe = endpoint.get("healthcheck_url")
+            .and_then(serde_json::Value::as_str);
+        if id.is_empty() || !url.starts_with("https://") {
+            return Err("endpoint id or HTTPS URL is invalid");
+        }
+        if enabled && probe.is_none() {
+            return Err("enabled endpoint must have a health-check URL");
+        }
+        if let Some(probe_url) = probe {
+            if !probe_url.starts_with("https://") {
+                return Err("health-check URL must use HTTPS");
+            }
+        }
+        if endpoints[..index].iter().any(|prior| {
+            prior.get("id").and_then(serde_json::Value::as_str) == Some(id)
+        }) {
+            return Err("duplicate endpoint id");
+        }
+    }
+    Ok(endpoints.len())
+}
+
 pub fn find_source(id: &str) -> Option<&'static DatasetSource> {
     DATASET_SOURCES.iter().find(|source| source.id == id)
 }
@@ -272,6 +319,16 @@ mod tests {
         assert!(find_source("au-abs-asgs-ed4").is_some());
         assert!(find_source("qld-qscf").is_some());
         assert!(find_source("not-a-source").is_none());
+    }
+
+    #[test]
+    fn endpoint_registry_is_valid_and_has_expected_coverage() {
+        let count = validate_endpoint_registry();
+        assert!(count.is_ok());
+        assert!(count.unwrap_or_default() >= 50);
+        assert!(endpoints_json().contains("abs-asgs-2026-sa1"));
+        assert!(endpoints_json().contains("qld-qscf-feature"));
+        assert!(endpoints_json().contains("dea-ows-wcs"));
     }
 
     #[test]
