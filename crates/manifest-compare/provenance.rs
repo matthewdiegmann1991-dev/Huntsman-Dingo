@@ -573,7 +573,10 @@ mod tests {
                 objects >= 4,
                 "expected commits, trees and blobs to be inventoried"
             );
-            assert!(reachable < objects, "orphan blob must be excluded from reachable traversal");
+            assert!(
+                reachable < objects,
+                "orphan blob must be excluded from reachable traversal"
+            );
             assert!(
                 blobs >= 2,
                 "expected committed and orphan blobs to be inventoried"
