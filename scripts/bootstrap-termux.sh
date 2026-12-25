@@ -21,7 +21,10 @@ repo=https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo.git
 target="$HOME/Huntsman-Dingo"
 state="$HOME/.local/state/huntsman-dingo"
 mkdir -p "$state"
-exec 9>"$state/.bootstrap.lock"
+lock="$state/.bootstrap.lock"
+[[ ! -L "$lock" ]] || fail 'Bootstrap lock must not be a symlink'
+[[ ! -e "$lock" || -f "$lock" ]] || fail 'Bootstrap lock must be a regular file'
+exec 9>>"$lock" || fail 'Unable to open bootstrap lock'
 flock -n 9 || fail 'Another bootstrap is running'
 if [[ -e "$target" ]]; then
   [[ -d "$target/.git" ]] || fail 'Target exists and is not a Git checkout'
