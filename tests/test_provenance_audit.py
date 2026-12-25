@@ -241,5 +241,103 @@ class GitIntegrationTests(unittest.TestCase):
             self.assertTrue(report["worktree_dirty"])
 
 
+
+
+class AdversarialHistoryTests(unittest.TestCase):
+    def test_hash_all_blobs_retains_expected_and_needed_digests(self):
+        with tempfile.TemporaryDirectory() as temp:
+            repo = pathlib.Path(temp)
+            subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+            payload = b"hash-all-blobs regression\x00payload\n"
+            oid = subprocess.run(
+                ["git", "hash-object", "-w", "--stdin"],
+                cwd=repo, input=payload, stdout=subprocess.PIPE, check=True
+            ).stdout.decode().strip()
+            digest = hashlib.sha256(payload).hexdigest()
+
+            retained, matches = AUDIT.hash_all_blobs(
+                [oid], {digest}, {oid}
+            )
+
+            self.assertEqual(retained, {oid: digest})
+            self.assertEqual(matches, {digest: [oid]})
+
+    def test_actual_invalid_utf8_git_tree_path_is_preserved(self):
+        with tempfile.TemporaryDirectory() as temp:
+            repo = pathlib.Path(temp)
+            subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+            subprocess.run(
+                ["git", "config", "user.name", "Forensic Test"],
+                cwd=repo, check=True
+            )
+            subprocess.run(
+                ["git", "config", "user.email", "forensic@example.invalid"],
+                cwd=repo, check=True
+            )
+            raw_path = b"invalid-\xff-path.bin"
+            blob = subprocess.run(
+                ["git", "hash-object", "-w", "--stdin"], cwd=repo,
+                input=b"evidence", stdout=subprocess.PIPE, check=True
+            ).stdout.decode().strip()
+            tree_input = b"100644 blob " + blob.encode("ascii") + b"\t" + raw_path + b"\0"
+            tree = subprocess.run(
+                ["git", "mktree", "-z"], cwd=repo, input=tree_input,
+                stdout=subprocess.PIPE, check=True
+            ).stdout.decode().strip()
+            subprocess.run(
+                ["git", "commit-tree", tree, "-m", "invalid byte path"],
+                cwd=repo, stdout=subprocess.PIPE, check=True
+            )
+            rows = AUDIT.parse_tree_paths(
+                subprocess.run(
+                    ["git", "ls-tree", "-r", "-z", "--full-tree", tree],
+                    cwd=repo, stdout=subprocess.PIPE, check=True
+                ).stdout
+            )
+            self.assertEqual(rows, [(raw_path, blob)])
+
+    def test_shallow_repository_is_explicitly_incomplete(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            source = root / "source"
+            shallow = root / "shallow"
+            source.mkdir()
+            subprocess.run(["git", "init", "-q"], cwd=source, check=True)
+            subprocess.run(
+                ["git", "config", "user.name", "Forensic Test"],
+                cwd=source, check=True
+            )
+            subprocess.run(
+                ["git", "config", "user.email", "forensic@example.invalid"],
+                cwd=source, check=True
+            )
+            (source / "history.txt").write_text("first\n")
+            subprocess.run(["git", "add", "."], cwd=source, check=True)
+            subprocess.run(["git", "commit", "-qm", "first"], cwd=source, check=True)
+            (source / "history.txt").write_text("second\n")
+            subprocess.run(["git", "commit", "-qam", "second"], cwd=source, check=True)
+
+            subprocess.run(
+                ["git", "clone", "--depth=1", f"file://{source}", str(shallow)],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True
+            )
+            head = subprocess.run(
+                ["git", "rev-parse", "HEAD"], cwd=shallow,
+                stdout=subprocess.PIPE, check=True
+            ).stdout.decode().strip()
+            manifest = root / "shallow-manifest.json"
+            manifest.write_text(json.dumps({
+                "files": [],
+                "derived_workspace": {"current_file_hashes": []}
+            }))
+
+            report = AUDIT.audit(shallow, manifest, head)
+
+            self.assertTrue(report["shallow_repository"])
+            self.assertFalse(report["history_complete"])
+            self.assertTrue(report["scan_complete"])
+            self.assertTrue(report["manifest_unchanged"])
+
+
 if __name__ == "__main__":
     unittest.main()
