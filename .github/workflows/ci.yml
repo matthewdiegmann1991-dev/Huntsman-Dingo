@@ -42,6 +42,9 @@ jobs:
           for f in scripts/*.sh; do bash -n "$f"; done
           ! grep -n 'staywatch' scripts/*.sh
 
+      - name: WiGLE audit manifest regression
+        run: bash scripts/test-wigle-audit-manifest.sh
+
       - name: Bootstrap source-status regression
         run: bash scripts/test-bootstrap-status.sh
 
