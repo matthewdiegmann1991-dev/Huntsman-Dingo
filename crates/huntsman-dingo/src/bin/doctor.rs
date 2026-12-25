@@ -71,12 +71,14 @@ where
             "--repo" => {
                 let val = iter
                     .next()
+                    .filter(|value| !value.is_empty() && !value.starts_with('-'))
                     .ok_or_else(|| "--repo requires a directory path".to_string())?;
                 opts.repo_dir = PathBuf::from(val);
             }
             "--state-dir" => {
                 let val = iter
                     .next()
+                    .filter(|value| !value.is_empty() && !value.starts_with('-'))
                     .ok_or_else(|| "--state-dir requires a directory path".to_string())?;
                 opts.state_dir = Some(PathBuf::from(val));
             }
