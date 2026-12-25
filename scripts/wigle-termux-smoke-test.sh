@@ -41,7 +41,7 @@ KML
 
 cat > "$tmp/fixtures/sample.gpx" <<'GPX'
 <?xml version="1.0" encoding="UTF-8"?>
-<gpx version="1.1"><wpt lat="-27.4" lon="153.0"><ele>22</ele><time>2026-12-26T01:02:03Z</time><name>Fixture waypoint</name></wpt>
+<gpx version="1.1"><wpt lat="-27.4" lon="153.0"><ele>22</ele><time>2026-12-26T01:02:03Z</time><hdop>0.8</hdop><name>Fixture waypoint</name></wpt>
 <trk><trkseg><trkpt lat="-27.4" lon="153.0"><time>2026-12-26T01:02:04Z</time></trkpt></trkseg></trk></gpx>
 GPX
 
@@ -70,7 +70,17 @@ for file in "$tmp"/fixtures/*; do
     "$bin" "$file" --vault "$tmp/vault" --db "$tmp/derived.sqlite3" >/dev/null
 done
 
-# Repeat one import to prove record-level idempotency.
+# Snapshot content-table counts before the repeat import. import_runs is intentionally
+# excluded because each invocation creates a new audit event.
+python3 - "$tmp/derived.sqlite3" > "$tmp/counts-before.json" <<'PY'
+import json, sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+tables = ["source_files", "source_tables", "source_rows", "observations", "routes"]
+print(json.dumps({t: db.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in tables}))
+db.close()
+PY
+
+# Repeat one import to prove content-level idempotency.
 "$bin" "$tmp/fixtures/sample.csv" --vault "$tmp/vault" --db "$tmp/derived.sqlite3" >/dev/null
 
 python3 - "$tmp" <<'PY'
@@ -96,6 +106,25 @@ csv_rows = db.execute("SELECT COUNT(*) FROM source_rows WHERE source_sha256=? AN
 assert csv_rows == 1, csv_rows
 assert db.execute("SELECT COUNT(*) FROM observations WHERE source_sha256=? AND source_table='csv'", (csv_hash,)).fetchone()[0] == 1
 assert db.execute("SELECT COUNT(*) FROM source_rows WHERE source_sha256=? AND source_table='csv_metadata'", (csv_hash,)).fetchone()[0] == 1
+
+# CSV: raw timestamp remains timezone-naive; accuracy is explicit metres.
+csv_fields = db.execute("SELECT bssid, bssid_normalized, rssi_dbm, latitude, longitude, accuracy_m, first_seen_raw, first_seen_utc FROM observations WHERE source_sha256=? AND source_table='csv'", (csv_hash,)).fetchone()
+assert csv_fields == ("aa:bb:cc:dd:ee:ff", "aa:bb:cc:dd:ee:ff", -61.0, -27.4, 153.0, 4.5, "2026-12-26 01:02:03", None), csv_fields
+
+# KML: verify extracted MAC, signal, coordinates and placemark name.
+kml_hash = expected["sample.kml"]
+kml_fields = db.execute("SELECT bssid_normalized, rssi_dbm, latitude, longitude, ssid FROM observations WHERE source_sha256=? AND source_table='kml_placemark'", (kml_hash,)).fetchone()
+assert kml_fields == ("aa:bb:cc:dd:ee:ff", -62.0, -27.4, 153.0, "Fixture AP"), kml_fields
+
+# GPX: verify waypoint coordinates, altitude, explicit UTC time and HDOP separation.
+gpx_hash = expected["sample.gpx"]
+gpx_fields = db.execute("SELECT latitude, longitude, altitude_m, first_seen_utc, hdop, accuracy_m FROM observations WHERE source_sha256=? AND source_table='wpt'", (gpx_hash,)).fetchone()
+assert gpx_fields == (-27.4, 153.0, 22.0, "2026-12-26T01:02:03Z", 0.8, None), gpx_fields
+
+# Repeat import must not add content records or alter source manifest/table data.
+before = json.loads((root / "counts-before.json").read_text())
+after = {t: db.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in before}
+assert after == before, (before, after)
 print(json.dumps({
     "status": "PASS",
     "architecture": "aarch64",
@@ -105,6 +134,8 @@ print(json.dumps({
     "network_location_join": "PASS",
     "route_import": "PASS",
     "idempotency": "PASS",
+    "field_assertions": {"SQLite": "PASS", "CSV": "PASS", "KML": "PASS", "GPX": "PASS"},
+    "repeat_import_content_counts": "PASS",
     "original_and_vault_hashes": "PASS"
 }, indent=2))
 db.close()
