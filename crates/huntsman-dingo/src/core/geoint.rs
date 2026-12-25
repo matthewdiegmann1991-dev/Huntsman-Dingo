@@ -246,6 +246,9 @@ pub fn endpoints_json() -> &'static str {
 
 const ALLOWED_ENDPOINT_HOSTS: &[&str] = &[
     "data.gov.au",
+    "ecat.ga.gov.au",
+    "explorer.dea.ga.gov.au",
+    "linkeddata.pid.geoscience.gov.au",
     "elevation.fsdf.org.au",
     "geo.abs.gov.au",
     "geology.information.qld.gov.au",
@@ -262,7 +265,10 @@ fn endpoint_https_host(url: &str) -> Option<&str> {
     if url.chars().any(char::is_whitespace) {
         return None;
     }
-    let authority = url.strip_prefix("https://")?.split(['/', '?', '#']).next()?;
+    let authority = url
+        .strip_prefix("https://")?
+        .split(['/', '?', '#'])
+        .next()?;
     if authority.is_empty()
         || authority.len() > 253
         || authority
@@ -280,7 +286,11 @@ fn endpoint_https_host(url: &str) -> Option<&str> {
 fn validate_endpoint_registry_json(raw: &str) -> Result<usize, &'static str> {
     let value: serde_json::Value =
         serde_json::from_str(raw).map_err(|_| "invalid endpoint registry JSON")?;
-    if value.get("schema_version").and_then(serde_json::Value::as_u64) != Some(1) {
+    if value
+        .get("schema_version")
+        .and_then(serde_json::Value::as_u64)
+        != Some(1)
+    {
         return Err("unsupported endpoint registry schema");
     }
     let policy = value
@@ -355,13 +365,14 @@ fn validate_endpoint_registry_json(raw: &str) -> Result<usize, &'static str> {
                 .get("healthcheck_kind")
                 .and_then(serde_json::Value::as_str)
                 .ok_or("health-check kind is missing")?;
-            if !matches!(kind, "arcgis-json" | "ogc-xml") {
+            if !matches!(kind, "arcgis-json" | "arcgis-directory-json" | "ogc-xml" | "ckan-json" | "stac-json" | "ogc-api-json" | "geonetwork-json") {
                 return Err("health-check kind is not supported");
             }
         }
-        if endpoints[..index].iter().any(|prior| {
-            prior.get("id").and_then(serde_json::Value::as_str) == Some(id)
-        }) {
+        if endpoints[..index]
+            .iter()
+            .any(|prior| prior.get("id").and_then(serde_json::Value::as_str) == Some(id))
+        {
             return Err("duplicate endpoint id");
         }
     }
@@ -421,7 +432,9 @@ mod tests {
     }
 
     #[test]
-    fn endpoint_registry_rejects_private_network_policy() -> Result<(), Box<dyn std::error::Error>> {
+    fn endpoint_registry_rejects_private_network_policy()
+    -> Result<(), Box<dyn std::error::Error>>
+    {
         let mut value: serde_json::Value = serde_json::from_str(ENDPOINTS_JSON)?;
         value["policy"]["allow_private_network_targets"] = serde_json::json!(true);
         assert!(validate_endpoint_registry_json(&value.to_string()).is_err());
