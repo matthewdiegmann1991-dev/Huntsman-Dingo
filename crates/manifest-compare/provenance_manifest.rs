@@ -62,9 +62,7 @@ fn string_array<'a>(value: Option<&'a Value>, label: &str) -> io::Result<&'a [Va
         .and_then(Value::as_array)
         .map(Vec::as_slice)
         .ok_or_else(|| {
-            io::Error::other(format!(
-                "manifest field {label} is missing or not an array"
-            ))
+            io::Error::other(format!("manifest field {label} is missing or not an array"))
         })
 }
 
