@@ -538,13 +538,13 @@
       "jurisdiction": "queensland",
       "theme": "mining-tenure",
       "protocol": "ogc-wms",
-      "url": "https://spatial-gis.information.qld.gov.au/arcgis/services/services/Economy/MinesPermitsCurrent/MapServer/WMSServer",
-      "healthcheck_url": "https://spatial-gis.information.qld.gov.au/arcgis/services/services/Economy/MinesPermitsCurrent/MapServer/WMSServer?service=WMS&request=GetCapabilities&version=1.3.0",
+      "url": "https://spatial-gis.information.qld.gov.au/arcgis/services/Economy/MinesPermitsCurrent/MapServer/WMSServer",
+      "healthcheck_url": "https://spatial-gis.information.qld.gov.au/arcgis/services/Economy/MinesPermitsCurrent/MapServer/WMSServer?service=WMS&request=GetCapabilities&version=1.3.0",
       "healthcheck_kind": "ogc-xml",
       "auth": "none",
       "enabled": true,
       "default_crs": "Layer-specific",
-      "notes": "WMS renders map images; use MapServer for feature queries."
+      "notes": "Queensland current mining permits WMS; use MapServer for attribute/feature queries."
     },
     {
       "id": "qld-geology-wms",
@@ -1035,6 +1035,76 @@
       "enabled": true,
       "default_crs": "service or collection-specific",
       "notes": "Folder discovery; direct geography MapServer endpoints are separately listed above."
+    },
+    {
+      "id": "qld-geology-detailed-map",
+      "name": "Queensland detailed geology MapServer",
+      "jurisdiction": "queensland",
+      "theme": "geology",
+      "protocol": "arcgis-rest",
+      "url": "https://spatial-gis.information.qld.gov.au/arcgis/rest/services/GeoscientificInformation/GeologyDetailed/MapServer",
+      "healthcheck_url": "https://spatial-gis.information.qld.gov.au/arcgis/rest/services/GeoscientificInformation/GeologyDetailed/MapServer?f=pjson",
+      "healthcheck_kind": "arcgis-json",
+      "auth": "none",
+      "enabled": true,
+      "default_crs": "GDA2020 source; service/layer CRS metadata required",
+      "notes": "Detailed 1:100k geology, field sites, structures, faults, folds, lineaments, surface and solid geology."
+    },
+    {
+      "id": "qld-geology-state-map",
+      "name": "Queensland state geology MapServer",
+      "jurisdiction": "queensland",
+      "theme": "geology",
+      "protocol": "arcgis-rest",
+      "url": "https://spatial-gis.information.qld.gov.au/arcgis/rest/services/GeoscientificInformation/GeologyState/MapServer",
+      "healthcheck_url": "https://spatial-gis.information.qld.gov.au/arcgis/rest/services/GeoscientificInformation/GeologyState/MapServer?f=pjson",
+      "healthcheck_kind": "arcgis-json",
+      "auth": "none",
+      "enabled": true,
+      "default_crs": "GDA2020 source; service/layer CRS metadata required",
+      "notes": "State 1:2M geology, boundaries, faults, folds and surface geology."
+    },
+    {
+      "id": "qld-geology-state-feature",
+      "name": "Queensland state geology FeatureServer",
+      "jurisdiction": "queensland",
+      "theme": "geology",
+      "protocol": "arcgis-rest",
+      "url": "https://spatial-gis.information.qld.gov.au/arcgis/rest/services/GeoscientificInformation/GeologyState/FeatureServer",
+      "healthcheck_url": "https://spatial-gis.information.qld.gov.au/arcgis/rest/services/GeoscientificInformation/GeologyState/FeatureServer?f=pjson",
+      "healthcheck_kind": "arcgis-json",
+      "auth": "none",
+      "enabled": true,
+      "default_crs": "GDA2020 source; service/layer CRS metadata required",
+      "notes": "Feature access to state geological boundaries, faults, folds and natural/cartographic features."
+    },
+    {
+      "id": "qld-mineral-tenement-feature",
+      "name": "Queensland mineral tenements FeatureServer",
+      "jurisdiction": "queensland",
+      "theme": "mining-tenure",
+      "protocol": "arcgis-rest",
+      "url": "https://spatial-gis.information.qld.gov.au/arcgis/rest/services/Economy/MineralTenement/FeatureServer",
+      "healthcheck_url": "https://spatial-gis.information.qld.gov.au/arcgis/rest/services/Economy/MineralTenement/FeatureServer?f=pjson",
+      "healthcheck_kind": "arcgis-json",
+      "auth": "none",
+      "enabled": true,
+      "default_crs": "GDA2020 source; service/layer CRS metadata required",
+      "notes": "GSQ MineralTenementML feature service for mineral permits, licences and leases; GDA2020 source data."
+    },
+    {
+      "id": "qld-mineral-tenement-map",
+      "name": "Queensland mineral tenements MapServer",
+      "jurisdiction": "queensland",
+      "theme": "mining-tenure",
+      "protocol": "arcgis-rest",
+      "url": "https://spatial-gis.information.qld.gov.au/arcgis/rest/services/Economy/MineralTenement/MapServer",
+      "healthcheck_url": "https://spatial-gis.information.qld.gov.au/arcgis/rest/services/Economy/MineralTenement/MapServer?f=pjson",
+      "healthcheck_kind": "arcgis-json",
+      "auth": "none",
+      "enabled": true,
+      "default_crs": "GDA2020 source; service/layer CRS metadata required",
+      "notes": "Map rendering and identify service for GSQ mineral permits, licences and leases."
     }
   ]
 }
