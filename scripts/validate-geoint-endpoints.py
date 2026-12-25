@@ -67,7 +67,9 @@ def resolve_public_ips(host: str) -> tuple[str, ...]:
     return tuple(sorted(address.compressed for address in addresses))
 
 
-def validate_registry(path: Path, resolver=resolve_public_ips):
+def validate_registry(path: Path, resolver=None):
+    if resolver is None:
+        resolver = resolve_public_ips
     try:
         config = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
