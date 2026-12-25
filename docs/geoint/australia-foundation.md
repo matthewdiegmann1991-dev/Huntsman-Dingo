@@ -71,7 +71,7 @@ The Rust module tests catalogue completeness, unique identifiers, HTTPS discover
 
 ## Configured service endpoints
 
-The machine-readable endpoint registry is `config/geoint/endpoints.json`. It contains 72 entries (66 public service endpoints enabled for metadata health checks and 6 catalogue-only or access-restricted entries):
+The machine-readable endpoint registry is `config/geoint/endpoints.json`. It contains 73 entries (67 public service endpoints enabled for metadata health checks and 6 catalogue-only or access-restricted entries):
 - 17 ASGS Edition 4 (2026) ArcGIS MapServer endpoints listed by ABS.
 - 16 ASGS Edition 3 (2021) historical ArcGIS MapServer endpoints.
 - Queensland QSCF LPPF FeatureServer and MapServer, QSCF Foundation FeatureServer and MapServer, current QSCF time-aware MapServer, legacy DCDB time-aware FeatureServer, mining permits MapServer/WMS, and Geological Survey WMS/WFS.
