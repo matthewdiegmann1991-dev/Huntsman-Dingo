@@ -786,4 +786,44 @@ mod tests {
         Ok(())
     }
 
+
+    #[cfg(unix)]
+    #[test]
+    fn history_preserves_non_utf8_path_bytes() -> io::Result<()> {
+        use std::os::unix::ffi::OsStringExt;
+
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).map_err(io::Error::other)?.as_nanos();
+        let root = env::temp_dir().join(format!("huntsman-nonutf8-{}-{nonce}", std::process::id()));
+        let repo = root.join("repo");
+        std::fs::create_dir_all(&repo)?;
+        let result = (|| -> io::Result<()> {
+            for args in [
+                ["init", "-q", ""],
+                ["config", "user.name", "Byte Path Test"],
+                ["config", "user.email", "bytes@example.invalid"],
+            ] {
+                let args: Vec<&str> = args.into_iter().filter(|s| !s.is_empty()).collect();
+                let status = Command::new("git").args(args).current_dir(&repo).status()?;
+                if !status.success() { return Err(io::Error::other("git fixture setup failed")); }
+            }
+            let name = std::ffi::OsString::from_vec(vec![0xff, b'.', b't', b'x', b't']);
+            std::fs::write(repo.join(name), b"opaque path bytes\n")?;
+            let add = Command::new("git").args(["add", "-A"]).current_dir(&repo).status()?;
+            if !add.success() { return Err(io::Error::other("git add failed")); }
+            let commit = Command::new("git").args(["commit", "-qm", "non-UTF8 path"])
+                .current_dir(&repo).status()?;
+            if !commit.success() { return Err(io::Error::other("git commit failed")); }
+            let history = root.join("history.jsonl");
+            history::reconstruct(&repo, &history)?;
+            let records = std::fs::read_to_string(history)?;
+            assert!(records.contains("\"new_path_bytes_hex\":\"ff2e747874\""), "{records}");
+            assert!(records.contains("\"new_path_utf8\":null"), "{records}");
+            Ok(())
+        })();
+        let cleanup = std::fs::remove_dir_all(&root);
+        result?;
+        cleanup?;
+        Ok(())
+    }
+
 }
