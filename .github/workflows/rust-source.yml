@@ -76,6 +76,8 @@ jobs:
           persist-credentials: false
       - name: Install Android SDK and NDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
       - name: Install Rust Android target and NDK toolchain
         shell: bash
         run: |
