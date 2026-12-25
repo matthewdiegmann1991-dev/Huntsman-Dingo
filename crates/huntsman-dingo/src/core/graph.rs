@@ -64,8 +64,9 @@ impl EntityGraph {
         });
         if !host.is_empty() {
             entry.source_hosts.insert(host);
+            // An unattributed observation cannot establish primary evidence.
+            entry.has_primary |= is_primary;
         }
-        entry.has_primary |= is_primary;
         entry.contested |= conflicts_existing;
 
         let nbrs = self.adjacency.entry(from_key).or_default();
@@ -158,6 +159,29 @@ mod tests {
             g.edge_state(&a, &b, "resolves_to"),
             Some(ClaimState::Corroborated)
         );
+    }
+
+    #[test]
+    fn blank_source_cannot_promote_an_edge_to_verified() -> Result<(), &'static str> {
+        let a = TypedId::new("fixture", "a")?;
+        let b = TypedId::new("fixture", "b")?;
+        for reverse in [false, true] {
+            let mut g = EntityGraph::new();
+            let observations = if reverse {
+                [("secondary.invalid", false), ("  ", true)]
+            } else {
+                [("  ", true), ("secondary.invalid", false)]
+            };
+            for (host, primary) in observations {
+                g.add_observation(a.clone(), b.clone(), "link", host, primary, false);
+            }
+            assert_eq!(g.edge_state(&a, &b, "link"), Some(ClaimState::Inferred));
+            g.add_observation(a.clone(), b.clone(), "link", "primary.invalid", true, false);
+            assert_eq!(g.edge_state(&a, &b, "link"), Some(ClaimState::Verified));
+            g.add_observation(a.clone(), b.clone(), "link", "", false, true);
+            assert_eq!(g.edge_state(&a, &b, "link"), Some(ClaimState::Unresolved));
+        }
+        Ok(())
     }
 
     #[test]
