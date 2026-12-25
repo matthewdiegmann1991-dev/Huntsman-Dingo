@@ -16,8 +16,8 @@ done
 pkg-config --exists sqlite3 || fail 'SQLite development files unavailable'
 [[ "$(rustc -vV)" == *$'\nhost: aarch64-linux-android\n'* ]] ||
   fail 'Native Android Rust compiler required'
-bootstrap_commit='4075f33ef0cd8e7135399552ad4f399e29272cdf'
-bootstrap_blob='769b816850fcf33ed1c3dd2ceb242579e6437f29'
+bootstrap_commit='e67b88bc3d92d870594af79046871367a0d13feb'
+bootstrap_blob='cd5d0966f99a45062f74d1bbce4b86dc6db0279c'
 tmp="$(mktemp)"
 trap 'rm -f -- "$tmp"' EXIT
 curl --proto '=https' --tlsv1.2 -fsSL --retry 2 \
