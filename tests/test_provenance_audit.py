@@ -26,6 +26,13 @@ class ClassificationTests(unittest.TestCase):
         self.assertEqual(got["classification"], "HISTORICAL_DELETION_HASH_UNVERIFIED")
         self.assertEqual(got["path_state"], "DELETED_FROM_HEAD")
 
+    def test_intentional_removal_record_contradicted_by_head(self):
+        got = AUDIT.classify("x", "a" * 64, True, "b" * 64, True, [], [], True)
+        self.assertEqual(
+            got["classification"], "INTENTIONAL_REMOVAL_RECORD_CONTRADICTED"
+        )
+        self.assertEqual(got["path_state"], "PRESENT_AT_HEAD")
+
     def test_exact_historical_hash(self):
         history = [{"commit": "c", "blob_oid": "b", "exact_hash": True}]
         got = AUDIT.classify("x", "a" * 64, False, None, False, history, [], False)
@@ -127,6 +134,7 @@ class GitIntegrationTests(unittest.TestCase):
             old_cwd = pathlib.Path.cwd()
             try:
                 report = AUDIT.audit(repo, manifest_path, head)
+                self.assertEqual(pathlib.Path.cwd(), old_cwd)
             finally:
                 os.chdir(old_cwd)
 
@@ -200,6 +208,37 @@ class GitIntegrationTests(unittest.TestCase):
                     AUDIT.audit(repo, manifest, head)
             finally:
                 os.chdir(old_cwd)
+
+
+    def test_worktree_modification_is_separate_from_head_history(self):
+        with tempfile.TemporaryDirectory() as temp:
+            repo = pathlib.Path(temp)
+            subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+            subprocess.run(["git", "config", "user.name", "Forensic Test"], cwd=repo, check=True)
+            subprocess.run(["git", "config", "user.email", "forensic@example.invalid"], cwd=repo, check=True)
+            original = b"committed content\n"
+            (repo / "evidence.bin").write_bytes(original)
+            subprocess.run(["git", "add", "evidence.bin"], cwd=repo, check=True)
+            subprocess.run(["git", "commit", "-qm", "commit evidence"], cwd=repo, check=True)
+            head = subprocess.run(
+                ["git", "rev-parse", "HEAD"], cwd=repo,
+                stdout=subprocess.PIPE, check=True
+            ).stdout.decode().strip()
+            (repo / "evidence.bin").write_bytes(b"modified working copy\n")
+            manifest = repo.parent / (repo.name + "-manifest.json")
+            manifest.write_text(json.dumps({
+                "files": [{
+                    "path": "evidence.bin",
+                    "sha256": hashlib.sha256(original).hexdigest()
+                }],
+                "derived_workspace": {"current_file_hashes": []}
+            }))
+            report = AUDIT.audit(repo, manifest, head)
+            row = report["records"][0]
+            self.assertEqual(row["classification"], "HISTORICAL_HASH_MATCH")
+            self.assertEqual(row["path_state"], "PRESENT_AT_HEAD")
+            self.assertEqual(row["worktree_state"], "MODIFIED_FROM_HEAD")
+            self.assertTrue(report["worktree_dirty"])
 
 
 if __name__ == "__main__":
