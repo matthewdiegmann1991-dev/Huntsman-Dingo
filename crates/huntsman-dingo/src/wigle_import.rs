@@ -326,7 +326,7 @@ fn import_path(input:&Path,vault:&Path,db_path:&Path)->Result<Value>{
     let db=Connection::open(db_path)?;init_db(&db)?;
     let tx=db.unchecked_transaction()?;
     tx.execute("INSERT OR IGNORE INTO source_files(source_sha256,original_path,original_name,media_type,byte_length,imported_unix,vault_path) VALUES(?1,?2,?3,?4,?5,?6,?7)",
-        params![hash,input.to_string_lossy().to_string(),input.file_name().unwrap_or_default().to_string_lossy().to_string(),kind.label(),bytes.len()as i64,now_unix(),vault_path.to_string_lossy().to_string()])?;
+        params![hash,input.to_string_lossy().to_string(),input.file_name().and_then(|name| name.to_str()).unwrap_or("unknown").to_string(),kind.label(),bytes.len()as i64,now_unix(),vault_path.to_string_lossy().to_string()])?;
     let stats=match kind{Kind::Csv=>import_csv(&tx,&hash,&bytes)?,Kind::Sqlite=>import_sqlite(&tx,&hash,&vault_path)?,Kind::Kml|Kind::Gpx=>import_xml(&tx,&hash,&bytes,kind)?};
     tx.execute("UPDATE source_files SET source_record_count=?2 WHERE source_sha256=?1",params![hash,stats.rows as i64])?;
     tx.execute("INSERT INTO import_runs(source_sha256,run_unix,rows_seen,rows_inserted,status) VALUES(?1,?2,?3,?4,'complete')",
