@@ -2,7 +2,7 @@ name: ci
 
 on:
   push:
-    branches: [main]
+    branches: [main, "refactor/wigle-integration-*"]
   pull_request:
     branches: [main]
 
