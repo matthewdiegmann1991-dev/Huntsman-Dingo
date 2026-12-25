@@ -112,6 +112,39 @@ deploy production first >/dev/null
 cmp "$release_dir/huntsman-dingo" "$dest/huntsman-dingo"
 cp "$state/installed-receipt" "$tmp/original-receipt"
 cp "$state/installed-github-sha" "$tmp/original-sha"
+
+# Reject a lock path that is not a regular file without opening its target.
+lock="$dest/.huntsman-install.lock"
+printf 'lock target must remain unchanged\n' > "$tmp/lock-target"
+cp "$tmp/lock-target" "$tmp/lock-expected"
+rm -- "$lock"
+ln -s "$tmp/lock-target" "$lock"
+set +e
+deploy production first > "$tmp/deployment.log" 2>&1
+rc=$?
+set -e
+cmp "$tmp/lock-expected" "$tmp/lock-target" || {
+  echo 'INSTALL_LOCK_TARGET_CHANGED' >&2
+  exit 1
+}
+[[ "$rc" == 2 && -L "$lock" ]] || { cat "$tmp/deployment.log"; exit 1; }
+assert_original
+rm -- "$lock"
+mkdir "$lock"
+set +e
+deploy production first > "$tmp/deployment.log" 2>&1
+rc=$?
+set -e
+[[ "$rc" == 2 && -d "$lock" ]] || { cat "$tmp/deployment.log"; exit 1; }
+assert_original
+rmdir "$lock"
+printf 'existing lock contents\n' > "$lock"
+cp "$lock" "$tmp/regular-lock-expected"
+deploy production first >/dev/null
+cmp "$tmp/regular-lock-expected" "$lock"
+assert_original
+printf 'INSTALL_LOCK_FIXTURE_PASS\n'
+
 fixture second
 
 # A copy failure used to leave earlier destination binaries replaced.
