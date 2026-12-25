@@ -71,10 +71,10 @@ The Rust module tests catalogue completeness, unique identifiers, HTTPS discover
 
 ## Configured service endpoints
 
-The machine-readable endpoint registry is `config/geoint/endpoints.json`. It contains 73 entries (67 public service endpoints enabled for metadata health checks and 6 catalogue-only or access-restricted entries):
+The machine-readable endpoint registry is `config/geoint/endpoints.json`. It contains 78 entries (72 public service endpoints enabled for metadata health checks and 6 catalogue-only or access-restricted entries):
 - 17 ASGS Edition 4 (2026) ArcGIS MapServer endpoints listed by ABS.
 - 16 ASGS Edition 3 (2021) historical ArcGIS MapServer endpoints.
-- Queensland QSCF LPPF FeatureServer and MapServer, QSCF Foundation FeatureServer and MapServer, current QSCF time-aware MapServer, legacy DCDB time-aware FeatureServer, mining permits MapServer/WMS, and Geological Survey WMS/WFS.
+- Queensland QSCF LPPF FeatureServer and MapServer, QSCF Foundation FeatureServer and MapServer, current QSCF time-aware MapServer, legacy DCDB time-aware FeatureServer, current mining permits MapServer/WMS, mineral tenement MapServer/FeatureServer, state and detailed geology MapServer/FeatureServer, and Geological Survey WMS/WFS.
 - National Composite Gazetteer ArcGIS REST, WMS and WFS services.
 - Digital Earth Australia WMS, WMTS and WCS services.
 - Geoscience Australia basemap, topographic index, surface geology, critical minerals, SRTM DEM, 5 m LiDAR-derived DEM, geophysical grid services, eCat metadata API/CSW, and OGC API feature collections.
@@ -122,3 +122,5 @@ The 5 m DEM is derived from 236 LiDAR surveys acquired between 2001 and 2015, co
 - Queensland ArcGIS REST directory: https://spatial-gis.information.qld.gov.au/arcgis/rest/services?f=pjson
 - ABS ASGS Edition 4 directory: https://geo.abs.gov.au/arcgis/rest/services/ASGS2026?f=pjson
 
+
+- Queensland detailed and state geology services and mineral-tenement FeatureServer/MapServer were added after checking the live public ArcGIS service metadata.
