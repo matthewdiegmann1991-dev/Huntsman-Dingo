@@ -621,17 +621,17 @@ mod tests{
     fn dedicated_ble_ingestion_and_timestamp_candidate_matching_preserve_sources() {
         let db = Connection::open_in_memory().expect("db");
         init_db(&db).expect("schema");
-        let make = |rssi: &str| {
+        let make = |rssi: &str, timestamp: &str| {
             let mut row = BTreeMap::new();
             row.insert("type".into(), "BLE".into());
             row.insert("address".into(), "AA:BB:CC:DD:EE:FF".into());
-            row.insert("timestamp".into(), "2026-12-26T01:02:03Z".into());
+            row.insert("timestamp".into(), timestamp.into());
             row.insert("rssi".into(), rssi.into());
             row.insert("local_name".into(), "sensor".into());
             row
         };
-        insert_observation(&db, "ble-source-a", "bluetooth_devices", 1, &make("-60")).expect("BLE A");
-        insert_observation(&db, "ble-source-b", "bluetooth_devices", 1, &make("-62")).expect("BLE B");
+        insert_observation(&db, "ble-source-a", "bluetooth_devices", 1, &make("-60", "2026-12-26T01:02:03Z")).expect("BLE A");
+        insert_observation(&db, "ble-source-b", "bluetooth_devices", 1, &make("-62", "2026-12-26T01:03:03Z")).expect("BLE B");
         let ble_count: i64 = db.query_row("SELECT COUNT(*) FROM ble_observations", [], |r| r.get(0)).expect("BLE count");
         assert_eq!(ble_count, 2);
         let candidate_count: i64 = db.query_row("SELECT COUNT(*) FROM observation_matches WHERE match_status='candidate'", [], |r| r.get(0)).expect("candidate count");
@@ -639,7 +639,10 @@ mod tests{
         let original_count: i64 = db.query_row("SELECT COUNT(*) FROM observations", [], |r| r.get(0)).expect("original count");
         assert_eq!(original_count, 2);
         assert_eq!(utc_candidate(Some("2026-12-26 01:02:03")), None);
-        insert_observation(&db, "ble-source-c", "bluetooth_devices", 1, &make("-60")).expect("BLE exact");
+        insert_observation(&db, "ble-source-c", "bluetooth_devices", 1, &make("-60", "2026-12-26T01:02:03Z")).expect("BLE exact");
+        insert_observation(&db, "ble-source-d", "bluetooth_devices", 1, &make("-60", "2026-12-26T01:10:03Z")).expect("BLE outside time window");
+        let candidate_total: i64 = db.query_row("SELECT COUNT(*) FROM observation_matches WHERE match_status='candidate'", [], |r| r.get(0)).expect("candidate total");
+        assert_eq!(candidate_total, 2, "only pairs within 120 seconds become candidates");
         let confirmed: i64 = db.query_row("SELECT COUNT(*) FROM observation_matches WHERE match_status='confirmed'", [], |r| r.get(0)).expect("confirmed");
         assert_eq!(confirmed, 1);
     }
