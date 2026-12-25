@@ -11,6 +11,37 @@ test -s "$tmp/check"
 # Both direct checker stages and wrapper inspections must retain the guard.
 [[ "$(grep -Fc 'verify_checkout "$1"' scripts/check-termux-candidate.sh)" == 2 ]]
 [[ "$(grep -Fc 'status --porcelain --untracked-files=all)' scripts/run-native-candidate.sh)" == 2 ]]
+# Extract only the production lock block; never run the native checker here.
+sed -n '/^STATE=/,/^flock -n 9 /p' scripts/run-native-candidate.sh > "$tmp/lock-check"
+test -s "$tmp/lock-check"
+run_lock() (
+  fail() { printf '%s\n' "$*" >&2; exit 77; }
+  export HUNTSMAN_VALIDATION_STATE="$1"
+  source "$tmp/lock-check"
+)
+mkdir "$tmp/lock-state"
+printf 'preserve sentinel\n' > "$tmp/sentinel"
+ln -s "$tmp/sentinel" "$tmp/lock-state/.lock"
+lock_rc=0
+run_lock "$tmp/lock-state" > "$tmp/lock.log" 2>&1 || lock_rc=$?
+[[ "$(cat "$tmp/sentinel")" == 'preserve sentinel' ]] || {
+  echo NATIVE_VALIDATION_LOCK_TARGET_CHANGED >&2
+  exit 1
+}
+[[ "$lock_rc" == 77 ]]
+rm "$tmp/lock-state/.lock"
+mkdir "$tmp/lock-state/.lock"
+lock_rc=0
+run_lock "$tmp/lock-state" > "$tmp/lock.log" 2>&1 || lock_rc=$?
+[[ "$lock_rc" == 77 ]]
+rmdir "$tmp/lock-state/.lock"
+printf 'preserve lock contents\n' > "$tmp/lock-state/.lock"
+run_lock "$tmp/lock-state"
+[[ "$(cat "$tmp/lock-state/.lock")" == 'preserve lock contents' ]]
+rm "$tmp/lock-state/.lock"
+run_lock "$tmp/lock-state"
+[[ -f "$tmp/lock-state/.lock" && ! -s "$tmp/lock-state/.lock" ]]
+printf 'NATIVE_VALIDATION_LOCK_FIXTURE_PASS=4\n'
 mkdir "$tmp/repo"
 cd "$tmp/repo"
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_COUNT=0
