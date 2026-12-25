@@ -175,10 +175,26 @@ fn normalize_bssid(raw: &str) -> Option<String> {
 }
 
 fn address_kind(table: &str, row: &BTreeMap<String,String>) -> Option<&'static str> {
-    let hint = format!("{} {} {}", table, field(row, &["type","recordtype","radio","technology"]).unwrap_or(""), field(row, &["networktype"]).unwrap_or("")).to_ascii_lowercase();
-    if hint.contains("bluetooth") || hint.contains("ble") || hint.contains("bt_") || hint == "bt" || hint.contains("bt ") { Some("bluetooth") }
-    else if hint.contains("wifi") || hint.contains("wi-fi") || table == "network" || table == "location" || table == "csv" { Some("wifi") }
-    else { None }
+    // Prefer explicit record metadata. Tokenise rather than substring-match: "cable"
+    // must never be mistaken for BLE, and generic CSV containers carry no radio type.
+    let explicit = field(row, &["type", "recordtype", "radio", "technology", "networktype"])
+        .unwrap_or("").to_ascii_lowercase();
+    let tokens: BTreeSet<&str> = explicit
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|token| !token.is_empty())
+        .collect();
+    if tokens.iter().any(|t| matches!(*t, "ble" | "bluetooth" | "bt" | "ibeacon" | "eddystone")) {
+        return Some("bluetooth");
+    }
+    if tokens.iter().any(|t| matches!(*t, "wifi" | "wlan" | "80211" | "wi")) {
+        return Some("wifi");
+    }
+    // Known WiGLE SQLite tables provide reliable context; CSV/KML/GPX filenames do not.
+    match table.to_ascii_lowercase().as_str() {
+        "network" | "location" => Some("wifi"),
+        name if name.contains("bluetooth") || name == "ble" || name.starts_with("bt_") => Some("bluetooth"),
+        _ => None,
+    }
 }
 
 fn mac_address_scope(raw: &str) -> Option<&'static str> {
@@ -539,6 +555,21 @@ mod tests{
             .expect("schema columns");
         assert!(columns.contains("bssid_normalized"));
         assert!(columns.contains("hdop"));
+    }
+
+    #[test]
+    fn radio_classification_avoids_substring_false_positives_and_generic_csv_assumptions() {
+        let mut row = BTreeMap::new();
+        row.insert("type".into(), "BLE".into());
+        assert_eq!(address_kind("csv", &row), Some("bluetooth"));
+        row.insert("type".into(), "WIFI".into());
+        assert_eq!(address_kind("csv", &row), Some("wifi"));
+        row.insert("type".into(), "Cable modem".into());
+        assert_eq!(address_kind("csv", &row), None);
+        row.remove("type");
+        assert_eq!(address_kind("csv", &row), None);
+        assert_eq!(address_kind("network", &row), Some("wifi"));
+        assert_eq!(address_kind("bluetooth_devices", &row), Some("bluetooth"));
     }
 
     #[test]
