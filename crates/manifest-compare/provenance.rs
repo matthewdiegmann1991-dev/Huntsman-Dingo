@@ -490,9 +490,9 @@ fn run() -> io::Result<()> {
             "available_objects_outside_rev_list_commit_tree_blob_walk": objects.saturating_sub(reachable_objects),
             "unreachable_object_count_exact": false,
             "blobs": inventory.blobs,
-            "ordered_git_object_inventory_fingerprint": object_inventory_fingerprint,
-            "ordered_blob_sha256_inventory_fingerprint": blob_inventory_fingerprint,
-            "git_object_type_counts": object_type_counts,
+            "ordered_git_object_inventory_fingerprint": inventory.object_fingerprint,
+            "ordered_blob_sha256_inventory_fingerprint": inventory.blob_fingerprint,
+            "git_object_type_counts": inventory.type_counts,
             "shallow_repository": shallow,
             "report": output
         }))
