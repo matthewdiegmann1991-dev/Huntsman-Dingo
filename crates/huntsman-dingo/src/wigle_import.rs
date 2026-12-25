@@ -525,7 +525,7 @@ fn import_path(input:&Path,vault:&Path,db_path:&Path)->Result<Value>{
         "original_path":input.to_string_lossy(),"write_protected_vault_path":vault_path.to_string_lossy(),
         "rows_seen":stats.rows,"new_raw_rows":stats.inserted,"sqlite_tables_discovered":stats.tables,"route_points":stats.routes,
         "original_modified":false,"idempotency":"source digest + table + record number",
-        "timestamps":"original values retained; unambiguous WiGLE CSV FirstSeen gains a separate UTC candidate",
+        "timestamps":"original values retained; only explicit Z-designated values are copied into the UTC field",
         "normalisation":"best effort; originals and raw source rows remain authoritative"}))
 }
 
