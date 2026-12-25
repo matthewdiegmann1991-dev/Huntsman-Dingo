@@ -26,7 +26,6 @@ impl Kind {
 #[derive(Default)]
 struct Stats { rows: u64, inserted: u64, tables: u64, routes: u64 }
 struct CsvDocument { headers: Vec<String>, rows: Vec<Vec<String>>, metadata: BTreeMap<String,String> }
-struct SqliteTableData { columns: Vec<String>, rows: Vec<BTreeMap<String,String>> }
 
 pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
     let args: Vec<OsString> = args.collect();
@@ -302,14 +301,6 @@ fn read_table_columns(source: &Connection, table: &str) -> Result<Vec<String>> {
     Ok(statement.column_names().iter().map(|name| name.to_ascii_lowercase()).collect())
 }
 
-fn read_table(source:&Connection,table:&str)->Result<SqliteTableData>{
-    let esc=table.replace('"',"\"\"");
-    let mut stmt=source.prepare(&format!("SELECT * FROM \"{esc}\""))?;
-    let names:Vec<String>=stmt.column_names().iter().map(|s|s.to_ascii_lowercase()).collect();
-    let mut rows=Vec::new();let mut cursor=stmt.query([])?;
-    while let Some(r)=cursor.next()?{let mut map=BTreeMap::new();for(i,n)in names.iter().enumerate(){map.insert(n.clone(),val(r.get_ref(i)?));}rows.push(map);}
-    Ok(SqliteTableData { columns: names, rows })
-}
 fn for_each_table_row<F>(
     source: &Connection,
     table: &str,
@@ -344,9 +335,18 @@ fn import_sqlite(db:&Connection,hash:&str,path:&Path)->Result<Stats>{
     if check!="ok"{return Err(format!("source SQLite quick_check failed: {check}").into());}
     let mut s=source.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")?;
     let names=s.query_map([],|r|r.get::<_,String>(0))?.collect::<std::result::Result<Vec<_>,_>>()?;drop(s);
-    let network=if names.iter().any(|n|n=="network"){read_table(&source,"network")?.rows.into_iter().filter_map(|r|{
-        let raw_bssid=field(&r,&["bssid","mac"])?;let b=normalize_bssid(raw_bssid).unwrap_or_else(||raw_bssid.to_ascii_lowercase());Some((b,r))
-    }).collect::<BTreeMap<_,_>>()}else{BTreeMap::new()};
+    let mut network = BTreeMap::new();
+    if names.iter().any(|name| name == "network") {
+        let network_columns = read_table_columns(&source, "network")?;
+        for_each_table_row(&source, "network", &network_columns, |_record_number, row| {
+            if let Some(raw_bssid) = field(row, &["bssid", "mac"]) {
+                let key = normalize_bssid(raw_bssid)
+                    .unwrap_or_else(|| raw_bssid.to_ascii_lowercase());
+                network.insert(key, row.clone());
+            }
+            Ok(())
+        })?;
+    }
     let mut st=Stats::default();
     for table in names {
         let columns = read_table_columns(&source, &table)?;
