@@ -1,4 +1,8 @@
 import importlib.util
+import hashlib
+import json
+import os
+import subprocess
 import pathlib
 import tempfile
 import unittest
@@ -68,6 +72,134 @@ class ClassificationTests(unittest.TestCase):
         self.assertEqual(len(rows), 2)
         self.assertEqual(rows[0][2], rows[1][2])
         self.assertNotEqual(rows[0][3], rows[1][3])
+
+
+class GitIntegrationTests(unittest.TestCase):
+    def test_historical_deletion_orphan_and_inventory_isolation(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            repo = root / "repo"
+            repo.mkdir()
+
+            def git(*args, input_bytes=None):
+                return subprocess.run(
+                    ["git", *args], cwd=repo, input=input_bytes,
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True
+                ).stdout.decode().strip()
+
+            git("init", "-q")
+            git("config", "user.name", "Forensic Test")
+            git("config", "user.email", "forensic@example.invalid")
+
+            old = b"historical bytes\n"
+            lock = b"locked dependency bytes\n"
+            present = b"current bytes\n"
+            (repo / "deleted.txt").write_bytes(old)
+            (repo / "Cargo.lock").write_bytes(lock)
+            (repo / "present.txt").write_bytes(present)
+            git("add", "-A")
+            git("commit", "-qm", "initial inventory")
+            git("rm", "-q", "deleted.txt", "Cargo.lock")
+            git("commit", "-qm", "remove historical files")
+            head = git("rev-parse", "HEAD")
+
+            orphan = b"orphan object without a path\n"
+            git("hash-object", "-w", "--stdin", input_bytes=orphan)
+
+            manifest = {
+                "files": [
+                    {"path": "deleted.txt", "sha256": hashlib.sha256(old).hexdigest()},
+                    {"path": "Cargo.lock", "sha256": hashlib.sha256(lock).hexdigest()},
+                    {"path": "present.txt", "sha256": hashlib.sha256(present).hexdigest()},
+                ],
+                "derived_workspace": {
+                    "current_file_hashes": [
+                        {"path": "deleted.txt", "sha256": hashlib.sha256(b"not historical").hexdigest()},
+                        {"path": "orphan.txt", "sha256": hashlib.sha256(orphan).hexdigest()},
+                    ],
+                    "removed_lockfiles": ["Cargo.lock"],
+                },
+            }
+            manifest_path = root / "PROVENANCE.json"
+            original_bytes = (json.dumps(manifest, indent=2) + "\n").encode()
+            manifest_path.write_bytes(original_bytes)
+
+            old_cwd = pathlib.Path.cwd()
+            try:
+                report = AUDIT.audit(repo, manifest_path, head)
+            finally:
+                os.chdir(old_cwd)
+
+            self.assertTrue(report["manifest_unchanged"])
+            self.assertEqual(manifest_path.read_bytes(), original_bytes)
+            self.assertEqual(report["inventory_counts"], {"original": 3, "derived": 2})
+            self.assertEqual(report["fsck_exit_code"], 0)
+
+            rows = report["records"]
+            self.assertEqual(rows[0]["classification"], "HISTORICAL_HASH_MATCH")
+            self.assertEqual(rows[0]["path_state"], "DELETED_FROM_HEAD")
+            self.assertEqual(rows[1]["classification"], "INTENTIONAL_REMOVAL")
+            self.assertEqual(rows[1]["path_state"], "DELETED_FROM_HEAD")
+            self.assertEqual(rows[2]["classification"], "CURRENT_MATCH")
+            self.assertEqual(rows[3]["classification"], "HISTORICAL_DELETION_HASH_UNVERIFIED")
+            self.assertEqual(rows[4]["classification"], "OBJECT_MATCH_PATH_UNPROVEN")
+            self.assertEqual(rows[0]["section"], "original")
+            self.assertEqual(rows[3]["section"], "derived")
+            self.assertNotEqual(rows[0]["expected_sha256"], rows[3]["expected_sha256"])
+            self.assertGreater(report["unreachable_objects"], 0)
+            self.assertTrue(rows[0]["historical_matches"][0]["commit_unix_time"])
+            self.assertIn("parents", rows[0]["historical_matches"][0])
+
+    def test_detached_head_is_explicit(self):
+        with tempfile.TemporaryDirectory() as temp:
+            repo = pathlib.Path(temp)
+            subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+            subprocess.run(["git", "config", "user.name", "Forensic Test"], cwd=repo, check=True)
+            subprocess.run(["git", "config", "user.email", "forensic@example.invalid"], cwd=repo, check=True)
+            (repo / "file.txt").write_text("data")
+            subprocess.run(["git", "add", "file.txt"], cwd=repo, check=True)
+            subprocess.run(["git", "commit", "-qm", "initial"], cwd=repo, check=True)
+            head = subprocess.run(
+                ["git", "rev-parse", "HEAD"], cwd=repo,
+                stdout=subprocess.PIPE, check=True
+            ).stdout.decode().strip()
+            subprocess.run(["git", "checkout", "--detach", "-q", "HEAD"], cwd=repo, check=True)
+            manifest = repo.parent / (repo.name + "-manifest.json")
+            manifest.write_text(json.dumps({"files": [], "derived_workspace": {"current_file_hashes": []}}))
+            old_cwd = pathlib.Path.cwd()
+            try:
+                report = AUDIT.audit(repo, manifest, head)
+            finally:
+                os.chdir(old_cwd)
+            self.assertTrue(report["detached_head"])
+            self.assertIsNone(report["branch"])
+
+    def test_manifest_path_traversal_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            repo = root / "repo"
+            repo.mkdir()
+            subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+            subprocess.run(["git", "config", "user.name", "Forensic Test"], cwd=repo, check=True)
+            subprocess.run(["git", "config", "user.email", "forensic@example.invalid"], cwd=repo, check=True)
+            (repo / "file.txt").write_text("data")
+            subprocess.run(["git", "add", "file.txt"], cwd=repo, check=True)
+            subprocess.run(["git", "commit", "-qm", "initial"], cwd=repo, check=True)
+            head = subprocess.run(
+                ["git", "rev-parse", "HEAD"], cwd=repo,
+                stdout=subprocess.PIPE, check=True
+            ).stdout.decode().strip()
+            manifest = root / "unsafe.json"
+            manifest.write_text(json.dumps({
+                "files": [{"path": "../outside", "sha256": "a" * 64}],
+                "derived_workspace": {"current_file_hashes": []}
+            }))
+            old_cwd = pathlib.Path.cwd()
+            try:
+                with self.assertRaises(AUDIT.AuditError):
+                    AUDIT.audit(repo, manifest, head)
+            finally:
+                os.chdir(old_cwd)
 
 
 if __name__ == "__main__":
