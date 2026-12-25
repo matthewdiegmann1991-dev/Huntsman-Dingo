@@ -11,5 +11,9 @@ serde_json = { workspace = true, features = ["raw_value"] }
 name = "manifest-compare"
 path = "main.rs"
 
+[[bin]]
+name = "provenance-audit"
+path = "provenance.rs"
+
 [lints]
 workspace = true
