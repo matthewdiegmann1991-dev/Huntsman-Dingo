@@ -71,6 +71,36 @@ class GeoIntEndpointPolicyTests(unittest.TestCase):
         self.assertEqual(len(probes), 67)
         self.assertTrue(all(row[5] in target.ALLOWED_HOSTS for row in probes))
 
+    def test_probe_script_pins_public_targets_and_bounds_responses(self):
+        script = (
+            Path(__file__).resolve().parents[1]
+            / "scripts"
+            / "verify-geoint-endpoints.sh"
+        ).read_text(encoding="utf-8")
+        self.assertNotIn("--location", script)
+        self.assertNotIn("--insecure", script)
+        self.assertIn("--resolve", script)
+        self.assertIn("--max-filesize 1048576", script)
+        self.assertIn("--write-out         registry = (
+            Path(__file__).resolve().parents[1]
+            / "config"
+            / "geoint"
+            / "endpoints.json"
+        )
+        config = json.loads(registry.read_text(encoding="utf-8"))
+        config["policy"]["allow_private_network_targets"] = True
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "bad.json"
+            path.write_text(json.dumps(config), encoding="utf-8")
+            with patch.object(target, "resolve_public_ips", return_value=("1.1.1.1",)):
+                with self.assertRaisesRegex(ValueError, "safety policy"):
+                    target.validate_registry(path)
+
+
+if __name__ == "__main__":
+    unittest.main()
+%{http_code}\\\\t%{time_total}\\\\n'", script)
+
     def test_policy_rejects_private_targets(self):
         registry = (
             Path(__file__).resolve().parents[1]
