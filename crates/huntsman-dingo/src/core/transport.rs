@@ -78,6 +78,28 @@ mod tests {
     }
 
     #[test]
+    fn mapped_ipv4_addresses_cannot_bypass_existing_deny_rules() {
+        for addr in [
+            Ipv4Addr::LOCALHOST,
+            Ipv4Addr::new(10, 0, 0, 1),
+            Ipv4Addr::new(172, 16, 0, 1),
+            Ipv4Addr::new(192, 168, 0, 1),
+            Ipv4Addr::new(169, 254, 0, 1),
+            Ipv4Addr::UNSPECIFIED,
+            Ipv4Addr::BROADCAST,
+            Ipv4Addr::new(224, 0, 0, 1),
+        ] {
+            assert!(is_blocked_public_target(IpAddr::V4(addr)));
+            assert!(is_blocked_public_target(IpAddr::V6(addr.to_ipv6_mapped())));
+        }
+        let addr = Ipv4Addr::new(1, 1, 1, 1);
+        assert_eq!(
+            is_blocked_public_target(IpAddr::V6(addr.to_ipv6_mapped())),
+            is_blocked_public_target(IpAddr::V4(addr))
+        );
+    }
+
+    #[test]
     fn blocks_non_public_targets_against_ssrf() {
         assert!(is_blocked_public_target(IpAddr::V4(Ipv4Addr::LOCALHOST)));
         assert!(is_blocked_public_target(IpAddr::V4(Ipv4Addr::new(
