@@ -25,6 +25,8 @@ impl Kind {
 }
 #[derive(Default)]
 struct Stats { rows: u64, inserted: u64, tables: u64, routes: u64 }
+struct CsvDocument { headers: Vec<String>, rows: Vec<Vec<String>>, metadata: BTreeMap<String,String> }
+struct SqliteTableData { columns: Vec<String>, rows: Vec<BTreeMap<String,String>> }
 
 pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
     let args: Vec<OsString> = args.collect();
@@ -162,7 +164,7 @@ fn insert_route(db: &Connection, hash: &str, index: u64, row: &BTreeMap<String,S
     Ok(inserted)
 }
 
-fn csv_records(bytes: &[u8]) -> Result<(Vec<String>,Vec<Vec<String>>,BTreeMap<String,String>)> {
+fn csv_records(bytes: &[u8]) -> Result<CsvDocument> {
     let data = bytes.strip_prefix(&[0xef,0xbb,0xbf]).unwrap_or(bytes);
     let input = std::str::from_utf8(data)?;
     let mut records=Vec::new(); let mut row=Vec::new(); let mut cell=String::new();
@@ -200,10 +202,10 @@ fn csv_records(bytes: &[u8]) -> Result<(Vec<String>,Vec<Vec<String>>,BTreeMap<St
     let headers:Vec<String>=records[meta_idx].iter().map(|s|s.trim().to_ascii_lowercase()).collect();
     let unique:BTreeSet<_>=headers.iter().collect();
     if unique.len()!=headers.len(){return Err("CSV contains duplicate column names".into());}
-    Ok((headers,records.into_iter().skip(meta_idx+1).collect(),meta))
+    Ok(CsvDocument { headers, rows: records.into_iter().skip(meta_idx+1).collect(), metadata: meta })
 }
 fn import_csv(db:&Connection,hash:&str,bytes:&[u8])->Result<Stats>{
-    let(headers,rows,meta)=csv_records(bytes)?;let mut st=Stats::default();
+    let doc=csv_records(bytes)?;let headers=doc.headers;let rows=doc.rows;let meta=doc.metadata;let mut st=Stats::default();
     if !meta.is_empty(){insert_raw(db,hash,"csv_metadata",0,&serde_json::to_string(&meta)?)?;}
     for(i,cells)in rows.iter().enumerate(){
         if cells.iter().all(String::is_empty){continue;}
@@ -218,13 +220,13 @@ fn val(v:ValueRef<'_>)->String{
     match v{ValueRef::Null=>String::new(),ValueRef::Integer(x)=>x.to_string(),ValueRef::Real(x)=>x.to_string(),
         ValueRef::Text(x)=>String::from_utf8_lossy(x).into_owned(),ValueRef::Blob(x)=>format!("hex:{}",x.iter().map(|b|format!("{b:02x}")).collect::<String>())}
 }
-fn read_table(source:&Connection,table:&str)->Result<(Vec<String>,Vec<BTreeMap<String,String>>)>{
+fn read_table(source:&Connection,table:&str)->Result<SqliteTableData>{
     let esc=table.replace('"',"\"\"");
     let mut stmt=source.prepare(&format!("SELECT * FROM \"{esc}\""))?;
     let names:Vec<String>=stmt.column_names().iter().map(|s|s.to_ascii_lowercase()).collect();
     let mut rows=Vec::new();let mut cursor=stmt.query([])?;
     while let Some(r)=cursor.next()?{let mut map=BTreeMap::new();for(i,n)in names.iter().enumerate(){map.insert(n.clone(),val(r.get_ref(i)?));}rows.push(map);}
-    Ok((names,rows))
+    Ok(SqliteTableData { columns: names, rows })
 }
 fn import_sqlite(db:&Connection,hash:&str,path:&Path)->Result<Stats>{
     let source=Connection::open_with_flags(path,OpenFlags::SQLITE_OPEN_READ_ONLY|OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
@@ -233,12 +235,12 @@ fn import_sqlite(db:&Connection,hash:&str,path:&Path)->Result<Stats>{
     if check!="ok"{return Err(format!("source SQLite quick_check failed: {check}").into());}
     let mut s=source.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")?;
     let names=s.query_map([],|r|r.get::<_,String>(0))?.collect::<std::result::Result<Vec<_>,_>>()?;drop(s);
-    let network=if names.iter().any(|n|n=="network"){read_table(&source,"network")?.1.into_iter().filter_map(|r|{
+    let network=if names.iter().any(|n|n=="network"){read_table(&source,"network")?.rows.into_iter().filter_map(|r|{
         let b=field(&r,&["bssid","mac"])?.to_ascii_lowercase();Some((b,r))
     }).collect::<BTreeMap<_,_>>()}else{BTreeMap::new()};
     let mut st=Stats::default();
     for table in names{
-        let(cols,rows)=read_table(&source,&table)?;
+        let data=read_table(&source,&table)?;let cols=data.columns;let rows=data.rows;
         db.execute("INSERT OR REPLACE INTO source_tables(source_sha256,table_name,columns_json,row_count) VALUES(?1,?2,?3,?4)",
             params![hash,table,serde_json::to_string(&cols)?,rows.len()as i64])?;
         st.tables+=1;
@@ -318,7 +320,7 @@ fn import_path(input:&Path,vault:&Path,db_path:&Path)->Result<Value>{
     let before=fs::metadata(input)?;if !before.is_file(){return Err("input must be a regular file".into());}
     if before.len()>MAX_INPUT{return Err("input exceeds 512 MiB safety limit".into());}
     if input.canonicalize().ok()==db_path.canonicalize().ok()&&db_path.exists(){return Err("derived database must not be the source file".into());}
-    let mut file=File::open(input)?;let mut bytes=Vec::with_capacity(before.len()as usize);file.take(MAX_INPUT+1).read_to_end(&mut bytes)?;
+    let file=File::open(input)?;let mut bytes=Vec::with_capacity(before.len()as usize);file.take(MAX_INPUT+1).read_to_end(&mut bytes)?;
     if bytes.len()as u64!=before.len(){return Err("input size changed while reading".into());}
     let after=fs::metadata(input)?;if after.len()!=before.len()||after.modified().ok()!=before.modified().ok(){return Err("input changed during acquisition".into());}
     let hash=sha256(&bytes);let kind=detect(input,&bytes)?;let vault_path=preserve_original(input,vault,&bytes,&hash)?;
@@ -345,9 +347,9 @@ mod tests{
     use super::*;
     #[test]fn csv_quotes_crlf_and_metadata(){
         let b=b"WigleWifi-1.6,model=fixture,release=15\r\nMAC,SSID,FirstSeen,RSSI,CurrentLatitude,CurrentLongitude\r\nAA:BB:CC:DD:EE:FF,\"Cafe, \"\"North\"\"\",2026-12-26 01:02:03,-61,-27.4,153.0\r\n";
-        let(h,r,m)=csv_records(b).expect("csv");assert_eq!(h[1],"ssid");assert_eq!(r[0][1],"Cafe, \"North\"");
-        assert_eq!(m.get("model").map(String::as_str),Some("fixture"));
-        assert_eq!(utc_candidate(Some(&r[0][2])).as_deref(),Some("2026-12-26T01:02:03Z"));
+        let doc=csv_records(b).expect("csv");assert_eq!(doc.headers[1],"ssid");assert_eq!(doc.rows[0][1],"Cafe, \"North\"");
+        assert_eq!(doc.metadata.get("model").map(String::as_str),Some("fixture"));
+        assert_eq!(utc_candidate(Some(&doc.rows[0][2])).as_deref(),Some("2026-12-26T01:02:03Z"));
     }
     #[test]fn malformed_csv_rejected(){assert!(csv_records(b"a,b\n\"open,x").is_err());assert!(csv_records(b"a,b\nx\"y,z").is_err());}
     #[test]fn invalid_coordinates_not_normalised(){let mut m=BTreeMap::new();m.insert("latitude".into(),"91".into());assert!(!number(&m,&["latitude"]).is_some_and(|v|(-90.0..=90.0).contains(&v)));}
