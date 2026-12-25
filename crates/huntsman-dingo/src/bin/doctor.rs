@@ -71,12 +71,14 @@ where
             "--repo" => {
                 let val = iter
                     .next()
+                    .filter(|value| !value.is_empty() && !value.starts_with('-'))
                     .ok_or_else(|| "--repo requires a directory path".to_string())?;
                 opts.repo_dir = PathBuf::from(val);
             }
             "--state-dir" => {
                 let val = iter
                     .next()
+                    .filter(|value| !value.is_empty() && !value.starts_with('-'))
                     .ok_or_else(|| "--state-dir requires a directory path".to_string())?;
                 opts.state_dir = Some(PathBuf::from(val));
             }
@@ -309,6 +311,35 @@ mod tests {
         assert!(ok.is_ok());
         assert!(parse_args(vec!["--repo".to_string()]).is_err());
         assert!(parse_args(vec!["--nope".to_string()]).is_err());
+    }
+
+    #[test]
+    fn directory_options_cannot_swallow_diagnostic_flags() {
+        for option in ["--repo", "--state-dir"] {
+            for value in ["--strict", "--bundle", "--help", "-h", "--unknown", ""] {
+                assert!(
+                    parse_args(vec![option.to_string(), value.to_string()]).is_err(),
+                    "{option} {value:?} must fail instead of consuming a flag or empty path"
+                );
+            }
+        }
+
+        let opts = parse_args(
+            [
+                "--repo",
+                "./--strict",
+                "--state-dir",
+                "state directory",
+                "--strict",
+                "--bundle",
+            ]
+            .into_iter()
+            .map(str::to_string),
+        )
+        .expect("explicit paths and diagnostic flags remain supported");
+        assert_eq!(opts.repo_dir, PathBuf::from("./--strict"));
+        assert_eq!(opts.state_dir, Some(PathBuf::from("state directory")));
+        assert!(opts.strict && opts.bundle);
     }
 
     #[test]
