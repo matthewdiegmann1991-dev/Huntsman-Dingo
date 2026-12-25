@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 use std::{
+    collections::BTreeMap,
     env,
     fs::OpenOptions,
     io::{self, BufRead, BufReader, Read, Write},
@@ -163,7 +164,7 @@ impl CatFileBatch {
     }
 }
 
-fn scan_objects(repo: &Path) -> io::Result<(u64, u64, String)> {
+fn scan_objects(repo: &Path) -> io::Result<(u64, u64, String, String, BTreeMap<String, u64>)> {
     let inventory = Command::new("git")
         .args([
             "cat-file",
@@ -186,7 +187,9 @@ fn scan_objects(repo: &Path) -> io::Result<(u64, u64, String)> {
     let mut batch = CatFileBatch::spawn(repo)?;
     let mut objects = 0u64;
     let mut blobs = 0u64;
-    let mut inventory_hasher = Sha256::new();
+    let mut object_inventory_hasher = Sha256::new();
+    let mut blob_inventory_hasher = Sha256::new();
+    let mut object_type_counts = BTreeMap::<String, u64>::new();
     let mut line = Vec::new();
 
     loop {
@@ -204,19 +207,26 @@ fn scan_objects(repo: &Path) -> io::Result<(u64, u64, String)> {
         let oid = std::str::from_utf8(fields[0])
             .map_err(|_| io::Error::other("non-ASCII Git object ID"))?;
         objects = objects.saturating_add(1);
+        let object_type = std::str::from_utf8(fields[1])
+            .map_err(|_| io::Error::other("non-UTF-8 Git object type"))?;
+        *object_type_counts.entry(object_type.to_owned()).or_default() += 1;
+        object_inventory_hasher.update(fields[0]);
+        object_inventory_hasher.update(&[0]);
+        object_inventory_hasher.update(fields[1]);
+        object_inventory_hasher.update(b"\\n");
         if fields[1] == b"blob" {
             blobs = blobs.saturating_add(1);
             let digest = batch.hash_blob(oid)?;
-            inventory_hasher.update(oid.as_bytes());
-            inventory_hasher.update(&[0]);
-            inventory_hasher.update(&digest);
+            blob_inventory_hasher.update(oid.as_bytes());
+            blob_inventory_hasher.update(&[0]);
+            blob_inventory_hasher.update(&digest);
         }
     }
 
     drop(lines);
     inventory.wait_success("git cat-file --batch-all-objects")?;
     batch.finish()?;
-    Ok((objects, blobs, hex(&inventory_hasher.finalize())))
+    Ok((objects, blobs, hex(&object_inventory_hasher.finalize()), hex(&blob_inventory_hasher.finalize()), object_type_counts))
 }
 
 fn git_output(repo: &Path, args: &[&str]) -> io::Result<String> {
@@ -296,7 +306,7 @@ fn run() -> io::Result<()> {
     };
     let shallow = git_output(&repo, &["rev-parse", "--is-shallow-repository"])? == "true";
     let object_format = git_output(&repo, &["rev-parse", "--show-object-format"])?;
-    let (objects, blobs, inventory_fingerprint) = scan_objects(&repo)?;
+    let (objects, blobs, object_inventory_fingerprint, blob_inventory_fingerprint, object_type_counts) = scan_objects(&repo)?;
     let generated_unix_time = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(io::Error::other)?
@@ -313,7 +323,10 @@ fn run() -> io::Result<()> {
         "git_object_format": object_format,
         "git_objects_scanned": objects,
         "git_blobs_sha256_scanned": blobs,
-        "ordered_sha256_inventory_fingerprint": inventory_fingerprint,
+        "git_object_type_counts": object_type_counts,
+        "ordered_git_object_inventory_fingerprint": object_inventory_fingerprint,
+        "ordered_blob_sha256_inventory_fingerprint": blob_inventory_fingerprint,
+        "ordered_sha256_inventory_fingerprint": blob_inventory_fingerprint,
         "inventory_fingerprint_order": "Git cat-file --batch-all-objects enumeration order",
         "sha256_scope": "raw blob contents; independent of Git object ID format",
         "path_history_reconstruction": "NOT_YET_IMPLEMENTED",
@@ -365,7 +378,9 @@ fn run() -> io::Result<()> {
             "head": head,
             "objects": objects,
             "blobs": blobs,
-            "ordered_sha256_inventory_fingerprint": inventory_fingerprint,
+            "ordered_git_object_inventory_fingerprint": object_inventory_fingerprint,
+            "ordered_blob_sha256_inventory_fingerprint": blob_inventory_fingerprint,
+            "git_object_type_counts": object_type_counts,
             "shallow_repository": shallow,
             "report": output
         }))
@@ -481,7 +496,7 @@ mod tests {
             if !orphan.success() {
                 return Err(io::Error::other("git hash-object failed in fixture"));
             }
-            let (objects, blobs, fingerprint) = scan_objects(&repo)?;
+            let (objects, blobs, object_fingerprint, blob_fingerprint, type_counts) = scan_objects(&repo)?;
             assert!(
                 objects >= 4,
                 "expected commits, trees and blobs to be inventoried"
@@ -490,7 +505,11 @@ mod tests {
                 blobs >= 2,
                 "expected committed and orphan blobs to be inventoried"
             );
-            assert_eq!(fingerprint.len(), 64);
+            assert_eq!(object_fingerprint.len(), 64);
+            assert_eq!(blob_fingerprint.len(), 64);
+            assert_eq!(type_counts.get("blob"), Some(&blobs));
+            assert!(type_counts.contains_key("commit"));
+            assert!(type_counts.contains_key("tree"));
             let mut failing_batch = CatFileBatch::spawn(&repo)?;
             assert!(failing_batch.hash_blob("not-a-valid-object-id").is_err());
             drop(failing_batch);
