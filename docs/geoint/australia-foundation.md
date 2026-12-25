@@ -71,14 +71,14 @@ The Rust module tests catalogue completeness, unique identifiers, HTTPS discover
 
 ## Configured service endpoints
 
-The machine-readable endpoint registry is `config/geoint/endpoints.json`. It contains 78 entries (72 public service endpoints enabled for metadata health checks and 6 catalogue-only or access-restricted entries):
+The machine-readable endpoint registry is `config/geoint/endpoints.json`. It contains 80 entries (73 public service endpoints enabled for metadata health checks and 6 catalogue-only or access-restricted entries):
 - 17 ASGS Edition 4 (2026) ArcGIS MapServer endpoints listed by ABS.
 - 16 ASGS Edition 3 (2021) historical ArcGIS MapServer endpoints.
 - Queensland QSCF LPPF FeatureServer and MapServer, QSCF Foundation FeatureServer and MapServer, current QSCF time-aware MapServer, legacy DCDB time-aware FeatureServer, current mining permits MapServer/WMS, mineral tenement MapServer/FeatureServer, state and detailed geology MapServer/FeatureServer, and Geological Survey WMS/WFS.
 - National Composite Gazetteer ArcGIS REST, WMS and WFS services.
 - Digital Earth Australia WMS, WMTS and WCS services.
 - Geoscience Australia basemap, topographic index, surface geology, critical minerals, SRTM DEM, 5 m LiDAR-derived DEM, geophysical grid services, eCat metadata API/CSW, and OGC API feature collections.
-- Digital Earth Australia STAC search API and the Australian Government data.gov.au CKAN dataset-search API.
+- Digital Earth Australia STAC search API, the Australian Government data.gov.au CKAN dataset-search API, and Geoscience Australia GNSS RINEX query API.
 - National, Queensland and ABS ArcGIS REST service-directory endpoints for service discovery.
 - Catalogue-only records for G-NAF, ELVIS, historical aerial imagery, QSpatial and Queensland Globe; these are deliberately not represented as live APIs.
 - Queensland SISP imagery is disabled pending access/terms confirmation.
@@ -124,3 +124,10 @@ The 5 m DEM is derived from 236 LiDAR surveys acquired between 2001 and 2015, co
 
 
 - Queensland detailed and state geology services and mineral-tenement FeatureServer/MapServer were added after checking the live public ArcGIS service metadata.
+
+### GNSS positioning and reference-station data
+
+- GNSS RINEX query API: https://data.gnss.ga.gov.au/api/rinexFiles
+- GNSS CORS site-log metadata API (configured, probe disabled pending response-contract validation): https://metadata.gnss.ga.gov.au/api/siteLogs/
+- Public RINEX observation/navigation files are available via HTTPS, S3 and SFTP; hourly and high-rate availability varies by station. Real-time NTRIP correction streams require a free account and are not enabled in this public endpoint probe set.
+- GNSS RINEX is observation data; station metadata, equipment changes, reference frame, antenna calibrations, sampling interval, epoch timestamps and quality flags must be preserved. Do not treat a station coordinate as a phone/user location.
