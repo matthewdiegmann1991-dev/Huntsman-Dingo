@@ -152,14 +152,13 @@ fn insert_observation(db: &Connection, hash: &str, table: &str, index: u64, row:
 }
 fn insert_route(db: &Connection, hash: &str, index: u64, row: &BTreeMap<String,String>) -> Result<bool> {
     let raw = serde_json::to_string(row)?;
-    let inserted = insert_raw(db,hash,"route",index,&raw)?;
-    db.execute("INSERT OR IGNORE INTO routes(source_sha256,source_record,run_id,latitude,longitude,altitude_m,accuracy_m,time_raw,wifi_visible,cell_visible,bt_visible,raw_json)
+    let inserted = db.execute("INSERT OR IGNORE INTO routes(source_sha256,source_record,run_id,latitude,longitude,altitude_m,accuracy_m,time_raw,wifi_visible,cell_visible,bt_visible,raw_json)
         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
         params![hash,index as i64,field(row,&["run_id","runid"]),number(row,&["lat","latitude"]),
             number(row,&["lon","longitude"]),number(row,&["altitude","altitudemeters"]),
             number(row,&["accuracy","accuracymeters"]),field(row,&["time","timestamp"]),
             field(row,&["wifi_visible","wifivisible"]),field(row,&["cell_visible","cellvisible"]),
-            field(row,&["bt_visible","btvisible"]),raw])?;
+            field(row,&["bt_visible","btvisible"]),raw])? > 0;
     Ok(inserted)
 }
 
@@ -254,7 +253,7 @@ fn import_sqlite(db:&Connection,hash:&str,path:&Path)->Result<Stats>{
                     if let Some(net)=network.get(&b){for(k,v)in net{if !v.is_empty(){merged.entry(k.clone()).or_insert_with(||v.clone());}}}
                 }
             }
-            if insert_observation(db,hash,&table,n,&merged)?{}
+            let _ = insert_observation(db,hash,&table,n,&merged)?;
         }
     }Ok(st)
 }
@@ -327,7 +326,7 @@ fn import_path(input:&Path,vault:&Path,db_path:&Path)->Result<Value>{
     let db=Connection::open(db_path)?;init_db(&db)?;
     let tx=db.unchecked_transaction()?;
     tx.execute("INSERT OR IGNORE INTO source_files(source_sha256,original_path,original_name,media_type,byte_length,imported_unix,vault_path) VALUES(?1,?2,?3,?4,?5,?6,?7)",
-        params![hash,input.to_string_lossy(),input.file_name().unwrap_or_default().to_string_lossy(),kind.label(),bytes.len()as i64,now_unix(),vault_path.to_string_lossy()])?;
+        params![hash,input.to_string_lossy().to_string(),input.file_name().unwrap_or_default().to_string_lossy().to_string(),kind.label(),bytes.len()as i64,now_unix(),vault_path.to_string_lossy().to_string()])?;
     let stats=match kind{Kind::Csv=>import_csv(&tx,&hash,&bytes)?,Kind::Sqlite=>import_sqlite(&tx,&hash,&vault_path)?,Kind::Kml|Kind::Gpx=>import_xml(&tx,&hash,&bytes,kind)?};
     tx.execute("UPDATE source_files SET source_record_count=?2 WHERE source_sha256=?1",params![hash,stats.rows as i64])?;
     tx.execute("INSERT INTO import_runs(source_sha256,run_unix,rows_seen,rows_inserted,status) VALUES(?1,?2,?3,?4,'complete')",
@@ -354,4 +353,37 @@ mod tests{
     #[test]fn invalid_coordinates_not_normalised(){let mut m=BTreeMap::new();m.insert("latitude".into(),"91".into());assert!(!number(&m,&["latitude"]).is_some_and(|v|(-90.0..=90.0).contains(&v)));}
     #[test]fn xml_attrs_and_entities(){assert_eq!(decode_xml("A&amp;B &lt;x&gt;"),"A&B <x>");let a=attrs("<trkpt lat=\"-27.4\" lon='153.0'>");assert_eq!(a.get("lat").map(String::as_str),Some("-27.4"));}
     #[test]fn xml_blocks(){assert_eq!(blocks("<kml><Placemark><name>x</name></Placemark></kml>","Placemark").len(),1);assert_eq!(blocks("<gpx><trkpt lat='1' lon='2'></trkpt></gpx>","trkpt").len(),1);}
+    #[test]
+    fn sqlite_import_discovers_tables_joins_network_metadata_and_routes() {
+        let path = std::env::temp_dir().join(format!("wigle-fixture-{}-{}.sqlite3", std::process::id(), now_unix()));
+        let _ = fs::remove_file(&path);
+        let source = Connection::open(&path).expect("create source fixture");
+        source.execute_batch(
+            "CREATE TABLE network(bssid TEXT PRIMARY KEY, ssid TEXT, frequency INTEGER, capabilities TEXT, rcois TEXT, mfgrid INTEGER, type TEXT);
+             CREATE TABLE location(_id INTEGER PRIMARY KEY, bssid TEXT, level INTEGER, lat REAL, lon REAL, altitude REAL, accuracy REAL, time INTEGER, external INTEGER, mfgrid INTEGER);
+             CREATE TABLE route(_id INTEGER PRIMARY KEY, run_id INTEGER, wifi_visible INTEGER, cell_visible INTEGER, bt_visible INTEGER, lat REAL, lon REAL, altitude REAL, accuracy REAL, time INTEGER);
+             INSERT INTO network VALUES('aa:bb:cc:dd:ee:ff','Fixture AP',2437,'[WPA2-PSK]','',0,'WIFI');
+             INSERT INTO location VALUES(1,'aa:bb:cc:dd:ee:ff',-63,-27.4,153.0,22.0,4.5,1798333323,0,0);
+             INSERT INTO route VALUES(1,7,2,0,0,-27.4,153.0,22.0,4.5,1798333323);"
+        ).expect("populate source fixture");
+        drop(source);
+        let derived = Connection::open_in_memory().expect("create derived database");
+        init_db(&derived).expect("initialise derived schema");
+        let stats = import_sqlite(&derived, "fixture-sha", &path).expect("read-only SQLite import");
+        assert_eq!(stats.tables, 3);
+        assert_eq!(stats.rows, 3);
+        assert_eq!(stats.routes, 1);
+        let observation: (String, i64, f64) = derived.query_row(
+            "SELECT ssid, rssi_dbm, latitude FROM observations WHERE source_table='location'",
+            [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        ).expect("joined location observation");
+        assert_eq!(observation.0, "Fixture AP");
+        assert_eq!(observation.1, -63);
+        assert!((observation.2 + 27.4).abs() < 0.000001);
+        let route_count: i64 = derived.query_row("SELECT COUNT(*) FROM routes", [], |row| row.get(0)).expect("route count");
+        assert_eq!(route_count, 1);
+        drop(derived);
+        fs::remove_file(path).expect("remove source fixture");
+    }
+
 }
