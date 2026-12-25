@@ -281,7 +281,7 @@ class AdversarialHistoryTests(unittest.TestCase):
                 ["git", "hash-object", "-w", "--stdin"], cwd=repo,
                 input=b"evidence", stdout=subprocess.PIPE, check=True
             ).stdout.decode().strip()
-            tree_input = b"100644 blob " + blob.encode("ascii") + b"\\t" + raw_path + b"\\0"
+            tree_input = b"100644 blob " + blob.encode("ascii") + b"\t" + raw_path + b"\0"
             tree = subprocess.run(
                 ["git", "mktree", "-z"], cwd=repo, input=tree_input,
                 stdout=subprocess.PIPE, check=True
