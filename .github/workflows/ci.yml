@@ -48,7 +48,7 @@ jobs:
       - name: Pinned bootstrap integrity regression
         run: |
           set -euo pipefail
-          git fetch --no-tags --depth=1 origin 4075f33ef0cd8e7135399552ad4f399e29272cdf
+          git fetch --no-tags --depth=1 origin e67b88bc3d92d870594af79046871367a0d13feb
           bash scripts/test-pinned-bootstrap.sh
 
       - name: Native source pin fixture regression
