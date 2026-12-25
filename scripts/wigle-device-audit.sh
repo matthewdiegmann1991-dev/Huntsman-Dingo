@@ -88,7 +88,16 @@ run() {
 
 if command -v sha256sum >/dev/null 2>&1; then
     sha256sum "$report" > "$report.sha256"
+    chmod 600 "$report" "$report.sha256" 2>/dev/null || true
+    if (cd "$out" && sha256sum -c "$(basename "$report").sha256"); then
+        printf 'Integrity check: PASS\n'
+    else
+        printf 'Integrity check: FAIL\n' >&2
+        exit 1
+    fi
+else
+    chmod 600 "$report" 2>/dev/null || true
+    printf 'Integrity check: UNKNOWN (sha256sum unavailable)\n' >&2
 fi
-chmod 600 "$report" "$report.sha256" 2>/dev/null || true
 printf 'Audit report: %s\n' "$report"
 if [ -f "$report.sha256" ]; then printf 'SHA-256 manifest: %s\n' "$report.sha256"; fi
