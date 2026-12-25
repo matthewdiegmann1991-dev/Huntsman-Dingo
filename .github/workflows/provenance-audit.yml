@@ -1,0 +1,29 @@
+name: provenance-audit
+
+on:
+  push:
+    branches: [forensic/provenance-auditor-v1]
+  pull_request:
+    branches: [forensic/baseline-d3761811]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: provenance-audit-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile auditor
+        run: python -m py_compile scripts/provenance-audit.py tests/test_provenance_audit.py
+      - name: Run adversarial and Git integration tests
+        run: python -m unittest discover -s tests -p 'test_provenance_audit.py' -v
