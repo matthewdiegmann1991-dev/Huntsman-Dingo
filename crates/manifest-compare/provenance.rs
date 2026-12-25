@@ -1,7 +1,6 @@
 #![forbid(unsafe_code)]
 
 use std::{
-    collections::HashSet,
     env,
     fs::OpenOptions,
     io::{self, BufRead, BufReader, Read, Write},
@@ -200,14 +199,16 @@ impl CatFileBatch {
         Ok(Self { child, stdin: Some(stdin), stdout: BufReader::new(stdout) })
     }
 
-    fn hash_blob(&mut self, oid: &str) -> io::Result<String> {
+    fn hash_blob(&mut self, oid: &str) -> io::Result<()> {
         let input = self.stdin.as_mut()
             .ok_or_else(|| io::Error::other("git cat-file batch is closed"))?;
         writeln!(input, "{oid}")?;
         input.flush()?;
 
         let mut header = Vec::new();
-        self.stdout.read_until(b'\n', &mut header)?;
+        if self.stdout.read_until(b'\n', &mut header)? == 0 {
+            return Err(io::Error::other("git cat-file returned no header"));
+        }
         let fields: Vec<&[u8]> = header.split(|b| b.is_ascii_whitespace())
             .filter(|field| !field.is_empty()).collect();
         if fields.len() != 3 || fields[1] != b"blob" {
@@ -235,13 +236,57 @@ impl CatFileBatch {
         if delimiter[0] != b'\n' {
             return Err(io::Error::other("missing cat-file batch delimiter"));
         }
-        Ok(hex(&hasher.finalize()))
+        let _digest = hasher.finalize();
+        Ok(())
     }
 
     fn finish(mut self) -> io::Result<()> {
         drop(self.stdin.take());
         self.child.wait_success("git cat-file --batch")
     }
+}
+
+fn scan_objects(repo: &Path) -> io::Result<(u64, u64)> {
+    let inventory = Command::new("git")
+        .args(["cat-file", "--batch-all-objects", "--batch-check=%(objectname) %(objecttype)"])
+        .current_dir(repo)
+        .env("GIT_NO_REPLACE_OBJECTS", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let mut inventory = ChildGuard::new(inventory);
+    let stdout = inventory.child.stdout.take()
+        .ok_or_else(|| io::Error::other("object inventory stdout unavailable"))?;
+    let mut lines = BufReader::new(stdout);
+    let mut batch = CatFileBatch::spawn(repo)?;
+    let mut objects = 0u64;
+    let mut blobs = 0u64;
+    let mut line = Vec::new();
+
+    loop {
+        line.clear();
+        if lines.read_until(b'\n', &mut line)? == 0 {
+            break;
+        }
+        let fields: Vec<&[u8]> = line.split(|b| b.is_ascii_whitespace())
+            .filter(|field| !field.is_empty()).collect();
+        if fields.len() != 2 {
+            return Err(io::Error::other("malformed Git object inventory row"));
+        }
+        let oid = std::str::from_utf8(fields[0])
+            .map_err(|_| io::Error::other("non-ASCII Git object ID"))?;
+        objects = objects.saturating_add(1);
+        if fields[1] == b"blob" {
+            blobs = blobs.saturating_add(1);
+            batch.hash_blob(oid)?;
+        }
+    }
+
+    drop(lines);
+    inventory.wait_success("git cat-file --batch-all-objects")?;
+    batch.finish()?;
+    Ok((objects, blobs))
 }
 
 fn git_output(repo: &Path, args: &[&str]) -> io::Result<String> {
@@ -261,51 +306,6 @@ fn git_output(repo: &Path, args: &[&str]) -> io::Result<String> {
     String::from_utf8(output.stdout)
         .map(|s| s.trim().to_owned())
         .map_err(|_| io::Error::other("git returned non-UTF-8 metadata"))
-}
-
-fn scan_objects(repo: &Path) -> io::Result<(u64, u64, usize)> {
-    let inventory = Command::new("git")
-        .args(["cat-file", "--batch-all-objects", "--batch-check=%(objectname) %(objecttype)"])
-        .current_dir(repo)
-        .env("GIT_NO_REPLACE_OBJECTS", "1")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()?;
-    let mut inventory = ChildGuard::new(inventory);
-    let stdout = inventory.child.stdout.take()
-        .ok_or_else(|| io::Error::other("object inventory stdout unavailable"))?;
-    let mut lines = BufReader::new(stdout);
-    let mut batch = CatFileBatch::spawn(repo)?;
-    let mut objects = 0u64;
-    let mut blobs = 0u64;
-    let mut unique_hashes = HashSet::new();
-    let mut line = Vec::new();
-
-    loop {
-        line.clear();
-        if lines.read_until(b'\n', &mut line)? == 0 {
-            break;
-        }
-        let fields: Vec<&[u8]> = line.split(|b| b.is_ascii_whitespace())
-            .filter(|field| !field.is_empty()).collect();
-        if fields.len() != 2 {
-            return Err(io::Error::other("malformed Git object inventory row"));
-        }
-        let oid = std::str::from_utf8(fields[0])
-            .map_err(|_| io::Error::other("non-ASCII Git object ID"))?;
-        let kind = fields[1];
-        objects = objects.saturating_add(1);
-        if kind == b"blob" {
-            blobs = blobs.saturating_add(1);
-            unique_hashes.insert(batch.hash_blob(oid)?);
-        }
-    }
-
-    drop(lines);
-    inventory.wait_success("git cat-file --batch-all-objects")?;
-    batch.finish()?;
-    Ok((objects, blobs, unique_hashes.len()))
 }
 
 fn parse_args() -> io::Result<(PathBuf, PathBuf)> {
@@ -329,8 +329,7 @@ fn parse_args() -> io::Result<(PathBuf, PathBuf)> {
             _ => return Err(io::Error::other("unknown argument; use --help")),
         }
     }
-    let output = output.ok_or_else(|| io::Error::other("--output is required"))?;
-    Ok((repo, output))
+    Ok((repo, output.ok_or_else(|| io::Error::other("--output is required"))?))
 }
 
 fn run() -> io::Result<()> {
@@ -353,7 +352,7 @@ fn run() -> io::Result<()> {
     };
     let shallow = git_output(&repo, &["rev-parse", "--is-shallow-repository"])? == "true";
     let object_format = git_output(&repo, &["rev-parse", "--show-object-format"])?;
-    let (objects, blobs, unique_blob_hashes) = scan_objects(&repo)?;
+    let (objects, blobs) = scan_objects(&repo)?;
     let generated_unix_time = SystemTime::now().duration_since(UNIX_EPOCH)
         .map_err(io::Error::other)?.as_secs();
 
@@ -369,11 +368,10 @@ fn run() -> io::Result<()> {
         "git_object_format": object_format,
         "git_objects_scanned": objects,
         "git_blobs_sha256_scanned": blobs,
-        "unique_blob_sha256": unique_blob_hashes,
         "sha256_scope": "raw blob contents; independent of Git object ID format",
         "path_history_reconstruction": "NOT_YET_IMPLEMENTED",
         "manifest_classification": "NOT_YET_IMPLEMENTED",
-        "scan_complete": true
+        "object_inventory_complete": true
     });
     let parent = output.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     if !parent.is_dir() {
@@ -381,14 +379,17 @@ fn run() -> io::Result<()> {
     }
     let file_name = output.file_name()
         .ok_or_else(|| io::Error::other("report path has no filename"))?;
-    let temp_name = format!(".{}.{}.tmp", file_name.to_string_lossy(), std::process::id());
+    let nonce = SystemTime::now().duration_since(UNIX_EPOCH)
+        .map_err(io::Error::other)?.as_nanos();
+    let temp_name = format!(".{}.{}.{}.tmp", file_name.to_string_lossy(), std::process::id(), nonce);
     let temp_path = parent.join(temp_name);
     let mut file = OpenOptions::new().write(true).create_new(true).open(&temp_path)?;
     let write_result = (|| -> io::Result<()> {
-        serde_json::to_writer_pretty(&mut file, &report)?;
+        serde_json::to_writer_pretty(&mut file, &report).map_err(io::Error::other)?;
         file.write_all(b"\n")?;
         file.sync_all()?;
-        std::fs::rename(&temp_path, &output)?;
+        std::fs::hard_link(&temp_path, &output)?;
+        std::fs::remove_file(&temp_path)?;
         Ok(())
     })();
     if write_result.is_err() {
@@ -400,10 +401,9 @@ fn run() -> io::Result<()> {
         "head": head,
         "objects": objects,
         "blobs": blobs,
-        "unique_blob_sha256": unique_blob_hashes,
         "shallow_repository": shallow,
         "report": output
-    }))?);
+    })).map_err(io::Error::other)?);
     Ok(())
 }
 
@@ -420,7 +420,7 @@ mod tests {
 
     #[test]
     fn sha256_known_vectors() {
-        let mut empty = Sha256::new();
+        let empty = Sha256::new();
         assert_eq!(
             hex(&empty.finalize()),
             "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
