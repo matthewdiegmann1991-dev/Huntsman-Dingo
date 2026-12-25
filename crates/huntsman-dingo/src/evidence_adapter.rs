@@ -26,9 +26,7 @@ pub enum EvidenceError {
 }
 
 fn valid_field(s: &str) -> bool {
-    !s.trim().is_empty()
-        && s.len() <= MAX_FIELD_BYTES
-        && !s.chars().any(|c| c.is_control())
+    !s.trim().is_empty() && s.len() <= MAX_FIELD_BYTES && !s.chars().any(|c| c.is_control())
 }
 
 fn valid_source(s: &str) -> bool {
@@ -54,7 +52,9 @@ fn valid_source(s: &str) -> bool {
                 && label.len() <= 63
                 && !label.starts_with('-')
                 && !label.ends_with('-')
-                && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
         })
 }
 
@@ -70,9 +70,7 @@ pub fn normalize_json(input: &str) -> Result<Vec<EvidenceObservation>, EvidenceE
     let mut unique = BTreeSet::new();
     let mut result = Vec::new();
     for mut row in rows {
-        if !valid_field(&row.provider)
-            || !valid_field(&row.observed_at)
-            || !valid_field(&row.value)
+        if !valid_field(&row.provider) || !valid_field(&row.observed_at) || !valid_field(&row.value)
         {
             return Err(EvidenceError::InvalidField);
         }
