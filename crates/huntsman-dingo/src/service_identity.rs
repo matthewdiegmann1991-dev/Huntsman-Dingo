@@ -1,6 +1,21 @@
 //! Read-only identity for an owned local service process. PID alone is not identity.
 use std::path::Path;
 
+fn is_boot_uuid(value: &str) -> bool {
+    value.len() == 36
+        && value.bytes().enumerate().all(|(index, byte)| {
+            if matches!(index, 8 | 13 | 18 | 23) {
+                byte == b'-'
+            } else {
+                byte.is_ascii_hexdigit()
+            }
+        })
+}
+
+fn is_canonical_u64(value: &str) -> bool {
+    value.parse::<u64>().is_ok_and(|n| n.to_string() == value)
+}
+
 #[cfg(any(target_os = "linux", target_os = "android"))]
 fn start_ticks(stat: &str, pid: u32) -> Result<u64, String> {
     let (prefix, tail) = stat.rsplit_once(')').ok_or("invalid proc stat")?;
@@ -58,7 +73,7 @@ fn capture(pid: u32, binary: &Path) -> Result<String, String> {
     let boot_id = fs::read_to_string("/proc/sys/kernel/random/boot_id")
         .ok()
         .map(|s| s.trim().to_string())
-        .filter(|s| s.len() == 36 && s.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))
+        .filter(|s| is_boot_uuid(s))
         .unwrap_or_else(|| "boot-id-unavailable".into());
     Ok(format!(
         "v1:{pid}:{initial}:{}:{}:{boot_id}",
@@ -116,8 +131,8 @@ fn inspect_lock(lock: &Path) -> String {
     if fields.len() != 6
         || fields[0] != "v1"
         || fields[1] != pid_text
-        || fields[2..5].iter().any(|v| v.parse::<u64>().is_err())
-        || fields[5].is_empty()
+        || fields[2..5].iter().any(|v| !is_canonical_u64(v))
+        || (fields[5] != "boot-id-unavailable" && !is_boot_uuid(fields[5]))
     {
         return "LOCK_OWNER_MALFORMED_OR_UNAVAILABLE".into();
     }
