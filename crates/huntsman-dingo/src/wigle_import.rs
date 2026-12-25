@@ -473,6 +473,35 @@ mod tests{
     #[test]fn malformed_csv_rejected(){assert!(csv_records(b"a,b\n\"open,x").is_err());assert!(csv_records(b"a,b\nx\"y,z").is_err());}
     #[test]fn invalid_coordinates_not_normalised(){let mut m=BTreeMap::new();m.insert("latitude".into(),"91".into());assert!(!number(&m,&["latitude"]).is_some_and(|v|(-90.0..=90.0).contains(&v)));}
     #[test]fn xml_attrs_and_entities(){assert_eq!(decode_xml("A&amp;B &lt;x&gt;"),"A&B <x>");let a=attrs("<trkpt lat=\"-27.4\" lon='153.0'>");assert_eq!(a.get("lat").map(String::as_str),Some("-27.4"));}
+    #[test]
+    fn invalid_route_coordinates_are_retained_raw_but_not_normalised() {
+        let db = Connection::open_in_memory().expect("derived database");
+        init_db(&db).expect("schema");
+        let mut row = BTreeMap::new();
+        row.insert("lat".into(), "91".into());
+        row.insert("lon".into(), "153".into());
+        assert!(insert_route(&db, "route-fixture", 1, &row).expect("route insert"));
+        let coordinates: (Option<f64>, Option<f64>, String) = db.query_row(
+            "SELECT latitude, longitude, raw_json FROM routes WHERE source_sha256='route-fixture'",
+            [],
+            |record| Ok((record.get(0)?, record.get(1)?, record.get(2)?))
+        ).expect("route record");
+        assert_eq!(coordinates.0, None);
+        assert_eq!(coordinates.1, None);
+        assert_eq!(serde_json::from_str::<BTreeMap<String, String>>(&coordinates.2).expect("raw route")["lat"], "91");
+    }
+
+    #[test]
+    fn xml_doctype_and_entity_declarations_are_rejected() {
+        let db = Connection::open_in_memory().expect("derived database");
+        init_db(&db).expect("schema");
+        let xml = br#"<!DOCTYPE gpx [<!ENTITY x "expanded">]><gpx><wpt lat="1" lon="2"><name>&x;</name></wpt></gpx>"#;
+        assert!(import_xml(&db, "xml-hostile-fixture", xml, Kind::Gpx).is_err());
+        let count: i64 = db.query_row("SELECT COUNT(*) FROM observations", [], |row| row.get(0))
+            .expect("observation count");
+        assert_eq!(count, 0);
+    }
+
     #[test]fn xml_blocks(){assert_eq!(blocks("<kml><Placemark><name>x</name></Placemark></kml>","Placemark").len(),1);assert_eq!(blocks("<gpx><trkpt lat='1' lon='2'></trkpt></gpx>","trkpt").len(),1);}
     #[test]
     fn sqlite_import_discovers_tables_joins_network_metadata_and_routes() {
