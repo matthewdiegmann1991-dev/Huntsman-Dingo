@@ -166,9 +166,13 @@ def path_history(target_paths: set[bytes], commits: list[str]):
         ]))
         for path, blob in rows:
             if path in target_paths:
-                observed[path].append({"commit": commit, "blob_oid": blob})
+                if commit not in metadata_cache:
+                    metadata_cache[commit] = commit_metadata(commit)
+                observed[path].append({
+                    **metadata_cache[commit], "blob_oid": blob
+                })
                 if commit == head:
-                    head_blobs[path] = oid
+                    head_blobs[path] = blob
     return observed, head_blobs
 
 
