@@ -1,0 +1,188 @@
+#![forbid(unsafe_code)]
+
+use ring::digest::{Context, SHA256};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs::File,
+    io::{self, BufRead, BufReader, Read},
+    path::{Component, Path, PathBuf},
+};
+
+fn hex(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        out.push(char::from(DIGITS[(byte >> 4) as usize]));
+        out.push(char::from(DIGITS[(byte & 0x0f) as usize]));
+    }
+    out
+}
+
+fn hash_file(path: &Path) -> io::Result<String> {
+    let mut file = File::open(path)?;
+    let mut context = Context::new(&SHA256);
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 { break; }
+        context.update(&buffer[..read]);
+    }
+    Ok(hex(context.finish().as_ref()))
+}
+
+fn safe_path(repo: &Path, raw: &str) -> io::Result<PathBuf> {
+    let relative = Path::new(raw);
+    if relative.as_os_str().is_empty()
+        || relative.components().any(|part| !matches!(part, Component::Normal(_)))
+    {
+        return Err(io::Error::other("manifest path is not a safe relative path"));
+    }
+    let joined = repo.join(relative);
+    let canonical = joined.canonicalize()?;
+    if !canonical.starts_with(repo) {
+        return Err(io::Error::other("manifest path resolves outside repository"));
+    }
+    if !canonical.is_file() {
+        return Err(io::Error::other("manifest path is not a regular file"));
+    }
+    Ok(canonical)
+}
+
+fn string_array<'a>(value: Option<&'a Value>, label: &str) -> io::Result<&'a [Value]> {
+    value.and_then(Value::as_array).map(Vec::as_slice)
+        .ok_or_else(|| io::Error::other(format!("manifest field {label} is missing or not an array")))
+}
+
+fn read_rename_lineage(history: &Path, paths: &[String]) -> io::Result<BTreeMap<String, String>> {
+    let mut current = BTreeMap::<String, String>::new();
+    let mut reverse = BTreeMap::<String, Vec<String>>::new();
+    for path in paths {
+        current.entry(path.clone()).or_insert_with(|| path.clone());
+        reverse.entry(path.clone()).or_default().push(path.clone());
+    }
+    let file = File::open(history)?;
+    for line in BufReader::new(file).lines() {
+        let line = line?;
+        if line.is_empty() { continue; }
+        let event: Value = serde_json::from_str(&line).map_err(io::Error::other)?;
+        if event.get("classification").and_then(Value::as_str) != Some("rename") {
+            continue;
+        }
+        let Some(old) = event.get("old_path_utf8").and_then(Value::as_str) else { continue; };
+        let Some(new) = event.get("new_path_utf8").and_then(Value::as_str) else { continue; };
+        if let Some(origins) = reverse.remove(old) {
+            for origin in &origins {
+                current.insert(origin.clone(), new.to_owned());
+            }
+            reverse.entry(new.to_owned()).or_default().extend(origins);
+        }
+    }
+    Ok(current)
+}
+
+fn inventory_rows(
+    repo: &Path,
+    rows: &[Value],
+    declared_removed: &BTreeSet<String>,
+    lineage: &BTreeMap<String, String>,
+) -> io::Result<Value> {
+    let mut entries = Vec::with_capacity(rows.len());
+    let mut counts = BTreeMap::<String, u64>::new();
+    for (index, row) in rows.iter().enumerate() {
+        let path = row.get("path").and_then(Value::as_str)
+            .ok_or_else(|| io::Error::other(format!("inventory row {index} has no string path")))?;
+        let expected = row.get("sha256").and_then(Value::as_str)
+            .ok_or_else(|| io::Error::other(format!("inventory row {index} has no SHA-256")))?;
+        if expected.len() != 64 || !expected.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(io::Error::other(format!("inventory row {index} has invalid SHA-256")));
+        }
+        let (actual_path, actual_hash, classification) = match safe_path(repo, path) {
+            Ok(file) => {
+                let actual = hash_file(&file)?;
+                let status = if actual.eq_ignore_ascii_case(expected) { "match" } else { "content_changed" };
+                (path.to_owned(), Some(actual), status)
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let renamed = lineage.get(path).filter(|candidate| candidate.as_str() != path);
+                if let Some(candidate) = renamed {
+                    match safe_path(repo, candidate) {
+                        Ok(file) => {
+                            let actual = hash_file(&file)?;
+                            let status = if actual.eq_ignore_ascii_case(expected) {
+                                "historically_renamed_match"
+                            } else {
+                                "historically_renamed_content_changed"
+                            };
+                            (candidate.clone(), Some(actual), status)
+                        }
+                        Err(_) if declared_removed.contains(path) => {
+                            (path.to_owned(), None, "manifest_declared_removal")
+                        }
+                        Err(_) => (path.to_owned(), None, "unexplained_loss_candidate"),
+                    }
+                } else if declared_removed.contains(path) {
+                    (path.to_owned(), None, "manifest_declared_removal")
+                } else {
+                    (path.to_owned(), None, "unexplained_loss_candidate")
+                }
+            }
+            Err(error) if error.to_string().contains("safe relative path") || error.to_string().contains("outside repository") => {
+                (path.to_owned(), None, "invalid_or_unsafe_path")
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotADirectory => {
+                (path.to_owned(), None, "missing_or_not_a_file")
+            }
+            Err(error) => return Err(error),
+        };
+        *counts.entry(classification.to_owned()).or_default() += 1;
+        entries.push(json!({
+            "path": path,
+            "resolved_current_path": actual_path,
+            "expected_sha256": expected.to_ascii_lowercase(),
+            "actual_sha256": actual_hash,
+            "classification": classification
+        }));
+    }
+    Ok(json!({"declared_count": rows.len(), "classification_counts": counts, "entries": entries}))
+}
+
+/// Compares the original and derived inventories separately. The manifest is
+/// bounded to 16 MiB; file content hashing is streamed in 64 KiB blocks.
+pub fn audit(repo: &Path, manifest: &Path, history: &Path) -> io::Result<Value> {
+    let metadata = manifest.metadata()?;
+    if metadata.len() > 16 * 1024 * 1024 {
+        return Err(io::Error::other("provenance manifest exceeds 16 MiB"));
+    }
+    let bytes = std::fs::read(manifest)?;
+    let root: Value = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+    let original = string_array(root.get("files"), "files")?;
+    let derived = string_array(
+        root.get("derived_workspace").and_then(|v| v.get("current_file_hashes")),
+        "derived_workspace.current_file_hashes",
+    )?;
+    let removed_values = root.get("derived_workspace").and_then(|v| v.get("removed_lockfiles"));
+    let removed = match removed_values {
+        Some(value) => string_array(Some(value), "derived_workspace.removed_lockfiles")?
+            .iter().filter_map(Value::as_str).map(str::to_owned).collect::<BTreeSet<_>>(),
+        None => BTreeSet::new(),
+    };
+    let mut paths = Vec::new();
+    for row in original.iter().chain(derived.iter()) {
+        if let Some(path) = row.get("path").and_then(Value::as_str) {
+            paths.push(path.to_owned());
+        }
+    }
+    let lineage = read_rename_lineage(history, &paths)?;
+    let original_result = inventory_rows(repo, original, &removed, &lineage)?;
+    let derived_result = inventory_rows(repo, derived, &removed, &lineage)?;
+    Ok(json!({
+        "manifest": manifest,
+        "original_inventory": original_result,
+        "derived_inventory": derived_result,
+        "declared_removed_lockfiles": removed,
+        "removal_semantics": "manifest_declared_removal_is_explicit_metadata_not_proof_of_intent",
+        "loss_semantics": "unexplained_loss_candidate_is_unresolved_until rename lineage and independent source evidence are exhausted",
+        "inventories_assessed_independently": true
+    }))
+}
