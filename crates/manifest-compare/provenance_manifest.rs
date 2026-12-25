@@ -177,7 +177,7 @@ pub fn audit(repo: &Path, manifest: &Path, history: &Path) -> io::Result<Value> 
     let original_result = inventory_rows(repo, original, &removed, &lineage)?;
     let derived_result = inventory_rows(repo, derived, &removed, &lineage)?;
     Ok(json!({
-        "manifest": manifest,
+        "manifest": manifest.display().to_string(),
         "original_inventory": original_result,
         "derived_inventory": derived_result,
         "declared_removed_lockfiles": removed,
