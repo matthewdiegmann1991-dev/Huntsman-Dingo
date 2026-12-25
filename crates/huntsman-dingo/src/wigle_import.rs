@@ -57,7 +57,35 @@ fn set_mode(path: &Path, mode: u32) -> Result<()> {
 fn set_mode(_path: &Path, _mode: u32) -> Result<()> { Ok(()) }
 
 fn now_unix() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| i64::try_from(duration.as_secs()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
+}
+
+// Create new derived databases with restrictive permissions from their first byte.
+// Existing databases are checked before SQLite opens them, then tightened to 0600.
+fn prepare_derived_db(path: &Path) -> Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => {
+            if !metadata.file_type().is_file() {
+                return Err("derived database must be a regular file, not a symlink or special file".into());
+            }
+            set_mode(path, 0o600)?;
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let mut options = OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            options.open(path)?;
+        }
+        Err(error) => return Err(error.into()),
+    }
+    Ok(())
 }
 fn detect(path: &Path, bytes: &[u8]) -> Result<Kind> {
     if bytes.starts_with(b"SQLite format 3\0") { return Ok(Kind::Sqlite); }
@@ -263,7 +291,10 @@ fn read_table(source:&Connection,table:&str)->Result<SqliteTableData>{
 }
 fn import_sqlite(db:&Connection,hash:&str,path:&Path)->Result<Stats>{
     let source=Connection::open_with_flags(path,OpenFlags::SQLITE_OPEN_READ_ONLY|OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
-    source.pragma_update(None,"query_only","ON")?;
+    source.pragma_update(None, "query_only", "ON")?;
+    // Source exports are untrusted input. Keep the connection read-only and
+    // disable trusted-schema execution before inspecting any source objects.
+    source.pragma_update(None, "trusted_schema", "OFF")?;
     let check:String=source.query_row("PRAGMA quick_check",[],|r|r.get(0))?;
     if check!="ok"{return Err(format!("source SQLite quick_check failed: {check}").into());}
     let mut s=source.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")?;
@@ -350,15 +381,55 @@ fn import_xml(db:&Connection,hash:&str,bytes:&[u8],kind:Kind)->Result<Stats>{
 }
 
 fn import_path(input:&Path,vault:&Path,db_path:&Path)->Result<Value>{
-    let before=fs::metadata(input)?;if !before.is_file(){return Err("input must be a regular file".into());}
-    if before.len()>MAX_INPUT{return Err("input exceeds 512 MiB safety limit".into());}
-    if input.canonicalize().ok()==db_path.canonicalize().ok()&&db_path.exists(){return Err("derived database must not be the source file".into());}
-    let file=File::open(input)?;let mut bytes=Vec::with_capacity(before.len()as usize);file.take(MAX_INPUT+1).read_to_end(&mut bytes)?;
-    if bytes.len()as u64!=before.len(){return Err("input size changed while reading".into());}
-    let after=fs::metadata(input)?;if after.len()!=before.len()||after.modified().ok()!=before.modified().ok(){return Err("input changed during acquisition".into());}
-    let hash=sha256(&bytes);let kind=detect(input,&bytes)?;let vault_path=preserve_original(input,vault,&bytes,&hash)?;
-    if let Some(parent)=db_path.parent().filter(|p|!p.as_os_str().is_empty()){fs::create_dir_all(parent)?;}
-    let db=Connection::open(db_path)?;set_mode(db_path,0o600)?;init_db(&db)?;
+    // Inspect the opened file handle, not a separately resolved path. This avoids
+    // trusting metadata from a path that could be swapped between stat and open.
+    let mut file = File::open(input)?;
+    let before = file.metadata()?;
+    if !before.is_file() {
+        return Err("input must resolve to a regular file".into());
+    }
+    if before.len() > MAX_INPUT {
+        return Err("input exceeds 512 MiB safety limit".into());
+    }
+    if db_path.exists() {
+        let source_identity = file.metadata()?;
+        let db_identity = fs::metadata(db_path)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if source_identity.dev() == db_identity.dev() && source_identity.ino() == db_identity.ino() {
+                return Err("derived database must not alias the source file".into());
+            }
+        }
+        #[cfg(not(unix))]
+        if input.canonicalize()? == db_path.canonicalize()? {
+            return Err("derived database must not alias the source file".into());
+        }
+    }
+
+    let capacity = usize::try_from(before.len())
+        .map_err(|_| "input is too large for this platform's address space")?;
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(capacity)?;
+    file.take(MAX_INPUT + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 != before.len() {
+        return Err("input size changed while reading".into());
+    }
+    let after = file.metadata()?;
+    if after.len() != before.len() || after.modified().ok() != before.modified().ok() {
+        return Err("input changed during acquisition".into());
+    }
+
+    let hash = sha256(&bytes);
+    let kind = detect(input, &bytes)?;
+    let vault_path = preserve_original(input, vault, &bytes, &hash)?;
+    if let Some(parent) = db_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)?;
+    }
+    prepare_derived_db(db_path)?;
+    let db = Connection::open(db_path)?;
+    db.busy_timeout(std::time::Duration::from_secs(5))?;
+    init_db(&db)?;
     let tx=db.unchecked_transaction()?;
     tx.execute("INSERT OR IGNORE INTO source_files(source_sha256,original_path,original_name,media_type,byte_length,imported_unix,vault_path) VALUES(?1,?2,?3,?4,?5,?6,?7)",
         params![hash,input.to_string_lossy().to_string(),input.file_name().and_then(|name| name.to_str()).unwrap_or("unknown").to_string(),kind.label(),bytes.len()as i64,now_unix(),vault_path.to_string_lossy().to_string()])?;
