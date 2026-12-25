@@ -609,6 +609,12 @@ mod tests{
             .expect("schema columns");
         assert!(columns.contains("bssid_normalized"));
         assert!(columns.contains("hdop"));
+        assert!(columns.contains("address_kind"));
+        assert!(columns.contains("mac_address_scope"));
+        let ble_table: i64 = db.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='ble_observations'", [], |r| r.get(0)).expect("BLE migration table");
+        let match_table: i64 = db.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='observation_matches'", [], |r| r.get(0)).expect("match migration table");
+        assert_eq!(ble_table, 1);
+        assert_eq!(match_table, 1);
     }
 
     #[test]
