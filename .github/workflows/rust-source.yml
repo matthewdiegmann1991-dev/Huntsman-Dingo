@@ -87,7 +87,7 @@ jobs:
           test -n "$SDK_ROOT"
           sdkmanager --sdk_root="$SDK_ROOT" --install "ndk;27.2.12479018"
           echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
-      - name: Check and build provenance auditor for Android AArch64
+      - name: Check and build full workspace for Android AArch64
         shell: bash
         run: |
           set -euo pipefail
@@ -95,5 +95,6 @@ jobs:
           export CC_aarch64_linux_android="$NDK_BIN/aarch64-linux-android24-clang"
           export AR_aarch64_linux_android="$NDK_BIN/llvm-ar"
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK_BIN/aarch64-linux-android24-clang"
-          cargo check --locked -p manifest-compare --bin provenance-audit --target aarch64-linux-android
-          cargo build --locked --release -p manifest-compare --bin provenance-audit --target aarch64-linux-android
+          cargo check --locked --workspace --all-targets --target aarch64-linux-android --features huntsman-dingo/android-cross-sqlite
+          cargo build --locked --release --workspace --target aarch64-linux-android --features huntsman-dingo/android-cross-sqlite
+          python3 scripts/check-android-elf.py target/aarch64-linux-android/release --readelf "$NDK_BIN/llvm-readelf"
