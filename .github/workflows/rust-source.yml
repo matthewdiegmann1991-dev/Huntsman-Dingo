@@ -40,6 +40,12 @@ jobs:
           while IFS= read -r -d '' file; do
             bash -n "$file"
           done < <(find scripts -type f -name '*.sh' -print0)
+      - name: Validate GEOINT endpoint manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          jq -e '.schema_version == 1 and (.endpoints | length >= 50) and ([.endpoints[].id] | length == (unique | length)) and all(.endpoints[]; (.url | startswith("https://")) and ((.enabled == false) or (.healthcheck_url | type == "string")))' config/geoint/endpoints.json
+          bash -n scripts/verify-geoint-endpoints.sh
       - name: Formatting
         run: cargo fmt --all -- --check
       - name: Locked metadata
