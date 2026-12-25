@@ -87,7 +87,7 @@ def main() -> int:
     total = 0
     for path in candidates:
         total += verify(args.readelf, path)
-    print(f"ANDROID_ELF_ACCEPTANCE_PASS executables={len(candidates)} load_segments={total}")
+    print(f"ANDROID_ELF_CROSSCHECK_PASS executables={len(candidates)} load_segments={total}")
     return 0
 
 

@@ -40,18 +40,19 @@ jobs:
           while IFS= read -r -d '' file; do
             bash -n "$file"
           done < <(find scripts -type f -name '*.sh' -print0)
+          bash -n scripts/run-verification-gate.sh
       - name: Formatting
-        run: cargo fmt --all -- --check
-      - name: Locked metadata
-        run: cargo metadata --locked --format-version 1 --no-deps > /dev/null
+        run: bash scripts/run-verification-gate.sh fmt cargo fmt --all -- --check
+      - name: Locked dependency metadata
+        run: bash scripts/run-verification-gate.sh metadata --quiet cargo metadata --locked --format-version 1
       - name: Check
-        run: cargo check --locked --workspace --all-targets
+        run: bash scripts/run-verification-gate.sh check cargo check --locked --workspace --all-targets
       - name: Clippy
-        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+        run: bash scripts/run-verification-gate.sh clippy cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Tests
-        run: cargo test --locked --workspace
+        run: bash scripts/run-verification-gate.sh test cargo test --locked --workspace
       - name: Release build
-        run: cargo build --locked --workspace --release
+        run: bash scripts/run-verification-gate.sh release cargo build --locked --workspace --release
       - name: Verify source revision
         shell: bash
         run: |
@@ -95,6 +96,6 @@ jobs:
           export CC_aarch64_linux_android="$NDK_BIN/aarch64-linux-android24-clang"
           export AR_aarch64_linux_android="$NDK_BIN/llvm-ar"
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK_BIN/aarch64-linux-android24-clang"
-          cargo check --locked --workspace --all-targets --target aarch64-linux-android --features huntsman-dingo/android-cross-sqlite
-          cargo build --locked --release --workspace --target aarch64-linux-android --features huntsman-dingo/android-cross-sqlite
-          python3 scripts/check-android-elf.py target/aarch64-linux-android/release --readelf "$NDK_BIN/llvm-readelf"
+          bash scripts/run-verification-gate.sh android-check cargo check --locked --workspace --all-targets --target aarch64-linux-android --features huntsman-dingo/android-cross-sqlite
+          bash scripts/run-verification-gate.sh android-release cargo build --locked --release --workspace --target aarch64-linux-android --features huntsman-dingo/android-cross-sqlite
+          bash scripts/run-verification-gate.sh android-elf python3 scripts/check-android-elf.py target/aarch64-linux-android/release --readelf "$NDK_BIN/llvm-readelf"
