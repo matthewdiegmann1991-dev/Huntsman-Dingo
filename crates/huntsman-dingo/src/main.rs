@@ -410,7 +410,10 @@ fn run(a: &[String]) -> Result<(), String> {
             Ok(())
         }
         [c] if c == "geoint-sources" => {
-            println!("{}", geoint::catalogue_json().map_err(|_| "GEOINT catalogue serialisation failed")?);
+            println!(
+                "{}",
+                geoint::catalogue_json().map_err(|_| "GEOINT catalogue serialisation failed")?
+            );
             Ok(())
         }
         [c, pid, binary] if c == "service-identity" => service_identity::command(pid, binary),
@@ -526,6 +529,33 @@ mod tests {
         assert!(tools.contains("127.0.0.1:8765"));
         assert!(tools.contains("127.0.0.1:18867"));
     }
+    #[test]
+    fn geoint_sources_endpoint_returns_catalogue_json() -> Result<(), Box<dyn std::error::Error>> {
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let address = listener.local_addr()?;
+        let client = std::thread::spawn(move || -> std::io::Result<Vec<u8>> {
+            let mut socket = TcpStream::connect(address)?;
+            let request = format!(
+                "GET /api/geoint/sources HTTP/1.1\\r\\nHost: 127.0.0.1:{}\\r\\n\\r\\n",
+                address.port()
+            );
+            socket.write_all(request.as_bytes())?;
+            socket.shutdown(std::net::Shutdown::Write)?;
+            let mut response = Vec::new();
+            socket.read_to_end(&mut response)?;
+            Ok(response)
+        });
+        let (stream, _) = listener.accept()?;
+        handle(stream, address.port())?;
+        let response = String::from_utf8(
+            client.join().map_err(|_| "GEOINT HTTP client panicked")??,
+        )?;
+        assert!(response.starts_with("HTTP/1.1 200 OK"));
+        assert!(response.contains("au-abs-asgs-ed4"));
+        assert!(response.contains("qld-qscf"));
+        Ok(())
+    }
+
     #[test]
     fn tool_discovery_uses_the_active_dashboard_port() {
         let tools = local_tools(19000);
