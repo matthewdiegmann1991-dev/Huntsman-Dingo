@@ -139,7 +139,11 @@ if [[ "$mode" == staging ]]; then
 fi
 dest="$install_home/.local/bin"
 mkdir -p "$dest"
-exec 8>"$dest/.huntsman-install.lock"
+lock="$dest/.huntsman-install.lock"
+[[ ! -L "$lock" && ( ! -e "$lock" || -f "$lock" ) ]] ||
+  fail 'Invalid installation lock path'
+# Never truncate a pre-existing lock file before acquiring the lock.
+exec 8>>"$lock" || fail 'Unable to open installation lock'
 flock -w 30 8 || fail 'Another installation is in progress'
 files=(huntsman-dingo manifest-compare hse-node doctor dingo_ui huntsman-service)
 stage="$(mktemp -d "$dest/.huntsman-stage.XXXXXX")"
