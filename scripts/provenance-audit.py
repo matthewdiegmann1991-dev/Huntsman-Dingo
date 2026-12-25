@@ -271,8 +271,14 @@ def audit(repo: pathlib.Path, manifest_path: pathlib.Path,
     all_blobs = sorted(oid for oid, kind in objects.items() if kind == "blob")
     observed, head_blobs = path_history(target_paths, all_commits)
     expected_digests = {r["expected_sha256"] for r in records}
+    historical_path_oids = {
+        item["blob_oid"]
+        for path_records in observed.values()
+        for item in path_records
+    }
+    needed_oids = set(head_blobs.values()) | historical_path_oids
     blob_hashes, digest_to_oids = hash_all_blobs(
-        all_blobs, expected_digests, set(head_blobs.values())
+        all_blobs, expected_digests, needed_oids
     )
     head_paths = set(head_blobs)
 
