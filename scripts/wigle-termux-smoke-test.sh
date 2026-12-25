@@ -113,8 +113,9 @@ assert csv_fields == ("aa:bb:cc:dd:ee:ff", "aa:bb:cc:dd:ee:ff", -61.0, -27.4, 15
 
 # KML: verify extracted MAC, signal, coordinates and placemark name.
 kml_hash = expected["sample.kml"]
-kml_fields = db.execute("SELECT bssid_normalized, rssi_dbm, latitude, longitude, ssid FROM observations WHERE source_sha256=? AND source_table='kml_placemark'", (kml_hash,)).fetchone()
-assert kml_fields == ("aa:bb:cc:dd:ee:ff", -62.0, -27.4, 153.0, "Fixture AP"), kml_fields
+kml_fields = db.execute("SELECT bssid_normalized, rssi_dbm, latitude, longitude, raw_json FROM observations WHERE source_sha256=? AND source_table='kml_placemark'", (kml_hash,)).fetchone()
+assert kml_fields[:4] == ("aa:bb:cc:dd:ee:ff", -62.0, -27.4, 153.0), kml_fields
+assert json.loads(kml_fields[4])["name"] == "Fixture AP", kml_fields
 
 # GPX: verify waypoint coordinates, altitude, explicit UTC time and HDOP separation.
 gpx_hash = expected["sample.gpx"]
