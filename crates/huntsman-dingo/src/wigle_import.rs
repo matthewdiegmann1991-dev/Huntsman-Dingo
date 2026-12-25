@@ -339,10 +339,14 @@ where
 
 fn import_sqlite(db:&Connection,hash:&str,path:&Path)->Result<Stats>{
     let source=Connection::open_with_flags(path,OpenFlags::SQLITE_OPEN_READ_ONLY|OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+    source.busy_timeout(std::time::Duration::from_secs(5))?;
     source.pragma_update(None, "query_only", "ON")?;
     // Source exports are untrusted input. Keep the connection read-only and
     // disable trusted-schema execution before inspecting any source objects.
     source.pragma_update(None, "trusted_schema", "OFF")?;
+    // Keep schema discovery and row extraction on one read snapshot if another
+    // process updates the export while it is being analysed.
+    source.execute_batch("BEGIN DEFERRED TRANSACTION")?;
     let check:String=source.query_row("PRAGMA quick_check",[],|r|r.get(0))?;
     if check!="ok"{return Err(format!("source SQLite quick_check failed: {check}").into());}
     let mut s=source.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")?;
