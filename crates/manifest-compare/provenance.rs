@@ -408,7 +408,7 @@ fn run() -> io::Result<()> {
         .as_secs();
 
     let report = serde_json::json!({
-        "schema": "huntsman-rust-object-inventory-v1",
+        "schema": "huntsman-rust-provenance-audit-v2",
         "generated_unix_time": generated_unix_time,
         "repository": repo,
         "head": head,
