@@ -495,6 +495,28 @@ mod tests{
     }
 
     #[test]
+    fn derived_database_is_created_private_and_symlinks_are_rejected() {
+        let root = std::env::temp_dir().join(format!("wigle-db-{}-{}", std::process::id(), now_unix()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).expect("create test directory");
+        let db_path = root.join("derived.sqlite3");
+        prepare_derived_db(&db_path).expect("create private derived database");
+        assert!(fs::metadata(&db_path).expect("database metadata").is_file());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(&db_path).expect("database permissions").permissions().mode() & 0o777, 0o600);
+            let target = root.join("external.sqlite3");
+            fs::write(&target, b"external").expect("create external target");
+            let link = root.join("linked.sqlite3");
+            std::os::unix::fs::symlink(&target, &link).expect("create symlink fixture");
+            assert!(prepare_derived_db(&link).is_err());
+            assert_eq!(fs::read(&target).expect("target remains unchanged"), b"external");
+        }
+        fs::remove_dir_all(root).expect("remove test directory");
+    }
+
+    #[test]
     fn vault_copy_is_owner_only_read_only_and_hash_verified() {
         let root = std::env::temp_dir().join(format!("wigle-vault-{}-{}", std::process::id(), now_unix()));
         let _ = fs::remove_dir_all(&root);
