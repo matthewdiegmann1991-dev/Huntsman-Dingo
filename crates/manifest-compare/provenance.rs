@@ -209,7 +209,9 @@ fn scan_objects(repo: &Path) -> io::Result<(u64, u64, String, String, BTreeMap<S
         objects = objects.saturating_add(1);
         let object_type = std::str::from_utf8(fields[1])
             .map_err(|_| io::Error::other("non-UTF-8 Git object type"))?;
-        *object_type_counts.entry(object_type.to_owned()).or_default() += 1;
+        *object_type_counts
+            .entry(object_type.to_owned())
+            .or_default() += 1;
         object_inventory_hasher.update(fields[0]);
         object_inventory_hasher.update(&[0]);
         object_inventory_hasher.update(fields[1]);
@@ -226,7 +228,13 @@ fn scan_objects(repo: &Path) -> io::Result<(u64, u64, String, String, BTreeMap<S
     drop(lines);
     inventory.wait_success("git cat-file --batch-all-objects")?;
     batch.finish()?;
-    Ok((objects, blobs, hex(&object_inventory_hasher.finalize()), hex(&blob_inventory_hasher.finalize()), object_type_counts))
+    Ok((
+        objects,
+        blobs,
+        hex(&object_inventory_hasher.finalize()),
+        hex(&blob_inventory_hasher.finalize()),
+        object_type_counts,
+    ))
 }
 
 fn count_reachable_objects(repo: &Path) -> io::Result<u64> {
@@ -350,7 +358,13 @@ fn run() -> io::Result<()> {
     };
     let shallow = git_output(&repo, &["rev-parse", "--is-shallow-repository"])? == "true";
     let object_format = git_output(&repo, &["rev-parse", "--show-object-format"])?;
-    let (objects, blobs, object_inventory_fingerprint, blob_inventory_fingerprint, object_type_counts) = scan_objects(&repo)?;
+    let (
+        objects,
+        blobs,
+        object_inventory_fingerprint,
+        blob_inventory_fingerprint,
+        object_type_counts,
+    ) = scan_objects(&repo)?;
     let generated_unix_time = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(io::Error::other)?
@@ -545,7 +559,8 @@ mod tests {
             if !orphan.success() {
                 return Err(io::Error::other("git hash-object failed in fixture"));
             }
-            let (objects, blobs, object_fingerprint, blob_fingerprint, type_counts) = scan_objects(&repo)?;
+            let (objects, blobs, object_fingerprint, blob_fingerprint, type_counts) =
+                scan_objects(&repo)?;
             let reachable = count_reachable_objects(&repo)?;
             assert!(
                 objects >= 4,
