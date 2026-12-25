@@ -613,4 +613,95 @@ mod tests {
         cleanup?;
         Ok(())
     }
+
+    #[test]
+    fn history_reconstructs_renames_copies_modifications_and_deletions() -> io::Result<()> {
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).map_err(io::Error::other)?.as_nanos();
+        let root = env::temp_dir().join(format!("huntsman-history-{}-{nonce}", std::process::id()));
+        let repo = root.join("repo");
+        std::fs::create_dir_all(&repo)?;
+        let run_git = |args: &[&str]| -> io::Result<()> {
+            let status = Command::new("git").args(args).current_dir(&repo).status()?;
+            if status.success() { Ok(()) } else { Err(io::Error::other(format!("git {args:?} failed: {status}"))) }
+        };
+        let result = (|| -> io::Result<()> {
+            run_git(&["init", "-q"])?;
+            run_git(&["config", "user.name", "History Test"])?;
+            run_git(&["config", "user.email", "history@example.invalid"])?;
+            std::fs::write(repo.join("alpha.txt"), b"same historical content\n")?;
+            run_git(&["add", "-A"])?;
+            run_git(&["commit", "-qm", "initial"])?;
+            run_git(&["mv", "alpha.txt", "beta.txt"])?;
+            run_git(&["commit", "-qm", "rename"])?;
+            std::fs::write(repo.join("copy.txt"), b"same historical content\n")?;
+            run_git(&["add", "-A"])?;
+            run_git(&["commit", "-qm", "copy"])?;
+            std::fs::write(repo.join("beta.txt"), b"modified historical content\n")?;
+            run_git(&["add", "-A"])?;
+            run_git(&["commit", "-qm", "modify"])?;
+            run_git(&["rm", "-q", "beta.txt"])?;
+            run_git(&["commit", "-qm", "delete"])?;
+            run_git(&["checkout", "--detach", "HEAD"])?;
+            let detached = Command::new("git").args(["symbolic-ref", "-q", "--short", "HEAD"]).current_dir(&repo).status()?;
+            assert_eq!(detached.code(), Some(1), "fixture must be detached");
+            let history = root.join("history.jsonl");
+            let (commits, events) = history::reconstruct(&repo, &history)?;
+            assert!(commits >= 5);
+            assert!(events >= 5);
+            let records = std::fs::read_to_string(&history)?;
+            assert!(records.contains("\"classification\":\"rename\""), "{records}");
+            assert!(records.contains("\"classification\":\"copy\""), "{records}");
+            assert!(records.contains("\"classification\":\"modification\""), "{records}");
+            assert!(records.contains("\"classification\":\"historical_deletion\""), "{records}");
+            assert!(records.contains("\"old_blob_sha256\""), "{records}");
+            assert!(records.contains("\"new_blob_sha256\""), "{records}");
+            assert!(records.contains("\"old_path_bytes_hex\""), "{records}");
+            Ok(())
+        })();
+        let cleanup = std::fs::remove_dir_all(&root);
+        result?;
+        cleanup?;
+        Ok(())
+    }
+
+    #[test]
+    fn shallow_history_is_reported_as_partial_by_git() -> io::Result<()> {
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).map_err(io::Error::other)?.as_nanos();
+        let root = env::temp_dir().join(format!("huntsman-shallow-{}-{nonce}", std::process::id()));
+        let source = root.join("source");
+        let clone = root.join("clone");
+        std::fs::create_dir_all(&source)?;
+        let result = (|| -> io::Result<()> {
+            let run = |repo: &Path, args: &[&str]| -> io::Result<()> {
+                let status = Command::new("git").args(args).current_dir(repo).status()?;
+                if status.success() { Ok(()) } else { Err(io::Error::other(format!("git {args:?} failed: {status}"))) }
+            };
+            run(&source, &["init", "-q"])?;
+            run(&source, &["config", "user.name", "Shallow Test"])?;
+            run(&source, &["config", "user.email", "shallow@example.invalid"])?;
+            std::fs::write(source.join("one.txt"), b"one\n")?;
+            run(&source, &["add", "-A"])?;
+            run(&source, &["commit", "-qm", "one"])?;
+            std::fs::write(source.join("one.txt"), b"two\n")?;
+            run(&source, &["add", "-A"])?;
+            run(&source, &["commit", "-qm", "two"])?;
+            let url = format!("file://{}", source.display());
+            let status = Command::new("git").args(["clone", "--quiet", "--depth=1", "--no-local", &url])
+                .arg(&clone).status()?;
+            if !status.success() { return Err(io::Error::other("shallow clone failed")); }
+            let shallow = Command::new("git").args(["rev-parse", "--is-shallow-repository"])
+                .current_dir(&clone).output()?;
+            assert!(shallow.status.success());
+            assert_eq!(String::from_utf8_lossy(&shallow.stdout).trim(), "true");
+            let history = root.join("shallow-history.jsonl");
+            let (commits, _) = history::reconstruct(&clone, &history)?;
+            assert_eq!(commits, 1, "depth-one clone should expose one reachable commit");
+            Ok(())
+        })();
+        let cleanup = std::fs::remove_dir_all(&root);
+        result?;
+        cleanup?;
+        Ok(())
+    }
+
 }
