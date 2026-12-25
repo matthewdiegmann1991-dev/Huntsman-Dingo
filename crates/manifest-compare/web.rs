@@ -94,6 +94,15 @@ fn request(s: &TcpStream, host: &str) -> Result<Reply, u16> {
     if fields.contains_key("origin") && get("origin") != origin {
         return Err(403);
     }
+    // Read-only routes do not consume request bodies. Accept only absent or
+    // nonempty decimal zero Content-Length; duplicate fields and TE were rejected above.
+    if matches!(route, "GET / HTTP/1.1" | "GET /example HTTP/1.1")
+        && fields
+            .get("content-length")
+            .is_some_and(|length| length.is_empty() || !length.bytes().all(|b| b == b'0'))
+    {
+        return Err(400);
+    }
     let form = match route {
         "GET / HTTP/1.1" => return Ok((200, HTML, PAGE.into())),
         "GET /example HTTP/1.1" => return Ok((200, JSON, include_str!("case.json").into())),
