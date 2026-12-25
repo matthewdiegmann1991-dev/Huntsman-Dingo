@@ -108,6 +108,26 @@ mod tests {
     }
 
     #[test]
+    fn typed_id_kind_preserves_unambiguous_display() {
+        // Colons remain legal in values, but a colon in a kind would
+        // make distinct typed IDs display as the same graph key.
+        assert!(TypedId::new("a:b", "c").is_err());
+        assert_eq!(
+            TypedId::new("a", "b:c").map(|id| id.to_string()),
+            Ok("a:b:c".to_string())
+        );
+        for kind in ["", "a b", " a", "a\n", "é", "a/b"] {
+            assert!(TypedId::new(kind, "value").is_err(), "{kind:?}");
+        }
+        for kind in ["source", "SOURCE", "source-v2", "source_v2", "source.v2"] {
+            assert_eq!(
+                TypedId::new(kind, " value ").map(|id| id.to_string()),
+                Ok(format!("{kind}:value"))
+            );
+        }
+    }
+
+    #[test]
     fn claim_state_enforces_corroboration_and_conflict() {
         assert_eq!(
             ClaimState::from_distinct_sources(0, false, false),
