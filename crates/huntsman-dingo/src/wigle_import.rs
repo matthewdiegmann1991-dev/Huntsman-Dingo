@@ -123,6 +123,21 @@ fn init_db(db: &Connection) -> Result<()> {
            PRIMARY KEY(fingerprint_sha256,source_sha256,record_key)
          );
          CREATE INDEX IF NOT EXISTS observation_fingerprints_lookup ON observation_fingerprints(fingerprint_sha256);
+         CREATE TABLE IF NOT EXISTS ble_observations(
+           source_sha256 TEXT NOT NULL, record_key TEXT NOT NULL, address_raw TEXT, address_normalized TEXT,
+           address_scope TEXT, observed_raw TEXT, observed_utc TEXT, rssi_dbm REAL,
+           tx_power_dbm REAL, service_uuids TEXT, manufacturer_data TEXT, local_name TEXT,
+           raw_json TEXT NOT NULL, PRIMARY KEY(source_sha256,record_key)
+         );
+         CREATE INDEX IF NOT EXISTS ble_address_time ON ble_observations(address_normalized,observed_utc);
+         CREATE TABLE IF NOT EXISTS observation_matches(
+           left_source_sha256 TEXT NOT NULL, left_record_key TEXT NOT NULL,
+           right_source_sha256 TEXT NOT NULL, right_record_key TEXT NOT NULL,
+           match_status TEXT NOT NULL CHECK(match_status IN ('confirmed','candidate')),
+           time_delta_seconds INTEGER NOT NULL, reason TEXT NOT NULL,
+           PRIMARY KEY(left_source_sha256,left_record_key,right_source_sha256,right_record_key)
+         );
+         CREATE INDEX IF NOT EXISTS observation_matches_status ON observation_matches(match_status);
          CREATE TABLE IF NOT EXISTS import_runs(
            source_sha256 TEXT NOT NULL, run_unix INTEGER NOT NULL, rows_seen INTEGER NOT NULL,
            rows_inserted INTEGER NOT NULL, status TEXT NOT NULL
@@ -248,8 +263,47 @@ fn insert_observation(db: &Connection, hash: &str, table: &str, index: u64, row:
     if let Some(fingerprint) = observation_fingerprint(row, table) {
         db.execute("INSERT OR IGNORE INTO observation_fingerprints(fingerprint_sha256,source_sha256,record_key) VALUES(?1,?2,?3)", params![fingerprint,hash,key])?;
     }
+    if kind == Some("bluetooth") {
+        db.execute("INSERT OR IGNORE INTO ble_observations(source_sha256,record_key,address_raw,address_normalized,address_scope,observed_raw,observed_utc,rssi_dbm,tx_power_dbm,service_uuids,manufacturer_data,local_name,raw_json)
+            VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
+            params![hash,key,raw_address,raw_address.and_then(normalize_bssid),scope,first,utc_candidate(first),
+                number(row,&["rssi","level","signal"]),number(row,&["txpower","tx_power","txpowerdbm"]),
+                field(row,&["serviceuuids","service_uuids","services"]),field(row,&["manufacturerdata","manufacturer_data","mfgdata"]),
+                field(row,&["localname","local_name","devicename"]),raw])?;
+    }
+    refresh_observation_matches(db)?;
     Ok(inserted)
 }
+// Match only observations with explicit UTC timestamps accepted by SQLite's ISO-8601 parser.
+ // Exact fingerprints are confirmed; same-radio/address observations within 120 seconds
+ // with differing fields remain candidates. Original observations are never merged.
+fn refresh_observation_matches(db: &Connection) -> Result<()> {
+    db.execute_batch("DELETE FROM observation_matches;
+      INSERT OR IGNORE INTO observation_matches(
+        left_source_sha256,left_record_key,right_source_sha256,right_record_key,
+        match_status,time_delta_seconds,reason)
+      SELECT a.source_sha256,a.record_key,b.source_sha256,b.record_key,
+        CASE WHEN fa.fingerprint_sha256=fb.fingerprint_sha256 THEN 'confirmed' ELSE 'candidate' END,
+        CAST(ABS(strftime('%s',a.first_seen_utc)-strftime('%s',b.first_seen_utc)) AS INTEGER),
+        CASE WHEN fa.fingerprint_sha256=fb.fingerprint_sha256 THEN 'exact canonical fingerprint'
+             ELSE 'same normalized address and radio type within 120 seconds; review required' END
+      FROM observations a JOIN observations b
+        ON a.source_sha256 < b.source_sha256
+       AND a.bssid_normalized=b.bssid_normalized
+       AND a.address_kind=b.address_kind
+       AND a.address_kind IS NOT NULL
+       AND a.first_seen_utc IS NOT NULL AND b.first_seen_utc IS NOT NULL
+       AND ABS(strftime('%s',a.first_seen_utc)-strftime('%s',b.first_seen_utc)) <= 120
+      LEFT JOIN observation_fingerprints fa
+        ON fa.source_sha256=a.source_sha256 AND fa.record_key=a.record_key
+      LEFT JOIN observation_fingerprints fb
+        ON fb.source_sha256=b.source_sha256 AND fb.record_key=b.record_key
+      WHERE a.bssid_normalized IS NOT NULL
+        AND strftime('%s',a.first_seen_utc) IS NOT NULL
+        AND strftime('%s',b.first_seen_utc) IS NOT NULL;")?;
+    Ok(())
+}
+
 fn insert_route(db: &Connection, hash: &str, index: u64, row: &BTreeMap<String,String>) -> Result<bool> {
     let raw = serde_json::to_string(row)?;
     let inserted = db.execute("INSERT OR IGNORE INTO routes(source_sha256,source_record,run_id,latitude,longitude,altitude_m,accuracy_m,time_raw,wifi_visible,cell_visible,bt_visible,raw_json)
@@ -555,6 +609,50 @@ mod tests{
             .expect("schema columns");
         assert!(columns.contains("bssid_normalized"));
         assert!(columns.contains("hdop"));
+    }
+
+    #[test]
+    fn dedicated_ble_ingestion_and_timestamp_candidate_matching_preserve_sources() {
+        let db = Connection::open_in_memory().expect("db");
+        init_db(&db).expect("schema");
+        let make = |rssi: &str| {
+            let mut row = BTreeMap::new();
+            row.insert("type".into(), "BLE".into());
+            row.insert("address".into(), "AA:BB:CC:DD:EE:FF".into());
+            row.insert("timestamp".into(), "2026-12-26T01:02:03Z".into());
+            row.insert("rssi".into(), rssi.into());
+            row.insert("local_name".into(), "sensor".into());
+            row
+        };
+        insert_observation(&db, "ble-source-a", "bluetooth_devices", 1, &make("-60")).expect("BLE A");
+        insert_observation(&db, "ble-source-b", "bluetooth_devices", 1, &make("-62")).expect("BLE B");
+        let ble_count: i64 = db.query_row("SELECT COUNT(*) FROM ble_observations", [], |r| r.get(0)).expect("BLE count");
+        assert_eq!(ble_count, 2);
+        let candidate_count: i64 = db.query_row("SELECT COUNT(*) FROM observation_matches WHERE match_status='candidate'", [], |r| r.get(0)).expect("candidate count");
+        assert_eq!(candidate_count, 1, "RSSI variation is a candidate, not a confirmed duplicate");
+        let original_count: i64 = db.query_row("SELECT COUNT(*) FROM observations", [], |r| r.get(0)).expect("original count");
+        assert_eq!(original_count, 2);
+        assert_eq!(utc_candidate(Some("2026-12-26 01:02:03")), None);
+        insert_observation(&db, "ble-source-c", "bluetooth_devices", 1, &make("-60")).expect("BLE exact");
+        let confirmed: i64 = db.query_row("SELECT COUNT(*) FROM observation_matches WHERE match_status='confirmed'", [], |r| r.get(0)).expect("confirmed");
+        assert_eq!(confirmed, 1);
+    }
+
+    #[test]
+    fn malformed_ble_address_is_retained_but_not_correlated() {
+        let db = Connection::open_in_memory().expect("db");
+        init_db(&db).expect("schema");
+        let mut row = BTreeMap::new();
+        row.insert("type".into(), "BLE".into());
+        row.insert("address".into(), "not-a-mac".into());
+        row.insert("timestamp".into(), "2026-12-26T01:02:03Z".into());
+        insert_observation(&db, "bad-ble", "bluetooth_devices", 1, &row).expect("raw BLE retained");
+        let count: i64 = db.query_row("SELECT COUNT(*) FROM ble_observations", [], |r| r.get(0)).expect("BLE row");
+        assert_eq!(count, 1);
+        let normalized: Option<String> = db.query_row("SELECT address_normalized FROM ble_observations", [], |r| r.get(0)).expect("normalized");
+        assert_eq!(normalized, None);
+        let matches: i64 = db.query_row("SELECT COUNT(*) FROM observation_matches", [], |r| r.get(0)).expect("matches");
+        assert_eq!(matches, 0);
     }
 
     #[test]
