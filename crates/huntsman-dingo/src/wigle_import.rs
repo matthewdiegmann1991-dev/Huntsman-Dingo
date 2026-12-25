@@ -168,6 +168,7 @@ fn insert_observation(db: &Connection, hash: &str, table: &str, index: u64, row:
     let lon = number(row,&["currentlongitude","longitude","lon","lng"]);
     let valid_geo = lat.is_some_and(|v| (-90.0..=90.0).contains(&v)) && lon.is_some_and(|v| (-180.0..=180.0).contains(&v));
     let first = field(row,&["firstseen","first_seen","timestamp","time","datetime","observed_at","lasttime"]);
+    let accuracy_m = number(row,&["accuracymeters","accuracy_m"]).or_else(|| if table == "location" { number(row,&["accuracy"]) } else { None });
     let key = format!("{table}:{index}");
     db.execute(
         "INSERT OR IGNORE INTO observations(source_sha256,record_key,source_table,source_record,network_id,bssid,bssid_normalized,ssid,auth_mode,first_seen_raw,first_seen_utc,channel,frequency_mhz,rssi_dbm,latitude,longitude,altitude_m,accuracy_m,hdop,rcois,mfgr_id,record_type,raw_json)
@@ -179,7 +180,7 @@ fn insert_observation(db: &Connection, hash: &str, table: &str, index: u64, row:
             first,utc_candidate(first),field(row,&["channel"]),number(row,&["frequency","frequency_mhz","freq"]),
             number(row,&["rssi","level","signal","signalstrength"]),if valid_geo {lat} else {None},
             if valid_geo {lon} else {None},number(row,&["altitudemeters","altitude","ele"]),
-            number(row,&["accuracymeters","accuracy","accuracy_m"]),number(row,&["hdop"]),field(row,&["rcois"]),
+            accuracy_m,number(row,&["hdop"]),field(row,&["rcois"]),
             field(row,&["mfgrid","manufacturerid","manufacturer_id"]),field(row,&["type","recordtype"]),raw])?;
     Ok(inserted)
 }
@@ -406,14 +407,15 @@ mod tests{
         assert_eq!(stats.tables, 3);
         assert_eq!(stats.rows, 3);
         assert_eq!(stats.routes, 1);
-        let observation: (String, f64, f64, String) = derived.query_row(
-            "SELECT ssid, rssi_dbm, latitude, bssid_normalized FROM observations WHERE source_table='location'",
-            [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        let observation: (String, f64, f64, String, f64) = derived.query_row(
+            "SELECT ssid, rssi_dbm, latitude, bssid_normalized, accuracy_m FROM observations WHERE source_table='location'",
+            [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?))
         ).expect("joined location observation");
         assert_eq!(observation.0, "Fixture AP");
         assert!((observation.1 + 63.0).abs() < 0.000001);
         assert!((observation.2 + 27.4).abs() < 0.000001);
         assert_eq!(observation.3, "aa:bb:cc:dd:ee:ff");
+        assert!((observation.4 - 4.5).abs() < 0.000001);
         let route_count: i64 = derived.query_row("SELECT COUNT(*) FROM routes", [], |row| row.get(0)).expect("route count");
         assert_eq!(route_count, 1);
         drop(derived);
