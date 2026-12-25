@@ -10,17 +10,14 @@ use std::{
 };
 
 const K: [u32; 64] = [
-    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1,
-    0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
-    0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786,
-    0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147,
-    0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
-    0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
-    0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a,
-    0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
-    0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 ];
 
 struct Sha256 {
@@ -34,8 +31,8 @@ impl Sha256 {
     fn new() -> Self {
         Self {
             state: [
-                0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
-                0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+                0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+                0x5be0cd19,
             ],
             block: [0; 64],
             used: 0,
@@ -149,7 +146,10 @@ struct ChildGuard {
 
 impl ChildGuard {
     fn new(child: Child) -> Self {
-        Self { child, finished: false }
+        Self {
+            child,
+            finished: false,
+        }
     }
 
     fn wait_success(&mut self, label: &str) -> io::Result<()> {
@@ -192,15 +192,27 @@ impl CatFileBatch {
             .stderr(Stdio::null())
             .spawn()?;
         let mut child = ChildGuard::new(child);
-        let stdin = child.child.stdin.take()
+        let stdin = child
+            .child
+            .stdin
+            .take()
             .ok_or_else(|| io::Error::other("git cat-file stdin unavailable"))?;
-        let stdout = child.child.stdout.take()
+        let stdout = child
+            .child
+            .stdout
+            .take()
             .ok_or_else(|| io::Error::other("git cat-file stdout unavailable"))?;
-        Ok(Self { child, stdin: Some(stdin), stdout: BufReader::new(stdout) })
+        Ok(Self {
+            child,
+            stdin: Some(stdin),
+            stdout: BufReader::new(stdout),
+        })
     }
 
     fn hash_blob(&mut self, oid: &str) -> io::Result<[u8; 32]> {
-        let input = self.stdin.as_mut()
+        let input = self
+            .stdin
+            .as_mut()
             .ok_or_else(|| io::Error::other("git cat-file batch is closed"))?;
         writeln!(input, "{oid}")?;
         input.flush()?;
@@ -209,17 +221,20 @@ impl CatFileBatch {
         if self.stdout.read_until(b'\n', &mut header)? == 0 {
             return Err(io::Error::other("git cat-file returned no header"));
         }
-        let fields: Vec<&[u8]> = header.split(|b| b.is_ascii_whitespace())
-            .filter(|field| !field.is_empty()).collect();
+        let fields: Vec<&[u8]> = header
+            .split(|b| b.is_ascii_whitespace())
+            .filter(|field| !field.is_empty())
+            .collect();
         if fields.len() != 3 || fields[1] != b"blob" {
             return Err(io::Error::other(format!(
                 "unexpected cat-file response for {oid}: {}",
                 String::from_utf8_lossy(&header)
             )));
         }
-        let size_text = std::str::from_utf8(fields[2])
-            .map_err(|_| io::Error::other("non-UTF-8 blob size"))?;
-        let mut remaining: u64 = size_text.parse()
+        let size_text =
+            std::str::from_utf8(fields[2]).map_err(|_| io::Error::other("non-UTF-8 blob size"))?;
+        let mut remaining: u64 = size_text
+            .parse()
             .map_err(|_| io::Error::other("invalid blob size"))?;
 
         let mut hasher = Sha256::new();
@@ -247,7 +262,11 @@ impl CatFileBatch {
 
 fn scan_objects(repo: &Path) -> io::Result<(u64, u64, String)> {
     let inventory = Command::new("git")
-        .args(["cat-file", "--batch-all-objects", "--batch-check=%(objectname) %(objecttype)"])
+        .args([
+            "cat-file",
+            "--batch-all-objects",
+            "--batch-check=%(objectname) %(objecttype)",
+        ])
         .current_dir(repo)
         .env("GIT_NO_REPLACE_OBJECTS", "1")
         .stdin(Stdio::null())
@@ -255,7 +274,10 @@ fn scan_objects(repo: &Path) -> io::Result<(u64, u64, String)> {
         .stderr(Stdio::null())
         .spawn()?;
     let mut inventory = ChildGuard::new(inventory);
-    let stdout = inventory.child.stdout.take()
+    let stdout = inventory
+        .child
+        .stdout
+        .take()
         .ok_or_else(|| io::Error::other("object inventory stdout unavailable"))?;
     let mut lines = BufReader::new(stdout);
     let mut batch = CatFileBatch::spawn(repo)?;
@@ -269,8 +291,10 @@ fn scan_objects(repo: &Path) -> io::Result<(u64, u64, String)> {
         if lines.read_until(b'\n', &mut line)? == 0 {
             break;
         }
-        let fields: Vec<&[u8]> = line.split(|b| b.is_ascii_whitespace())
-            .filter(|field| !field.is_empty()).collect();
+        let fields: Vec<&[u8]> = line
+            .split(|b| b.is_ascii_whitespace())
+            .filter(|field| !field.is_empty())
+            .collect();
         if fields.len() != 2 {
             return Err(io::Error::other("malformed Git object inventory row"));
         }
@@ -318,12 +342,17 @@ fn parse_args() -> io::Result<(PathBuf, PathBuf)> {
     while let Some(arg) = args.next() {
         match arg.to_str() {
             Some("--repo") => {
-                repo = args.next().map(PathBuf::from)
+                repo = args
+                    .next()
+                    .map(PathBuf::from)
                     .ok_or_else(|| io::Error::other("--repo requires a path"))?;
             }
             Some("--output") => {
-                output = Some(args.next().map(PathBuf::from)
-                    .ok_or_else(|| io::Error::other("--output requires a path"))?);
+                output = Some(
+                    args.next()
+                        .map(PathBuf::from)
+                        .ok_or_else(|| io::Error::other("--output requires a path"))?,
+                );
             }
             Some("--help") | Some("-h") => {
                 println!("provenance-audit --repo PATH --output NEW_REPORT.json");
@@ -332,7 +361,10 @@ fn parse_args() -> io::Result<(PathBuf, PathBuf)> {
             _ => return Err(io::Error::other("unknown argument; use --help")),
         }
     }
-    Ok((repo, output.ok_or_else(|| io::Error::other("--output is required"))?))
+    Ok((
+        repo,
+        output.ok_or_else(|| io::Error::other("--output is required"))?,
+    ))
 }
 
 fn run() -> io::Result<()> {
@@ -349,7 +381,11 @@ fn run() -> io::Result<()> {
         .stdin(Stdio::null())
         .output()?;
     let branch = if branch_output.status.success() {
-        Some(String::from_utf8_lossy(&branch_output.stdout).trim().to_owned())
+        Some(
+            String::from_utf8_lossy(&branch_output.stdout)
+                .trim()
+                .to_owned(),
+        )
     } else if branch_output.status.code() == Some(1) {
         None
     } else {
@@ -358,8 +394,10 @@ fn run() -> io::Result<()> {
     let shallow = git_output(&repo, &["rev-parse", "--is-shallow-repository"])? == "true";
     let object_format = git_output(&repo, &["rev-parse", "--show-object-format"])?;
     let (objects, blobs, inventory_fingerprint) = scan_objects(&repo)?;
-    let generated_unix_time = SystemTime::now().duration_since(UNIX_EPOCH)
-        .map_err(io::Error::other)?.as_secs();
+    let generated_unix_time = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(io::Error::other)?
+        .as_secs();
 
     let report = serde_json::json!({
         "schema": "huntsman-rust-object-inventory-v1",
@@ -379,17 +417,31 @@ fn run() -> io::Result<()> {
         "manifest_classification": "NOT_YET_IMPLEMENTED",
         "object_inventory_complete": true
     });
-    let parent = output.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let parent = output
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
     if !parent.is_dir() {
         return Err(io::Error::other("report parent directory does not exist"));
     }
-    let file_name = output.file_name()
+    let file_name = output
+        .file_name()
         .ok_or_else(|| io::Error::other("report path has no filename"))?;
-    let nonce = SystemTime::now().duration_since(UNIX_EPOCH)
-        .map_err(io::Error::other)?.as_nanos();
-    let temp_name = format!(".{}.{}.{}.tmp", file_name.to_string_lossy(), std::process::id(), nonce);
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(io::Error::other)?
+        .as_nanos();
+    let temp_name = format!(
+        ".{}.{}.{}.tmp",
+        file_name.to_string_lossy(),
+        std::process::id(),
+        nonce
+    );
     let temp_path = parent.join(temp_name);
-    let mut file = OpenOptions::new().write(true).create_new(true).open(&temp_path)?;
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp_path)?;
     let write_result = (|| -> io::Result<()> {
         serde_json::to_writer_pretty(&mut file, &report).map_err(io::Error::other)?;
         file.write_all(b"\n")?;
@@ -402,15 +454,19 @@ fn run() -> io::Result<()> {
         let _ = std::fs::remove_file(&temp_path);
     }
     write_result?;
-    println!("{}", serde_json::to_string(&serde_json::json!({
-        "status": "PASS",
-        "head": head,
-        "objects": objects,
-        "blobs": blobs,
-        "ordered_sha256_inventory_fingerprint": inventory_fingerprint,
-        "shallow_repository": shallow,
-        "report": output
-    })).map_err(io::Error::other)?);
+    println!(
+        "{}",
+        serde_json::to_string(&serde_json::json!({
+            "status": "PASS",
+            "head": head,
+            "objects": objects,
+            "blobs": blobs,
+            "ordered_sha256_inventory_fingerprint": inventory_fingerprint,
+            "shallow_repository": shallow,
+            "report": output
+        }))
+        .map_err(io::Error::other)?
+    );
     Ok(())
 }
 
@@ -472,31 +528,67 @@ mod tests {
 
     #[test]
     fn git_inventory_streams_committed_and_orphan_blobs() -> io::Result<()> {
-        let nonce = SystemTime::now().duration_since(UNIX_EPOCH)
-            .map_err(io::Error::other)?.as_nanos();
-        let repo = env::temp_dir().join(format!("huntsman-provenance-{}-{nonce}", std::process::id()));
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(io::Error::other)?
+            .as_nanos();
+        let repo = env::temp_dir().join(format!(
+            "huntsman-provenance-{}-{nonce}",
+            std::process::id()
+        ));
         std::fs::create_dir(&repo)?;
         let result = (|| -> io::Result<()> {
-            let init = Command::new("git").args(["init", "-q"]).current_dir(&repo).status()?;
-            if !init.success() { return Err(io::Error::other("git init failed in fixture")); }
+            let init = Command::new("git")
+                .args(["init", "-q"])
+                .current_dir(&repo)
+                .status()?;
+            if !init.success() {
+                return Err(io::Error::other("git init failed in fixture"));
+            }
             for args in [
                 ["config", "user.name", "Provenance Test"],
                 ["config", "user.email", "provenance@example.invalid"],
             ] {
-                let status = Command::new("git").args(args).current_dir(&repo).status()?;
-                if !status.success() { return Err(io::Error::other("git config failed in fixture")); }
+                let status = Command::new("git")
+                    .args(args)
+                    .current_dir(&repo)
+                    .status()?;
+                if !status.success() {
+                    return Err(io::Error::other("git config failed in fixture"));
+                }
             }
             std::fs::write(repo.join("committed.txt"), b"committed fixture\\n")?;
-            let add = Command::new("git").args(["add", "committed.txt"]).current_dir(&repo).status()?;
-            if !add.success() { return Err(io::Error::other("git add failed in fixture")); }
-            let commit = Command::new("git").args(["commit", "-qm", "fixture"]).current_dir(&repo).status()?;
-            if !commit.success() { return Err(io::Error::other("git commit failed in fixture")); }
+            let add = Command::new("git")
+                .args(["add", "committed.txt"])
+                .current_dir(&repo)
+                .status()?;
+            if !add.success() {
+                return Err(io::Error::other("git add failed in fixture"));
+            }
+            let commit = Command::new("git")
+                .args(["commit", "-qm", "fixture"])
+                .current_dir(&repo)
+                .status()?;
+            if !commit.success() {
+                return Err(io::Error::other("git commit failed in fixture"));
+            }
             std::fs::write(repo.join("orphan.txt"), b"unreachable fixture\\n")?;
-            let orphan = Command::new("git").args(["hash-object", "-w", "orphan.txt"]).current_dir(&repo).status()?;
-            if !orphan.success() { return Err(io::Error::other("git hash-object failed in fixture")); }
+            let orphan = Command::new("git")
+                .args(["hash-object", "-w", "orphan.txt"])
+                .current_dir(&repo)
+                .status()?;
+            if !orphan.success() {
+                return Err(io::Error::other("git hash-object failed in fixture"));
+            }
             let (objects, blobs, fingerprint) = scan_objects(&repo)?;
-            assert!(objects >= 4, "expected commits, trees and blobs to be inventoried");
-            assert!(blobs >= 2, "expected committed and orphan blobs to be inventoried");
+            assert!(
+                objects >= 4,
+                "expected commits, trees and blobs to be inventoried"
+            );
+            assert!(
+                blobs >= 2,
+                "expected committed and orphan blobs to be inventoried"
+            );
             assert_eq!(fingerprint.len(), 64);
             let mut failing_batch = CatFileBatch::spawn(&repo)?;
             assert!(failing_batch.hash_blob("not-a-valid-object-id").is_err());
