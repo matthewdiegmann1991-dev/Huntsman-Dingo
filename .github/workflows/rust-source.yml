@@ -56,7 +56,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          git status --short
+          test "$(git rev-parse --verify HEAD)" = "$GITHUB_SHA"
+          status="$(git status --porcelain --untracked-files=all)"
+          if [[ -n "$status" ]]; then
+            printf 'SOURCE_CHECK_DIRTY:\n%s\n' "$status" >&2
+            exit 1
+          fi
           printf 'SOURCE_CHECK_SHA=%s\n' "$GITHUB_SHA"
           printf 'SOURCE_CHECK_PLATFORM=ubuntu-latest-not-android\n'
