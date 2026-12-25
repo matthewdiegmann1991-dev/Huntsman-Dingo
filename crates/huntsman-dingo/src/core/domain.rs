@@ -14,6 +14,13 @@ impl TypedId {
         if kind.is_empty() {
             return Err("id kind must not be empty");
         }
+        // Display uses the first colon as the kind/value delimiter.
+        if !kind
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        {
+            return Err("id kind contains disallowed characters");
+        }
         if trimmed.is_empty() || trimmed.len() > 128 {
             return Err("id value must be 1..=128 bytes");
         }
