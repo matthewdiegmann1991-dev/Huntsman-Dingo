@@ -26,3 +26,10 @@ KML and GPX extraction is deliberately conservative. DTD/entity declarations are
 
 ## Device audit boundary
 This importer cannot inspect WiGLE's private Android SharedPreferences or change device settings. Exact installed values require an on-device audit or screenshots. Upstream source defaults are not evidence of the values configured on a particular handset.
+## Android AArch64 smoke test
+
+From the repository root on the OPPO/Termux device, run:
+
+bash scripts/wigle-termux-smoke-test.sh
+
+The script builds the native binary, generates synthetic SQLite/CSV/KML/GPX fixtures, checks the derived database, network/location join, route extraction, content-addressed vault hashes and repeat-import idempotency. It does not start Wi-Fi scans, read WiGLE private app data, use real observations, or change device settings. Temporary fixtures and the derived database are removed at exit. This is a local acceptance test; it has not been run until executed on the handset.
