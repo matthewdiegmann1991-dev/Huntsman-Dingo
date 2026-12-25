@@ -102,9 +102,9 @@ fn init_db(db: &Connection) -> Result<()> {
          );
          CREATE TABLE IF NOT EXISTS observations(
            source_sha256 TEXT NOT NULL, record_key TEXT NOT NULL, source_table TEXT NOT NULL,
-           source_record INTEGER NOT NULL, network_id TEXT, bssid TEXT, ssid TEXT, auth_mode TEXT,
+           source_record INTEGER NOT NULL, network_id TEXT, bssid TEXT, bssid_normalized TEXT, ssid TEXT, auth_mode TEXT,
            first_seen_raw TEXT, first_seen_utc TEXT, channel TEXT, frequency_mhz REAL, rssi_dbm REAL,
-           latitude REAL, longitude REAL, altitude_m REAL, accuracy_m REAL, rcois TEXT, mfgr_id TEXT,
+           latitude REAL, longitude REAL, altitude_m REAL, accuracy_m REAL, hdop REAL, rcois TEXT, mfgr_id TEXT,
            record_type TEXT, raw_json TEXT NOT NULL,
            PRIMARY KEY(source_sha256,record_key)
          );
@@ -122,6 +122,17 @@ fn init_db(db: &Connection) -> Result<()> {
            rows_inserted INTEGER NOT NULL, status TEXT NOT NULL
          );"
     )?;
+    let mut columns_stmt = db.prepare("PRAGMA table_info(observations)")?;
+    let columns = columns_stmt.query_map([], |row| row.get::<_, String>(1))?
+        .collect::<std::result::Result<BTreeSet<_>, _>>()?;
+    drop(columns_stmt);
+    if !columns.contains("bssid_normalized") {
+        db.execute("ALTER TABLE observations ADD COLUMN bssid_normalized TEXT", [])?;
+    }
+    if !columns.contains("hdop") {
+        db.execute("ALTER TABLE observations ADD COLUMN hdop REAL", [])?;
+    }
+    db.execute_batch("CREATE INDEX IF NOT EXISTS observations_bssid_normalized ON observations(bssid_normalized);")?;
     Ok(())
 }
 
@@ -134,7 +145,7 @@ fn number(row: &BTreeMap<String,String>, names: &[&str]) -> Option<f64> {
 fn utc_candidate(raw: Option<&str>) -> Option<String> {
     let s = raw?.trim();
     if s.is_empty() { None }
-    else if s.ends_with('Z') || s.ends_with('z') || s.contains('+') || s.rfind('-').is_some_and(|i| i > 10) { Some(s.to_string()) }
+    else if s.ends_with('Z') || s.ends_with('z') { Some(s.to_string()) }
     else if s.len() == 19 && s.as_bytes().get(10) == Some(&b' ') { Some(format!("{}Z",s.replace(' ',"T"))) }
     else { None }
 }
@@ -142,6 +153,14 @@ fn insert_raw(db: &Connection, hash: &str, table: &str, index: u64, raw: &str) -
     Ok(db.execute("INSERT OR IGNORE INTO source_rows(source_sha256,source_table,source_record,raw_json) VALUES(?1,?2,?3,?4)",
         params![hash,table,index as i64,raw])? > 0)
 }
+fn normalize_bssid(raw: &str) -> Option<String> {
+    let hex: String = raw.chars().filter(|c| c.is_ascii_hexdigit()).collect();
+    if hex.len() != 12 || !raw.chars().all(|c| c.is_ascii_hexdigit() || matches!(c, ':' | '-' | '.' | ' ')) {
+        return None;
+    }
+    Some((0..6).map(|i| hex[i * 2..i * 2 + 2].to_ascii_lowercase()).collect::<Vec<_>>().join(":"))
+}
+
 fn insert_observation(db: &Connection, hash: &str, table: &str, index: u64, row: &BTreeMap<String,String>) -> Result<bool> {
     let raw = serde_json::to_string(row)?;
     let inserted = insert_raw(db,hash,table,index,&raw)?;
@@ -151,15 +170,16 @@ fn insert_observation(db: &Connection, hash: &str, table: &str, index: u64, row:
     let first = field(row,&["firstseen","first_seen","timestamp","time","datetime","observed_at","lasttime"]);
     let key = format!("{table}:{index}");
     db.execute(
-        "INSERT OR IGNORE INTO observations(source_sha256,record_key,source_table,source_record,network_id,bssid,ssid,auth_mode,first_seen_raw,first_seen_utc,channel,frequency_mhz,rssi_dbm,latitude,longitude,altitude_m,accuracy_m,rcois,mfgr_id,record_type,raw_json)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21)",
+        "INSERT OR IGNORE INTO observations(source_sha256,record_key,source_table,source_record,network_id,bssid,bssid_normalized,ssid,auth_mode,first_seen_raw,first_seen_utc,channel,frequency_mhz,rssi_dbm,latitude,longitude,altitude_m,accuracy_m,hdop,rcois,mfgr_id,record_type,raw_json)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23)",
         params![hash,key,table,index as i64,
             field(row,&["networkid","network_id","netid"]),field(row,&["mac","bssid","address","macaddress"]),
+            field(row,&["mac","bssid","address","macaddress"]).and_then(normalize_bssid),
             field(row,&["ssid","networkname"]),field(row,&["authmode","auth_mode","capabilities","security"]),
             first,utc_candidate(first),field(row,&["channel"]),number(row,&["frequency","frequency_mhz","freq"]),
             number(row,&["rssi","level","signal","signalstrength"]),if valid_geo {lat} else {None},
             if valid_geo {lon} else {None},number(row,&["altitudemeters","altitude","ele"]),
-            number(row,&["accuracymeters","accuracy","accuracy_m"]),field(row,&["rcois"]),
+            number(row,&["accuracymeters","accuracy","accuracy_m"]),number(row,&["hdop"]),field(row,&["rcois"]),
             field(row,&["mfgrid","manufacturerid","manufacturer_id"]),field(row,&["type","recordtype"]),raw])?;
     Ok(inserted)
 }
@@ -247,7 +267,7 @@ fn import_sqlite(db:&Connection,hash:&str,path:&Path)->Result<Stats>{
     let mut s=source.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")?;
     let names=s.query_map([],|r|r.get::<_,String>(0))?.collect::<std::result::Result<Vec<_>,_>>()?;drop(s);
     let network=if names.iter().any(|n|n=="network"){read_table(&source,"network")?.rows.into_iter().filter_map(|r|{
-        let b=field(&r,&["bssid","mac"])?.to_ascii_lowercase();Some((b,r))
+        let raw_bssid=field(&r,&["bssid","mac"])?;let b=normalize_bssid(raw_bssid).unwrap_or_else(||raw_bssid.to_ascii_lowercase());Some((b,r))
     }).collect::<BTreeMap<_,_>>()}else{BTreeMap::new()};
     let mut st=Stats::default();
     for table in names{
@@ -262,7 +282,7 @@ fn import_sqlite(db:&Connection,hash:&str,path:&Path)->Result<Stats>{
             if table=="route"{if insert_route(db,hash,n,rawrow)?{st.routes+=1;}continue;}
             let mut merged=rawrow.clone();
             if table=="location"{
-                if let Some(b)=field(rawrow,&["bssid"]).map(str::to_ascii_lowercase){
+                if let Some(raw_bssid)=field(rawrow,&["bssid"]){let b=normalize_bssid(raw_bssid).unwrap_or_else(||raw_bssid.to_ascii_lowercase());
                     if let Some(net)=network.get(&b){for(k,v)in net{if !v.is_empty(){merged.entry(k.clone()).or_insert_with(||v.clone());}}}
                 }
             }
@@ -319,7 +339,7 @@ fn import_xml(db:&Connection,hash:&str,bytes:&[u8],kind:Kind)->Result<Stats>{
             if let Some(v)=tag_text(body,"name"){map.insert("name".into(),v);}
             if let Some(v)=tag_text(body,"time"){map.insert("time".into(),v);}
             if let Some(v)=tag_text(body,"ele"){map.insert("altitude".into(),v);}
-            if let Some(v)=tag_text(body,"hdop"){map.insert("accuracy".into(),v);}
+            if let Some(v)=tag_text(body,"hdop"){map.insert("hdop".into(),v);}
             if let Some(v)=map.get("lat").cloned(){map.insert("latitude".into(),v);}
             if let Some(v)=map.get("lon").cloned(){map.insert("longitude".into(),v);}
             n+=1;st.rows+=1;if insert_observation(db,hash,tag,n,&map)?{st.inserted+=1;}
@@ -375,7 +395,7 @@ mod tests{
             "CREATE TABLE network(bssid TEXT PRIMARY KEY, ssid TEXT, frequency INTEGER, capabilities TEXT, rcois TEXT, mfgrid INTEGER, type TEXT);
              CREATE TABLE location(_id INTEGER PRIMARY KEY, bssid TEXT, level INTEGER, lat REAL, lon REAL, altitude REAL, accuracy REAL, time INTEGER, external INTEGER, mfgrid INTEGER);
              CREATE TABLE route(_id INTEGER PRIMARY KEY, run_id INTEGER, wifi_visible INTEGER, cell_visible INTEGER, bt_visible INTEGER, lat REAL, lon REAL, altitude REAL, accuracy REAL, time INTEGER);
-             INSERT INTO network VALUES('aa:bb:cc:dd:ee:ff','Fixture AP',2437,'[WPA2-PSK]','',0,'WIFI');
+             INSERT INTO network VALUES('AA-BB-CC-DD-EE-FF','Fixture AP',2437,'[WPA2-PSK]','',0,'WIFI');
              INSERT INTO location VALUES(1,'aa:bb:cc:dd:ee:ff',-63,-27.4,153.0,22.0,4.5,1798333323,0,0);
              INSERT INTO route VALUES(1,7,2,0,0,-27.4,153.0,22.0,4.5,1798333323);"
         ).expect("populate source fixture");
@@ -386,13 +406,14 @@ mod tests{
         assert_eq!(stats.tables, 3);
         assert_eq!(stats.rows, 3);
         assert_eq!(stats.routes, 1);
-        let observation: (String, f64, f64) = derived.query_row(
-            "SELECT ssid, rssi_dbm, latitude FROM observations WHERE source_table='location'",
-            [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        let observation: (String, f64, f64, String) = derived.query_row(
+            "SELECT ssid, rssi_dbm, latitude, bssid_normalized FROM observations WHERE source_table='location'",
+            [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
         ).expect("joined location observation");
         assert_eq!(observation.0, "Fixture AP");
         assert!((observation.1 + 63.0).abs() < 0.000001);
         assert!((observation.2 + 27.4).abs() < 0.000001);
+        assert_eq!(observation.3, "aa:bb:cc:dd:ee:ff");
         let route_count: i64 = derived.query_row("SELECT COUNT(*) FROM routes", [], |row| row.get(0)).expect("route count");
         assert_eq!(route_count, 1);
         drop(derived);
@@ -416,6 +437,55 @@ mod tests{
             assert_eq!(fs::metadata(&vault).expect("vault metadata").permissions().mode() & 0o777, 0o700);
         }
         fs::remove_dir_all(root).expect("remove fixture vault");
+    }
+
+    #[test]
+    fn bssid_normalization_preserves_supported_formats() {
+        assert_eq!(normalize_bssid("AA-BB-CC-DD-EE-FF").as_deref(), Some("aa:bb:cc:dd:ee:ff"));
+        assert_eq!(normalize_bssid("aabb.ccdd.eeff").as_deref(), Some("aa:bb:cc:dd:ee:ff"));
+        assert!(normalize_bssid("not-a-bssid").is_none());
+    }
+
+    #[test]
+    fn offset_timestamp_is_not_mislabeled_utc() {
+        assert!(utc_candidate(Some("2026-12-26T01:02:03+10:00")).is_none());
+        assert_eq!(utc_candidate(Some("2026-12-26T01:02:03Z")).as_deref(), Some("2026-12-26T01:02:03Z"));
+    }
+
+    #[test]
+    fn gpx_hdop_is_not_misreported_as_meters() {
+        let db = Connection::open_in_memory().expect("derived db");
+        init_db(&db).expect("schema");
+        let xml = br#"<gpx><wpt lat="-27.4" lon="153.0"><hdop>0.8</hdop><time>2026-12-26T01:02:03Z</time></wpt></gpx>"#;
+        import_xml(&db, "gpx-fixture", xml, Kind::Gpx).expect("GPX import");
+        let values: (Option<f64>, Option<f64>) = db.query_row(
+            "SELECT hdop, accuracy_m FROM observations WHERE source_table='wpt'",
+            [], |row| Ok((row.get(0)?, row.get(1)?))
+        ).expect("GPX accuracy fields");
+        assert_eq!(values.0, Some(0.8));
+        assert_eq!(values.1, None);
+    }
+
+    #[test]
+    fn init_db_migrates_previous_observation_schema() {
+        let db = Connection::open_in_memory().expect("derived db");
+        db.execute_batch(
+            "CREATE TABLE observations(
+               source_sha256 TEXT NOT NULL, record_key TEXT NOT NULL, source_table TEXT NOT NULL,
+               source_record INTEGER NOT NULL, network_id TEXT, bssid TEXT, ssid TEXT, auth_mode TEXT,
+               first_seen_raw TEXT, first_seen_utc TEXT, channel TEXT, frequency_mhz REAL, rssi_dbm REAL,
+               latitude REAL, longitude REAL, altitude_m REAL, accuracy_m REAL, rcois TEXT, mfgr_id TEXT,
+               record_type TEXT, raw_json TEXT NOT NULL, PRIMARY KEY(source_sha256,record_key)
+             );"
+        ).expect("create previous schema");
+        init_db(&db).expect("migrate derived schema");
+        let mut stmt = db.prepare("PRAGMA table_info(observations)").expect("schema query");
+        let columns = stmt.query_map([], |row| row.get::<_, String>(1))
+            .expect("schema rows")
+            .collect::<std::result::Result<BTreeSet<_>, _>>()
+            .expect("schema columns");
+        assert!(columns.contains("bssid_normalized"));
+        assert!(columns.contains("hdop"));
     }
 
 }
