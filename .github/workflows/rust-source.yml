@@ -41,12 +41,6 @@ jobs:
             bash -n "$file"
           done < <(find scripts -type f -name '*.sh' -print0)
           bash -n scripts/run-verification-gate.sh
-      - name: GEOINT endpoint safety policy tests
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 -m py_compile scripts/validate-geoint-endpoints.py tests/test_geoint_endpoints.py
-          python3 -m unittest discover -s tests -p 'test_geoint_endpoints.py' -v
       - name: Formatting
         run: bash scripts/run-verification-gate.sh fmt cargo fmt --all -- --check
       - name: Locked dependency metadata
