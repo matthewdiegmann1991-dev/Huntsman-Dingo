@@ -146,7 +146,8 @@ fn utc_candidate(raw: Option<&str>) -> Option<String> {
     let s = raw?.trim();
     if s.is_empty() { None }
     else if s.ends_with('Z') || s.ends_with('z') { Some(s.to_string()) }
-    else if s.len() == 19 && s.as_bytes().get(10) == Some(&b' ') { Some(format!("{}Z",s.replace(' ',"T"))) }
+    // A timezone-naive timestamp is retained in first_seen_raw only.
+    // Never append Z or claim UTC without an explicit UTC designator.
     else { None }
 }
 fn insert_raw(db: &Connection, hash: &str, table: &str, index: u64, raw: &str) -> Result<bool> {
@@ -381,7 +382,7 @@ mod tests{
         let b=b"WigleWifi-1.6,model=fixture,release=15\r\nMAC,SSID,FirstSeen,RSSI,CurrentLatitude,CurrentLongitude\r\nAA:BB:CC:DD:EE:FF,\"Cafe, \"\"North\"\"\",2026-12-26 01:02:03,-61,-27.4,153.0\r\n";
         let doc=csv_records(b).expect("csv");assert_eq!(doc.headers[1],"ssid");assert_eq!(doc.rows[0][1],"Cafe, \"North\"");
         assert_eq!(doc.metadata.get("model").map(String::as_str),Some("fixture"));
-        assert_eq!(utc_candidate(Some(&doc.rows[0][2])).as_deref(),Some("2026-12-26T01:02:03Z"));
+        assert!(utc_candidate(Some(&doc.rows[0][2])).is_none());
     }
     #[test]fn malformed_csv_rejected(){assert!(csv_records(b"a,b\n\"open,x").is_err());assert!(csv_records(b"a,b\nx\"y,z").is_err());}
     #[test]fn invalid_coordinates_not_normalised(){let mut m=BTreeMap::new();m.insert("latitude".into(),"91".into());assert!(!number(&m,&["latitude"]).is_some_and(|v|(-90.0..=90.0).contains(&v)));}
@@ -451,6 +452,7 @@ mod tests{
     #[test]
     fn offset_timestamp_is_not_mislabeled_utc() {
         assert!(utc_candidate(Some("2026-12-26T01:02:03+10:00")).is_none());
+        assert!(utc_candidate(Some("2026-12-26 01:02:03")).is_none());
         assert_eq!(utc_candidate(Some("2026-12-26T01:02:03Z")).as_deref(), Some("2026-12-26T01:02:03Z"));
     }
 
