@@ -411,7 +411,7 @@ fn import_path(input:&Path,vault:&Path,db_path:&Path)->Result<Value>{
         .map_err(|_| "input is too large for this platform's address space")?;
     let mut bytes = Vec::new();
     bytes.try_reserve_exact(capacity)?;
-    file.take(MAX_INPUT + 1).read_to_end(&mut bytes)?;
+    (&mut file).take(MAX_INPUT + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 != before.len() {
         return Err("input size changed while reading".into());
     }
