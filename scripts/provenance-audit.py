@@ -73,54 +73,86 @@ def object_inventory() -> dict[str, str]:
 def hash_all_blobs(
     blob_oids: list[str], expected_digests: set[str], needed_oids: set[str]
 ) -> tuple[dict[str, str], dict[str, list[str]]]:
-    """Hash every blob incrementally; retain only evidence-relevant digests."""
+    """Hash blobs incrementally with bounded memory and deterministic cleanup.
+
+    stderr is redirected to a temporary file rather than PIPE: a child that
+    fills an unread stderr pipe could otherwise deadlock while the parent
+    waits for the next cat-file response. Both parent-side pipes are closed
+    on success and every exceptional path.
+    """
     if not blob_oids:
         return {}, {}
-    proc = subprocess.Popen(
-        ["git", "cat-file", "--batch"],
-        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        env=git_environment(),
-    )
-    assert proc.stdin is not None and proc.stdout is not None
+
     retained: dict[str, str] = {}
     expected_matches: dict[str, list[str]] = {}
-    try:
-        for oid in blob_oids:
-            proc.stdin.write(oid.encode("ascii") + b"\n")
-            proc.stdin.flush()
-            header = proc.stdout.readline().rstrip(b"\n").split()
-            if len(header) != 3 or header[1] != b"blob":
-                raise AuditError(f"unexpected blob response for {oid}")
-            size = int(header[2])
-            digest = hashlib.sha256()
-            remaining = size
-            while remaining:
-                chunk = proc.stdout.read(min(1024 * 1024, remaining))
-                if not chunk:
-                    raise AuditError(f"truncated blob {oid}")
-                digest.update(chunk)
-                remaining -= len(chunk)
-            if proc.stdout.read(1) != b"\n":
-                raise AuditError(f"missing batch delimiter for {oid}")
-            value = digest.hexdigest()
-            if value in expected_digests:
-                expected_matches.setdefault(value, []).append(oid)
-            if value in expected_digests or oid in needed_oids:
-                retained[oid] = value
-        proc.stdin.close()
-        stderr = proc.stderr.read() if proc.stderr else b""
-        code = proc.wait()
-        if code:
-            raise AuditError(
-                f"git cat-file batch failed ({code}): "
-                + stderr.decode("utf-8", "backslashreplace")
-            )
-    except Exception:
-        proc.kill()
-        proc.wait()
-        raise
-    return retained, expected_matches
 
+    with tempfile.TemporaryFile(mode="w+b") as stderr_file:
+        proc = subprocess.Popen(
+            ["git", "cat-file", "--batch"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=stderr_file,
+            env=git_environment(),
+        )
+        try:
+            if proc.stdin is None or proc.stdout is None:
+                raise AuditError("git cat-file batch pipes were not created")
+
+            for oid in blob_oids:
+                proc.stdin.write(oid.encode("ascii") + b"\\n")
+                proc.stdin.flush()
+
+                header = proc.stdout.readline().rstrip(b"\\n").split()
+                if len(header) != 3 or header[1] != b"blob":
+                    raise AuditError(f"unexpected blob response for {oid}")
+
+                try:
+                    size = int(header[2])
+                except ValueError as exc:
+                    raise AuditError(f"invalid blob size for {oid}") from exc
+                if size < 0:
+                    raise AuditError(f"negative blob size for {oid}")
+
+                digest = hashlib.sha256()
+                remaining = size
+                while remaining:
+                    chunk = proc.stdout.read(min(1024 * 1024, remaining))
+                    if not chunk:
+                        raise AuditError(f"truncated blob {oid}")
+                    digest.update(chunk)
+                    remaining -= len(chunk)
+
+                if proc.stdout.read(1) != b"\\n":
+                    raise AuditError(f"missing batch delimiter for {oid}")
+
+                value = digest.hexdigest()
+                if value in expected_digests:
+                    expected_matches.setdefault(value, []).append(oid)
+                if value in expected_digests or oid in needed_oids:
+                    retained[oid] = value
+
+            proc.stdin.close()
+            code = proc.wait()
+            stderr_file.seek(0)
+            stderr = stderr_file.read()
+            if code:
+                raise AuditError(
+                    f"git cat-file batch failed ({code}): "
+                    + stderr.decode("utf-8", "backslashreplace")
+                )
+        except BaseException:
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait()
+            raise
+        finally:
+            # Explicitly close both streams even if parsing, writing, or wait
+            # fails. Closing a pipe twice is harmless but avoid it explicitly.
+            for stream in (proc.stdin, proc.stdout):
+                if stream is not None and not stream.closed:
+                    stream.close()
+
+    return retained, expected_matches
 
 def parse_tree_paths(raw: bytes) -> list[tuple[bytes, str]]:
     """Parse ls-tree -rz output without decoding or normalising paths."""
