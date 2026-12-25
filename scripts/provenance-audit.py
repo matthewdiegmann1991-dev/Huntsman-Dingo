@@ -142,9 +142,24 @@ def parse_tree_paths(raw: bytes) -> list[tuple[bytes, str]]:
     return result
 
 
+def commit_metadata(oid: str) -> dict:
+    fields = run_git([
+        "show", "-s", "--format=%H%x09%P%x09%ct%x09%s", oid
+    ]).decode("utf-8", "backslashreplace").rstrip("\n").split("\t", 3)
+    if len(fields) != 4:
+        raise AuditError(f"cannot parse commit metadata for {oid}")
+    return {
+        "commit": fields[0],
+        "parents": fields[1].split() if fields[1] else [],
+        "commit_unix_time": int(fields[2]),
+        "subject": fields[3],
+    }
+
+
 def path_history(target_paths: set[bytes], commits: list[str]):
     observed: dict[bytes, list[dict]] = {p: [] for p in target_paths}
     head_paths: set[bytes] = set()
+    metadata_cache = {}
     head = run_git(["rev-parse", "HEAD"]).decode().strip()
     for commit in commits:
         rows = parse_tree_paths(run_git([
@@ -162,10 +177,10 @@ def classify(path: str, expected: str, current_exists: bool,
              current_hash: str | None, head_present: bool,
              history: list[dict], object_matches: list[str],
              intentional: bool) -> dict:
-    if intentional and not head_present:
-        final = "INTENTIONAL_REMOVAL"
-    elif intentional and head_present:
+    if intentional and (head_present or current_exists):
         final = "INTENTIONAL_REMOVAL_RECORD_CONTRADICTED"
+    elif intentional:
+        final = "INTENTIONAL_REMOVAL"
     elif current_exists and current_hash == expected:
         final = "CURRENT_MATCH"
     elif any(item.get("exact_hash") for item in history):
@@ -181,6 +196,8 @@ def classify(path: str, expected: str, current_exists: bool,
 
     if head_present:
         path_state = "PRESENT_AT_HEAD"
+    elif current_exists:
+        path_state = "WORKTREE_ONLY"
     elif history:
         path_state = "DELETED_FROM_HEAD"
     else:
@@ -367,7 +384,10 @@ def main() -> int:
         stream.flush()
         os.fsync(stream.fileno())
     print(json.dumps({
-        "status": "PASS" if report["scan_complete"] and report["manifest_unchanged"] else "FAIL",
+        "status": "PASS" if (
+            report["scan_complete"] and report["manifest_unchanged"]
+            and report["fsck_exit_code"] == 0
+        ) else "FAIL",
         "head": report["head"],
         "detached_head": report["detached_head"],
         "objects": report["git_objects_total"],
@@ -376,7 +396,11 @@ def main() -> int:
         "fsck_exit_code": report["fsck_exit_code"],
         "report": str(output),
     }, sort_keys=True))
-    return 0 if report["scan_complete"] and report["manifest_unchanged"] else 1
+    return 0 if (
+        report["scan_complete"]
+        and report["manifest_unchanged"]
+        and report["fsck_exit_code"] == 0
+    ) else 1
 
 
 if __name__ == "__main__":
