@@ -27,9 +27,17 @@ class AuditError(RuntimeError):
     pass
 
 
+def git_environment() -> dict[str, str]:
+    env = os.environ.copy()
+    # Replacement refs must not rewrite historical object interpretation.
+    env["GIT_NO_REPLACE_OBJECTS"] = "1"
+    return env
+
+
 def run_git(args: list[str], *, check: bool = True) -> bytes:
     p = subprocess.run(
-        ["git", *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE
+        ["git", *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        env=git_environment(),
     )
     if check and p.returncode:
         raise AuditError(
@@ -71,6 +79,7 @@ def hash_all_blobs(
     proc = subprocess.Popen(
         ["git", "cat-file", "--batch"],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        env=git_environment(),
     )
     assert proc.stdin is not None and proc.stdout is not None
     retained: dict[str, str] = {}
@@ -224,6 +233,7 @@ def _audit_in_repo(repo: pathlib.Path, manifest_path: pathlib.Path,
         ancestor = subprocess.run(
             ["git", "merge-base", "--is-ancestor", baseline_head, head],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            env=git_environment(),
         )
         if ancestor.returncode != 0:
             raise AuditError(
@@ -234,22 +244,34 @@ def _audit_in_repo(repo: pathlib.Path, manifest_path: pathlib.Path,
     branch_raw = subprocess.run(
         ["git", "symbolic-ref", "-q", "--short", "HEAD"],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        env=git_environment(),
     )
     branch = branch_raw.stdout.decode().strip() if branch_raw.returncode == 0 else None
     status = run_git(["status", "--porcelain=v1", "-z"])
     manifest_before = manifest_path.read_bytes()
     manifest_hash_before = hashlib.sha256(manifest_before).hexdigest()
     manifest = json.loads(manifest_before)
+    if not isinstance(manifest, dict):
+        raise AuditError("manifest root must be a JSON object")
+    derived = manifest.get("derived_workspace")
+    if not isinstance(manifest.get("files"), list):
+        raise AuditError("manifest.files must be an array")
+    if not isinstance(derived, dict):
+        raise AuditError("manifest.derived_workspace must be an object")
+    if not isinstance(derived.get("current_file_hashes"), list):
+        raise AuditError("manifest.derived_workspace.current_file_hashes must be an array")
+    removed_lockfiles = derived.get("removed_lockfiles", [])
+    if (
+        not isinstance(removed_lockfiles, list)
+        or any(not isinstance(item, str) for item in removed_lockfiles)
+    ):
+        raise AuditError("manifest.derived_workspace.removed_lockfiles must be an array of paths")
 
     sections = {
-        "original": manifest.get("files", []),
-        "derived": manifest.get("derived_workspace", {}).get(
-            "current_file_hashes", []
-        ),
+        "original": manifest["files"],
+        "derived": derived["current_file_hashes"],
     }
-    intentional_paths = set(
-        manifest.get("derived_workspace", {}).get("removed_lockfiles", [])
-    )
+    intentional_paths = set(removed_lockfiles)
 
     records = []
     target_paths: set[bytes] = set()
@@ -278,6 +300,21 @@ def _audit_in_repo(repo: pathlib.Path, manifest_path: pathlib.Path,
             })
 
     repo_root = repo.resolve()
+    shallow_repository = (
+        run_git(["rev-parse", "--is-shallow-repository"]).decode().strip() == "true"
+    )
+    replace_refs = run_git([
+        "for-each-ref", "--format=%(refname)", "refs/replace"
+    ]).decode().splitlines()
+    grafts_path = pathlib.Path(
+        run_git(["rev-parse", "--git-path", "info/grafts"]).decode().strip()
+    )
+    grafts_present = grafts_path.is_file() and grafts_path.stat().st_size > 0
+    if grafts_present:
+        raise AuditError(
+            "legacy grafts file detected; remove or independently preserve it before forensic reconstruction"
+        )
+
     objects = object_inventory()
     all_commits = sorted(oid for oid, kind in objects.items() if kind == "commit")
     all_blobs = sorted(oid for oid, kind in objects.items() if kind == "blob")
@@ -396,6 +433,7 @@ def _audit_in_repo(repo: pathlib.Path, manifest_path: pathlib.Path,
     fsck = subprocess.run(
         ["git", "fsck", "--full"],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        env=git_environment(),
     )
     # Check the evidence file after every read-only repository check.
     manifest_after = manifest_path.read_bytes()
@@ -410,6 +448,11 @@ def _audit_in_repo(repo: pathlib.Path, manifest_path: pathlib.Path,
         "head": head,
         "baseline_head": baseline_head,
         "baseline_is_ancestor": baseline_is_ancestor,
+        "shallow_repository": shallow_repository,
+        "history_complete": not shallow_repository,
+        "replace_refs_detected": replace_refs,
+        "replace_refs_disabled_for_audit": True,
+        "legacy_grafts_detected": grafts_present,
         "branch": branch,
         "detached_head": branch is None,
         "worktree_dirty": bool(status),
