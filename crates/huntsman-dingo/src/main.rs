@@ -353,9 +353,12 @@ fn handle(mut s: TcpStream, port: u16) -> std::io::Result<()> {
                 }
             }
         }
-        "GET /api/geoint/endpoints HTTP/1.1" | "GET /api/geoint/endpoints HTTP/1.0" => {
-            send(&mut s, "200 OK", "application/json", geoint::endpoints_json())
-        }
+        "GET /api/geoint/endpoints HTTP/1.1" | "GET /api/geoint/endpoints HTTP/1.0" => send(
+            &mut s,
+            "200 OK",
+            "application/json",
+            geoint::endpoints_json(),
+        ),
         "GET /api/geoint/sources HTTP/1.1" | "GET /api/geoint/sources HTTP/1.0" => {
             match geoint::catalogue_json() {
                 Ok(body) => send(&mut s, "200 OK", "application/json", &body),
@@ -481,7 +484,9 @@ mod tests {
         Ok(())
     }
     #[test]
-    fn geoint_endpoints_endpoint_returns_configured_registry() -> Result<(), Box<dyn std::error::Error>> {
+    fn geoint_endpoints_endpoint_returns_configured_registry()
+    -> Result<(), Box<dyn std::error::Error>>
+    {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let address = listener.local_addr()?;
         let client = std::thread::spawn(move || -> std::io::Result<Vec<u8>> {
@@ -498,7 +503,11 @@ mod tests {
         });
         let (stream, _) = listener.accept()?;
         handle(stream, address.port())?;
-        let response = String::from_utf8(client.join().map_err(|_| "endpoint HTTP client panicked")??)?;
+        let response = String::from_utf8(
+            client
+                .join()
+                .map_err(|_| "endpoint HTTP client panicked")??,
+        )?;
         assert!(response.starts_with("HTTP/1.1 200 OK"));
         assert!(response.contains("abs-asgs-2026-sa1"));
         assert!(response.contains("qld-qscf-feature"));
