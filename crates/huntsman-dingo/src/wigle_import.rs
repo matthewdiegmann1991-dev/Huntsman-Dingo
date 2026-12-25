@@ -375,12 +375,12 @@ mod tests{
         assert_eq!(stats.tables, 3);
         assert_eq!(stats.rows, 3);
         assert_eq!(stats.routes, 1);
-        let observation: (String, i64, f64) = derived.query_row(
+        let observation: (String, f64, f64) = derived.query_row(
             "SELECT ssid, rssi_dbm, latitude FROM observations WHERE source_table='location'",
             [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))
         ).expect("joined location observation");
         assert_eq!(observation.0, "Fixture AP");
-        assert_eq!(observation.1, -63);
+        assert!((observation.1 + 63.0).abs() < 0.000001);
         assert!((observation.2 + 27.4).abs() < 0.000001);
         let route_count: i64 = derived.query_row("SELECT COUNT(*) FROM routes", [], |row| row.get(0)).expect("route count");
         assert_eq!(route_count, 1);
