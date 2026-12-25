@@ -161,6 +161,29 @@ mod tests {
     }
 
     #[test]
+    fn blank_source_cannot_promote_an_edge_to_verified() -> Result<(), &'static str> {
+        let a = TypedId::new("fixture", "a")?;
+        let b = TypedId::new("fixture", "b")?;
+        for reverse in [false, true] {
+            let mut g = EntityGraph::new();
+            let observations = if reverse {
+                [("secondary.invalid", false), ("  ", true)]
+            } else {
+                [("  ", true), ("secondary.invalid", false)]
+            };
+            for (host, primary) in observations {
+                g.add_observation(a.clone(), b.clone(), "link", host, primary, false);
+            }
+            assert_eq!(g.edge_state(&a, &b, "link"), Some(ClaimState::Inferred));
+            g.add_observation(a.clone(), b.clone(), "link", "primary.invalid", true, false);
+            assert_eq!(g.edge_state(&a, &b, "link"), Some(ClaimState::Verified));
+            g.add_observation(a.clone(), b.clone(), "link", "", false, true);
+            assert_eq!(g.edge_state(&a, &b, "link"), Some(ClaimState::Unresolved));
+        }
+        Ok(())
+    }
+
+    #[test]
     fn conflict_marks_edge_unresolved() {
         let Ok(a) = TypedId::new("entity", "org1") else {
             return;
