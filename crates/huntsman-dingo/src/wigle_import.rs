@@ -215,13 +215,28 @@ fn insert_observation(db: &Connection, hash: &str, table: &str, index: u64, row:
 }
 fn insert_route(db: &Connection, hash: &str, index: u64, row: &BTreeMap<String,String>) -> Result<bool> {
     let raw = serde_json::to_string(row)?;
-    let inserted = db.execute("INSERT OR IGNORE INTO routes(source_sha256,source_record,run_id,latitude,longitude,altitude_m,accuracy_m,time_raw,wifi_visible,cell_visible,bt_visible,raw_json)
-        VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
-        params![hash,index as i64,field(row,&["run_id","runid"]),number(row,&["lat","latitude"]),
-            number(row,&["lon","longitude"]),number(row,&["altitude","altitudemeters"]),
-            number(row,&["accuracy","accuracymeters"]),field(row,&["time","timestamp"]),
-            field(row,&["wifi_visible","wifivisible"]),field(row,&["cell_visible","cellvisible"]),
-            field(row,&["bt_visible","btvisible"]),raw])? > 0;
+    let latitude = number(row, &["lat", "latitude"]);
+    let longitude = number(row, &["lon", "longitude"]);
+    let valid_geo = latitude.is_some_and(|value| (-90.0..=90.0).contains(&value))
+        && longitude.is_some_and(|value| (-180.0..=180.0).contains(&value));
+    let inserted = db.execute(
+        "INSERT OR IGNORE INTO routes(source_sha256,source_record,run_id,latitude,longitude,altitude_m,accuracy_m,time_raw,wifi_visible,cell_visible,bt_visible,raw_json)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+        params![
+            hash,
+            index as i64,
+            field(row, &["run_id", "runid"]),
+            if valid_geo { latitude } else { None },
+            if valid_geo { longitude } else { None },
+            number(row, &["altitude", "altitudemeters"]),
+            number(row, &["accuracy", "accuracymeters"]),
+            field(row, &["time", "timestamp"]),
+            field(row, &["wifi_visible", "wifivisible"]),
+            field(row, &["cell_visible", "cellvisible"]),
+            field(row, &["bt_visible", "btvisible"]),
+            raw
+        ]
+    )? > 0;
     Ok(inserted)
 }
 
