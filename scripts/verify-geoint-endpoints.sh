@@ -4,17 +4,16 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CONFIG="${ROOT}/config/geoint/endpoints.json"
 PREFLIGHT="${ROOT}/scripts/validate-geoint-endpoints.py"
+
+command -v curl >/dev/null 2>&1 || { echo "FAIL: curl is required" >&2; exit 2; }
+command -v jq >/dev/null 2>&1 || { echo "FAIL: jq is required" >&2; exit 2; }
+command -v python3 >/dev/null 2>&1 || { echo "FAIL: python3 is required" >&2; exit 2; }
+
 TIMEOUT="${HUNTSMAN_GEOINT_TIMEOUT:-$(jq -r '.default_timeout_seconds' "$CONFIG")}"
 CONNECT_TIMEOUT="${HUNTSMAN_GEOINT_CONNECT_TIMEOUT:-$(jq -r '.connect_timeout_seconds' "$CONFIG")}"
 MAX_CONCURRENT="${HUNTSMAN_GEOINT_MAX_CONCURRENT:-$(jq -r '.max_concurrent_probes' "$CONFIG")}"
 UA="${HUNTSMAN_GEOINT_USER_AGENT:-Huntsman-Dingo-GEOINT/0.1}"
 
-for command_name in curl jq python3; do
-  command -v "$command_name" >/dev/null 2>&1 || {
-    printf 'FAIL: %s is required\n' "$command_name" >&2
-    exit 2
-  }
-done
 for value in "$TIMEOUT" "$CONNECT_TIMEOUT" "$MAX_CONCURRENT"; do
   [[ "$value" =~ ^[0-9]+$ ]] || {
     echo "FAIL: timeout/concurrency settings must be integers" >&2
