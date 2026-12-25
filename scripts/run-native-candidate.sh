@@ -25,7 +25,9 @@ status=$(git -C "$ROOT" status --porcelain --untracked-files=all) || fail 'Could
 [[ -f $ROOT/scripts/check-termux-candidate.sh ]] || fail 'Canonical checker missing'
 STATE=${HUNTSMAN_VALIDATION_STATE:-$HOME/.local/state/huntsman-dingo/native-validation}
 mkdir -p "$STATE"
-exec 9>"$STATE/.lock"
+lock="$STATE/.lock"
+[[ ! -L $lock && ( ! -e $lock || -f $lock ) ]] || fail 'Invalid validation lock path'
+exec 9>>"$lock" || fail 'Cannot open validation lock'
 flock -n 9 || fail 'Another validation is running'
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)
 RUN=$(mktemp -d "$STATE/$STAMP.XXXXXXXX")
