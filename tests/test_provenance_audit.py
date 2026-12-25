@@ -250,7 +250,7 @@ class AdversarialHistoryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             repo = pathlib.Path(temp)
             subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
-            payload = b"hash-all-blobs regression\\x00payload\\n"
+            payload = b"hash-all-blobs regression\x00payload\n"
             oid = subprocess.run(
                 ["git", "hash-object", "-w", "--stdin"],
                 cwd=repo, input=payload, stdout=subprocess.PIPE, check=True
@@ -276,7 +276,7 @@ class AdversarialHistoryTests(unittest.TestCase):
                 ["git", "config", "user.email", "forensic@example.invalid"],
                 cwd=repo, check=True
             )
-            raw_path = b"invalid-\\xff-path.bin"
+            raw_path = b"invalid-\xff-path.bin"
             blob = subprocess.run(
                 ["git", "hash-object", "-w", "--stdin"], cwd=repo,
                 input=b"evidence", stdout=subprocess.PIPE, check=True
@@ -313,10 +313,10 @@ class AdversarialHistoryTests(unittest.TestCase):
                 ["git", "config", "user.email", "forensic@example.invalid"],
                 cwd=source, check=True
             )
-            (source / "history.txt").write_text("first\\n")
+            (source / "history.txt").write_text("first\n")
             subprocess.run(["git", "add", "."], cwd=source, check=True)
             subprocess.run(["git", "commit", "-qm", "first"], cwd=source, check=True)
-            (source / "history.txt").write_text("second\\n")
+            (source / "history.txt").write_text("second\n")
             subprocess.run(["git", "commit", "-qam", "second"], cwd=source, check=True)
 
             subprocess.run(
@@ -339,3 +339,7 @@ class AdversarialHistoryTests(unittest.TestCase):
             self.assertFalse(report["history_complete"])
             self.assertTrue(report["scan_complete"])
             self.assertTrue(report["manifest_unchanged"])
+
+
+if __name__ == "__main__":
+    unittest.main()
