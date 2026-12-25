@@ -465,13 +465,12 @@ mod tests {
         assert!(STATUS.contains("local-only"))
     }
     #[test]
-    fn geoint_catalogue_is_available_to_the_cli() {
-        let Ok(body) = geoint::catalogue_json() else {
-            return;
-        };
+    fn geoint_catalogue_serializes_expected_sources() -> Result<(), Box<dyn std::error::Error>> {
+        let body = geoint::catalogue_json()?;
         assert!(body.contains("au-abs-asgs-ed4"));
         assert!(body.contains("qld-qscf"));
         assert!(body.contains("au-gnaf"));
+        Ok(())
     }
     #[test]
     fn hostname() {
