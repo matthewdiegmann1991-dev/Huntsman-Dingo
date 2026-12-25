@@ -51,6 +51,9 @@ pub fn is_blocked_public_target(ip: IpAddr) -> bool {
                 || v4.is_multicast()
         }
         IpAddr::V6(v6) => {
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                return is_blocked_public_target(IpAddr::V4(mapped));
+            }
             v6.is_loopback()
                 || v6.is_unspecified()
                 || v6.is_multicast()
@@ -75,6 +78,28 @@ mod tests {
         }
         assert!(ProxyPolicy::validated(ProxyMode::Socks5h, "http://127.0.0.1:8080").is_err());
         assert!(ProxyPolicy::validated(ProxyMode::HttpConnect, " ").is_err());
+    }
+
+    #[test]
+    fn mapped_ipv4_addresses_cannot_bypass_existing_deny_rules() {
+        for addr in [
+            Ipv4Addr::LOCALHOST,
+            Ipv4Addr::new(10, 0, 0, 1),
+            Ipv4Addr::new(172, 16, 0, 1),
+            Ipv4Addr::new(192, 168, 0, 1),
+            Ipv4Addr::new(169, 254, 0, 1),
+            Ipv4Addr::UNSPECIFIED,
+            Ipv4Addr::BROADCAST,
+            Ipv4Addr::new(224, 0, 0, 1),
+        ] {
+            assert!(is_blocked_public_target(IpAddr::V4(addr)));
+            assert!(is_blocked_public_target(IpAddr::V6(addr.to_ipv6_mapped())));
+        }
+        let addr = Ipv4Addr::new(1, 1, 1, 1);
+        assert_eq!(
+            is_blocked_public_target(IpAddr::V6(addr.to_ipv6_mapped())),
+            is_blocked_public_target(IpAddr::V4(addr))
+        );
     }
 
     #[test]
