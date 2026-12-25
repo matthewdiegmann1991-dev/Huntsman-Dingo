@@ -64,8 +64,9 @@ impl EntityGraph {
         });
         if !host.is_empty() {
             entry.source_hosts.insert(host);
+            // An unattributed observation cannot establish primary evidence.
+            entry.has_primary |= is_primary;
         }
-        entry.has_primary |= is_primary;
         entry.contested |= conflicts_existing;
 
         let nbrs = self.adjacency.entry(from_key).or_default();
