@@ -9,15 +9,15 @@ capabilities against explicit tests rather than claiming unmeasured parity.
 
 ## Latest inspected baseline
 
-Observed 2026-12-25 17:13 AEST (before this tracking-only update).
+Observed 2026-12-25 19:06 AEST (before this tracking-only update).
 
 - Canonical repository: `matthewdiegmann1991-dev/Huntsman-Dingo`, branch `main`.
-- Inspected commit: `4a11afb3d5e1666b176a2da72326cd0f14fa47b8`.
-- Git tree: `81e92727b0daf454f40a5869f765dc76f180c0e2`.
+- Inspected commit: `57e94e93d06276538a427781603a807eebd155f4`.
+- Git tree: `bcc944053927e08726d5c9a4d49a4a8314d8c8ca`.
 - Tracked files: 78, full recursive tree returned.
-- Last source change: local health status parser validation
-  ([PR #94](https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/pull/94)),
-  following typed identifier, attribution and isolated deny-rule corrections (#91–93).
+- Last source change: manifest read-only HTTP framing validation
+  ([PR #98](https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/pull/98)),
+  following validation lock preservation (#96) and primary CLI selection (#97).
 - This document records evidence for the inspected commit, not for the
   subsequent documentation commit containing this update.
 
@@ -25,10 +25,10 @@ Observed 2026-12-25 17:13 AEST (before this tracking-only update).
 
 | Criterion | Status | Evidence for inspected commit |
 |---|---|---|
-| Canonical source published | PASS | [Exact commit](https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/commit/4a11afb3d5e1666b176a2da72326cd0f14fa47b8) |
-| GitHub verification job | PASS | [verify](https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/actions/runs/51745220037/job/159965188705) |
-| Hosted Rust workspace | PASS (non-native) | [Ubuntu workspace](https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/actions/runs/51745219903/job/159965187888): 157 passed, 0 failed, 1 ignored |
-| Complete tracked-source archive | PASS (hosted) | [source-archive](https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/actions/runs/51745219927/job/159965187220), 78 files |
+| Canonical source published | PASS | [Exact commit](https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/commit/57e94e93d06276538a427781603a807eebd155f4) |
+| GitHub verification job | PASS | [verify](https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/actions/runs/51756807570/job/160002405177) |
+| Hosted Rust workspace | PASS (non-native) | [Ubuntu workspace](https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/actions/runs/51756807657/job/160002405252): 158 passed, 0 failed, 1 ignored |
+| Complete tracked-source archive | PASS (hosted) | [source-archive](https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/actions/runs/51756807593/job/160002404892), 78 files |
 | Physical Android archive extraction | NOT_TESTED | Hosted archive success is not device acceptance |
 | Physical Android native build, runtime and installation | NOT_TESTED | No exact-revision native receipt established |
 | End-to-end feature completeness and comparative parity | NOT_VERIFIED | Requires criterion-level inventory and acceptance evidence |
@@ -36,19 +36,19 @@ Observed 2026-12-25 17:13 AEST (before this tracking-only update).
 The ignored test is the physical-device 600-second endurance case. Hosted
 checks are not native runtime acceptance and must not be counted as such.
 
-Archive: `HUNTSMAN-DINGO-4a11afb3d5e1666b176a2da72326cd0f14fa47b8.zip`
+Archive: `HUNTSMAN-DINGO-57e94e93d06276538a427781603a807eebd155f4.zip`
 
 Inner ZIP SHA-256 (archive workflow):
 
 ```text
-cd5873fda2f9c30da7db9f62bd34d53b98e2f817f92b2568e9e17958bd5131bb
+6643759671f4e0566ae7b2f2e99d6ca040d1e0f86f8b9d9a79341bde66e1fa38
 ```
 
-[Artifact run](https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/actions/runs/51745219927), artifact ID
-`17831919205`. The separate artifact-wrapper SHA-256 reported by GitHub is
-`3e6d5148d171d72d3f5ebf603b97d505f60606de31d412817f37e97ba9559445`.
+[Artifact run](https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo/actions/runs/51756807593), artifact ID
+`17836188535`. The separate artifact-wrapper SHA-256 reported by GitHub is
+`e72f06c5f04f4c6628366e30fa2ce8fddbb8181f085ebccecaf41f77b02ef322`.
 The inner digest and wrapper digest must not be interchanged. Artifact
-expiry reported as 24 January 2027, 17:11 AEST.
+expiry reported as 24 January 2027, 18:39 AEST.
 
 ## Completion accounting
 
@@ -59,7 +59,7 @@ Its 17 feature groups distinguish 11 hosted CI-pass scopes, one verified archive
 Implementation status is separate: 13 partial, three unknown and one
 implemented. These counts are not a percentage of project completion.
 
-The reconciled ledger records 48 targeted-review and 30 inventoried-only
+The reconciled ledger records 49 targeted-review and 29 inventoried-only
 paths at its pinned tree. Targeted reviews are not full-file completion or test
 acceptance. Unknown feature
 coverage includes transform and comparative parity requirements; do not
