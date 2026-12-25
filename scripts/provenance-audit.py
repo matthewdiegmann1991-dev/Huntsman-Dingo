@@ -74,16 +74,19 @@ def object_inventory() -> dict[str, str]:
     return objects
 
 
-def hash_all_blobs(blob_oids: list[str]) -> dict[str, str]:
-    """Hash every blob incrementally; retain only OID -> raw SHA-256."""
+def hash_all_blobs(
+    blob_oids: list[str], expected_digests: set[str], needed_oids: set[str]
+) -> tuple[dict[str, str], dict[str, list[str]]]:
+    """Hash every blob incrementally; retain only evidence-relevant digests."""
     if not blob_oids:
-        return {}
+        return {}, {}
     proc = subprocess.Popen(
         ["git", "cat-file", "--batch"],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     )
     assert proc.stdin is not None and proc.stdout is not None
-    result: dict[str, str] = {}
+    retained: dict[str, str] = {}
+    expected_matches: dict[str, list[str]] = {}
     try:
         for oid in blob_oids:
             proc.stdin.write(oid.encode("ascii") + b"\n")
@@ -102,7 +105,11 @@ def hash_all_blobs(blob_oids: list[str]) -> dict[str, str]:
                 remaining -= len(chunk)
             if proc.stdout.read(1) != b"\n":
                 raise AuditError(f"missing batch delimiter for {oid}")
-            result[oid] = digest.hexdigest()
+            value = digest.hexdigest()
+            if value in expected_digests:
+                expected_matches.setdefault(value, []).append(oid)
+            if value in expected_digests or oid in needed_oids:
+                retained[oid] = value
         proc.stdin.close()
         stderr = proc.stderr.read() if proc.stderr else b""
         code = proc.wait()
@@ -115,15 +122,7 @@ def hash_all_blobs(blob_oids: list[str]) -> dict[str, str]:
         proc.kill()
         proc.wait()
         raise
-    return result
-
-
-def commit_tree(oid: str) -> str:
-    raw = run_git(["cat-file", "commit", oid])
-    first = raw.split(b"\n", 1)[0].split()
-    if len(first) != 2 or first[0] != b"tree":
-        raise AuditError(f"commit {oid} has no valid tree header")
-    return first[1].decode("ascii")
+    return retained, expected_matches
 
 
 def parse_tree_paths(raw: bytes) -> list[tuple[bytes, str]]:
@@ -158,7 +157,7 @@ def commit_metadata(oid: str) -> dict:
 
 def path_history(target_paths: set[bytes], commits: list[str]):
     observed: dict[bytes, list[dict]] = {p: [] for p in target_paths}
-    head_paths: set[bytes] = set()
+    head_blobs: dict[bytes, str] = {}
     metadata_cache = {}
     head = run_git(["rev-parse", "HEAD"]).decode().strip()
     for commit in commits:
@@ -169,8 +168,8 @@ def path_history(target_paths: set[bytes], commits: list[str]):
             if path in target_paths:
                 observed[path].append({"commit": commit, "blob_oid": blob})
                 if commit == head:
-                    head_paths.add(path)
-    return observed, head_paths
+                    head_blobs[path] = oid
+    return observed, head_blobs
 
 
 def classify(path: str, expected: str, current_exists: bool,
@@ -271,7 +270,12 @@ def audit(repo: pathlib.Path, manifest_path: pathlib.Path,
     objects = object_inventory()
     all_commits = sorted(oid for oid, kind in objects.items() if kind == "commit")
     all_blobs = sorted(oid for oid, kind in objects.items() if kind == "blob")
-    blob_hashes = hash_all_blobs(all_blobs)
+    observed, head_blobs = path_history(target_paths, all_commits)
+    expected_digests = {r["expected_sha256"] for r in records}
+    blob_hashes, digest_to_oids = hash_all_blobs(
+        all_blobs, expected_digests, set(head_blobs.values())
+    )
+    head_paths = set(head_blobs)
 
     reachable_raw = run_git(
         ["rev-list", "--all", "--reflog", "--objects"], check=False
@@ -281,11 +285,6 @@ def audit(repo: pathlib.Path, manifest_path: pathlib.Path,
         if line:
             reachable.add(line.split(b" ", 1)[0].decode("ascii"))
     unreachable = sorted(set(objects) - reachable)
-
-    observed, head_paths = path_history(target_paths, all_commits)
-    digest_to_oids: dict[str, list[str]] = {}
-    for oid, digest in blob_hashes.items():
-        digest_to_oids.setdefault(digest, []).append(oid)
 
     results = []
     for record in records:
@@ -307,6 +306,18 @@ def audit(repo: pathlib.Path, manifest_path: pathlib.Path,
                 ),
             })
         object_matches = digest_to_oids.get(expected, [])
+        head_oid = head_blobs.get(raw_path)
+        head_hash = blob_hashes.get(head_oid) if head_oid else None
+        if raw_path in head_paths:
+            worktree_state = (
+                "MATCHES_HEAD" if current_exists and current_hash == head_hash
+                else "MISSING_FROM_WORKTREE" if not current_exists
+                else "MODIFIED_FROM_HEAD"
+            )
+        elif current_exists:
+            worktree_state = "WORKTREE_ONLY"
+        else:
+            worktree_state = "ABSENT"
         state = classify(
             path, expected, current_exists, current_hash,
             raw_path in head_paths, history, object_matches,
@@ -317,6 +328,9 @@ def audit(repo: pathlib.Path, manifest_path: pathlib.Path,
             "current_exists": current_exists,
             "current_sha256": current_hash,
             "head_present": raw_path in head_paths,
+            "head_blob_oid": head_oid,
+            "head_blob_sha256": head_hash,
+            "worktree_state": worktree_state,
             "historical_path_occurrences": len(history),
             "historical_matches": history,
             "matching_blob_oids": object_matches,
