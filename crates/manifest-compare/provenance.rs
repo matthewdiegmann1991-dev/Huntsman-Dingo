@@ -209,9 +209,10 @@ fn scan_objects(repo: &Path) -> io::Result<(u64, u64, String, String, BTreeMap<S
         objects = objects.saturating_add(1);
         let object_type = std::str::from_utf8(fields[1])
             .map_err(|_| io::Error::other("non-UTF-8 Git object type"))?;
-        *object_type_counts
-            .entry(object_type.to_owned())
-            .or_default() += 1;
+        let type_count = object_type_counts.entry(object_type.to_owned()).or_default();
+        *type_count = type_count
+            .checked_add(1)
+            .ok_or_else(|| io::Error::other("Git object type count overflow"))?;
         object_inventory_hasher.update(fields[0]);
         object_inventory_hasher.update(&[0]);
         object_inventory_hasher.update(fields[1]);
@@ -365,6 +366,12 @@ fn run() -> io::Result<()> {
         blob_inventory_fingerprint,
         object_type_counts,
     ) = scan_objects(&repo)?;
+    let reachable_objects = count_reachable_objects(&repo)?;
+    if reachable_objects > objects {
+        return Err(io::Error::other(format!(
+            "reachable object count ({reachable_objects}) exceeds available object count ({objects})"
+        )));
+    }
     let generated_unix_time = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(io::Error::other)?
