@@ -257,6 +257,41 @@ mod tests {
     }
 
     #[test]
+    fn read_only_routes_reject_invalid_body_framing() -> Result<(), Box<dyn std::error::Error>> {
+        for path in ["/", "/example"] {
+            for (fields, status) in [
+                ("", 200),
+                ("Content-Length: 0\r\n", 200),
+                ("Content-Length: 000\r\n", 200),
+                ("Content-Length: 1\r\n", 400),
+                ("Content-Length: +0\r\n", 400),
+                ("Content-Length: \r\n", 400),
+                ("Content-Length: 0x0\r\n", 400),
+                ("Content-Length: 0\r\nContent-Length: 0\r\n", 400),
+                ("Transfer-Encoding: chunked\r\n", 400),
+            ] {
+                let listener = TcpListener::bind("127.0.0.1:0")?;
+                let addr = listener.local_addr()?;
+                let mut client = TcpStream::connect(addr)?;
+                client.set_read_timeout(Some(Duration::from_secs(3)))?;
+                write!(
+                    client,
+                    "GET {path} HTTP/1.1\r\nHost: {addr}\r\n{fields}\r\n"
+                )?;
+                client.shutdown(std::net::Shutdown::Write)?;
+                handle(listener.accept()?.0, &addr.to_string())?;
+                let mut response = String::new();
+                client.read_to_string(&mut response)?;
+                assert!(
+                    response.starts_with(&format!("HTTP/1.1 {status} ")),
+                    "{path} {fields:?}: expected {status}, got {response}"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn request_budget_cannot_exceed_deadline_or_idle_limit() {
         assert_eq!(
             remaining_read_budget(Duration::ZERO, HEADER_LIMIT),
