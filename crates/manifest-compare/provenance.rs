@@ -169,7 +169,15 @@ impl CatFileBatch {
     }
 }
 
-fn scan_objects(repo: &Path) -> io::Result<(u64, u64, String, String, BTreeMap<String, u64>)> {
+struct ObjectInventory {
+    objects: u64,
+    blobs: u64,
+    object_fingerprint: String,
+    blob_fingerprint: String,
+    type_counts: BTreeMap<String, u64>,
+}
+
+fn scan_objects(repo: &Path) -> io::Result<ObjectInventory> {
     let inventory = Command::new("git")
         .args([
             "cat-file",
@@ -240,13 +248,13 @@ fn scan_objects(repo: &Path) -> io::Result<(u64, u64, String, String, BTreeMap<S
     drop(lines);
     inventory.wait_success("git cat-file --batch-all-objects")?;
     batch.finish()?;
-    Ok((
+    Ok(ObjectInventory {
         objects,
         blobs,
-        hex(&object_inventory_hasher.finalize()),
-        hex(&blob_inventory_hasher.finalize()),
-        object_type_counts,
-    ))
+        object_fingerprint: hex(&object_inventory_hasher.finalize()),
+        blob_fingerprint: hex(&blob_inventory_hasher.finalize()),
+        type_counts: object_type_counts,
+    })
 }
 
 fn count_reachable_objects(repo: &Path) -> io::Result<u64> {
@@ -380,17 +388,12 @@ fn run() -> io::Result<()> {
     };
     let shallow = git_output(&repo, &["rev-parse", "--is-shallow-repository"])? == "true";
     let object_format = git_output(&repo, &["rev-parse", "--show-object-format"])?;
-    let (
-        objects,
-        blobs,
-        object_inventory_fingerprint,
-        blob_inventory_fingerprint,
-        object_type_counts,
-    ) = scan_objects(&repo)?;
+    let inventory = scan_objects(&repo)?;
     let reachable_objects = count_reachable_objects(&repo)?;
-    if reachable_objects > objects {
+    if reachable_objects > inventory.objects {
         return Err(io::Error::other(format!(
-            "reachable object count ({reachable_objects}) exceeds available object count ({objects})"
+            "reachable object count ({reachable_objects}) exceeds available object count ({})",
+            inventory.objects
         )));
     }
     let history_output = output.with_extension("history.jsonl");
@@ -418,16 +421,16 @@ fn run() -> io::Result<()> {
         "detached_head": branch_output.status.code().unwrap_or(1) != 0,
         "shallow_repository": shallow,
         "git_object_format": object_format,
-        "git_objects_scanned": objects,
+        "git_objects_scanned": inventory.objects,
         "git_commit_tree_blob_objects_reachable_from_refs_head_or_reflogs": reachable_objects,
         "available_objects_outside_rev_list_commit_tree_blob_walk": objects.saturating_sub(reachable_objects),
         "unreachable_object_count_exact": false,
         "reachable_object_scope": "all refs, HEAD, and reflogs; commit/tree/blob closure from git rev-list --objects; annotated tag objects are not included in this count",
-        "git_blobs_sha256_scanned": blobs,
-        "git_object_type_counts": object_type_counts,
-        "ordered_git_object_inventory_fingerprint": object_inventory_fingerprint,
-        "ordered_blob_sha256_inventory_fingerprint": blob_inventory_fingerprint,
-        "ordered_sha256_inventory_fingerprint": blob_inventory_fingerprint,
+        "git_blobs_sha256_scanned": inventory.blobs,
+        "git_object_type_counts": inventory.type_counts,
+        "ordered_git_object_inventory_fingerprint": inventory.object_fingerprint,
+        "ordered_blob_sha256_inventory_fingerprint": inventory.blob_fingerprint,
+        "ordered_sha256_inventory_fingerprint": inventory.blob_fingerprint,
         "inventory_fingerprint_order": "Git cat-file --batch-all-objects enumeration order",
         "sha256_scope": "raw blob contents; independent of Git object ID format",
         "path_history_reconstruction": "STREAMED_NDJSON_EVENTS",
@@ -482,11 +485,11 @@ fn run() -> io::Result<()> {
         serde_json::to_string(&serde_json::json!({
             "status": "PASS",
             "head": head,
-            "objects": objects,
+            "objects": inventory.objects,
             "reachable_objects": reachable_objects,
             "available_objects_outside_rev_list_commit_tree_blob_walk": objects.saturating_sub(reachable_objects),
             "unreachable_object_count_exact": false,
-            "blobs": blobs,
+            "blobs": inventory.blobs,
             "ordered_git_object_inventory_fingerprint": object_inventory_fingerprint,
             "ordered_blob_sha256_inventory_fingerprint": blob_inventory_fingerprint,
             "git_object_type_counts": object_type_counts,
@@ -605,26 +608,25 @@ mod tests {
             if !orphan.success() {
                 return Err(io::Error::other("git hash-object failed in fixture"));
             }
-            let (objects, blobs, object_fingerprint, blob_fingerprint, type_counts) =
-                scan_objects(&repo)?;
+            let inventory = scan_objects(&repo)?;
             let reachable = count_reachable_objects(&repo)?;
             assert!(
-                objects >= 4,
+                inventory.objects >= 4,
                 "expected commits, trees and blobs to be inventoried"
             );
             assert!(
-                reachable < objects,
+                reachable < inventory.objects,
                 "orphan blob must be excluded from reachable traversal"
             );
             assert!(
-                blobs >= 2,
+                inventory.blobs >= 2,
                 "expected committed and orphan blobs to be inventoried"
             );
-            assert_eq!(object_fingerprint.len(), 64);
-            assert_eq!(blob_fingerprint.len(), 64);
-            assert_eq!(type_counts.get("blob"), Some(&blobs));
-            assert!(type_counts.contains_key("commit"));
-            assert!(type_counts.contains_key("tree"));
+            assert_eq!(inventory.object_fingerprint.len(), 64);
+            assert_eq!(inventory.blob_fingerprint.len(), 64);
+            assert_eq!(inventory.type_counts.get("blob"), Some(&inventory.blobs));
+            assert!(inventory.type_counts.contains_key("commit"));
+            assert!(inventory.type_counts.contains_key("tree"));
             let mut failing_batch = CatFileBatch::spawn(&repo)?;
             assert!(failing_batch.hash_blob("not-a-valid-object-id").is_err());
             drop(failing_batch);
