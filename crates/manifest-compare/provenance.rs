@@ -225,7 +225,7 @@ impl CatFileBatch {
             .split(|b| b.is_ascii_whitespace())
             .filter(|field| !field.is_empty())
             .collect();
-        if fields.len() != 3 || fields[1] != b"blob" {
+        if fields.len() != 3 || fields[0] != oid.as_bytes() || fields[1] != b"blob" {
             return Err(io::Error::other(format!(
                 "unexpected cat-file response for {oid}: {}",
                 String::from_utf8_lossy(&header)
@@ -415,7 +415,8 @@ fn run() -> io::Result<()> {
         "sha256_scope": "raw blob contents; independent of Git object ID format",
         "path_history_reconstruction": "NOT_YET_IMPLEMENTED",
         "manifest_classification": "NOT_YET_IMPLEMENTED",
-        "object_inventory_complete": true
+        "available_object_database_scan_complete": true,
+        "full_historical_reconstruction_complete": false
     });
     let parent = output
         .parent()
@@ -549,15 +550,12 @@ mod tests {
                 ["config", "user.name", "Provenance Test"],
                 ["config", "user.email", "provenance@example.invalid"],
             ] {
-                let status = Command::new("git")
-                    .args(args)
-                    .current_dir(&repo)
-                    .status()?;
+                let status = Command::new("git").args(args).current_dir(&repo).status()?;
                 if !status.success() {
                     return Err(io::Error::other("git config failed in fixture"));
                 }
             }
-            std::fs::write(repo.join("committed.txt"), b"committed fixture\\n")?;
+            std::fs::write(repo.join("committed.txt"), b"committed fixture\n")?;
             let add = Command::new("git")
                 .args(["add", "committed.txt"])
                 .current_dir(&repo)
@@ -572,7 +570,7 @@ mod tests {
             if !commit.success() {
                 return Err(io::Error::other("git commit failed in fixture"));
             }
-            std::fs::write(repo.join("orphan.txt"), b"unreachable fixture\\n")?;
+            std::fs::write(repo.join("orphan.txt"), b"unreachable fixture\n")?;
             let orphan = Command::new("git")
                 .args(["hash-object", "-w", "orphan.txt"])
                 .current_dir(&repo)
