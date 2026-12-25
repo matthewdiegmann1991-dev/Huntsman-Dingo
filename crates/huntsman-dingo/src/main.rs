@@ -6,6 +6,7 @@ mod investigations;
 mod ip_intelligence;
 mod service_identity;
 
+use huntsman_dingo::core::geoint;
 use std::{
     env,
     io::{Read, Write},
@@ -352,6 +353,23 @@ fn handle(mut s: TcpStream, port: u16) -> std::io::Result<()> {
                 }
             }
         }
+        "GET /api/geoint/endpoints HTTP/1.1" | "GET /api/geoint/endpoints HTTP/1.0" => send(
+            &mut s,
+            "200 OK",
+            "application/json",
+            geoint::endpoints_json(),
+        ),
+        "GET /api/geoint/sources HTTP/1.1" | "GET /api/geoint/sources HTTP/1.0" => {
+            match geoint::catalogue_json() {
+                Ok(body) => send(&mut s, "200 OK", "application/json", &body),
+                Err(_) => send(
+                    &mut s,
+                    "500 Internal Server Error",
+                    "application/json",
+                    r#"{"error":"GEOINT catalogue unavailable"}"#,
+                ),
+            }
+        }
         "GET /api/tools HTTP/1.1" | "GET /api/tools HTTP/1.0" => {
             send(&mut s, "200 OK", "application/json", &local_tools(port))
         }
@@ -397,6 +415,17 @@ fn run(a: &[String]) -> Result<(), String> {
             println!("{STATUS}");
             Ok(())
         }
+        [c] if c == "geoint-endpoints" => {
+            println!("{}", geoint::endpoints_json());
+            Ok(())
+        }
+        [c] if c == "geoint-sources" => {
+            println!(
+                "{}",
+                geoint::catalogue_json().map_err(|_| "GEOINT catalogue serialisation failed")?
+            );
+            Ok(())
+        }
         [c, pid, binary] if c == "service-identity" => service_identity::command(pid, binary),
         [c, path] if c == "service-lock-status" => {
             service_identity::lock_status(path);
@@ -426,7 +455,7 @@ fn run(a: &[String]) -> Result<(), String> {
             }
             Ok(())
         }
-        _ => Err("usage: huntsman-dingo status | serve [port] | service-identity <pid> <binary> | service-lock-status <lock-dir> | resolve <hostname> | ip-inspect <ip-address> | investigation-create <title> | incident-import-hibp <case-id> | incident-import-owned <case-id> | incident-import-catalogue <case-id> | incident-import-stix <case-id> | incident-import-page <case-id> | incident-import-ecs <case-id> | incident-import-cef <case-id> | incident-import-ocsf <case-id>".into()),
+        _ => Err("usage: huntsman-dingo status | serve [port] | service-identity <pid> <binary> | service-lock-status <lock-dir> | resolve <hostname> | ip-inspect <ip-address> | geoint-sources | geoint-endpoints | investigation-create <title> | incident-import-hibp <case-id> | incident-import-owned <case-id> | incident-import-catalogue <case-id> | incident-import-stix <case-id> | incident-import-page <case-id> | incident-import-ecs <case-id> | incident-import-cef <case-id> | incident-import-ocsf <case-id>".into()),
     }
 }
 fn main() -> ExitCode {
@@ -445,6 +474,45 @@ mod tests {
     fn status() {
         assert!(STATUS.contains("local-only"))
     }
+    #[test]
+    fn geoint_catalogue_serializes_expected_sources() -> Result<(), Box<dyn std::error::Error>> {
+        let body = geoint::catalogue_json()?;
+        assert!(body.contains("au-abs-asgs-ed4"));
+        assert!(body.contains("qld-qscf"));
+        assert!(body.contains("au-gnaf"));
+        assert!(geoint::validate_endpoint_registry().is_ok());
+        Ok(())
+    }
+    #[test]
+    fn geoint_endpoints_endpoint_returns_configured_registry()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let address = listener.local_addr()?;
+        let client = std::thread::spawn(move || -> std::io::Result<Vec<u8>> {
+            let mut socket = TcpStream::connect(address)?;
+            let request = format!(
+                "GET /api/geoint/endpoints HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\r\n",
+                address.port()
+            );
+            socket.write_all(request.as_bytes())?;
+            socket.shutdown(std::net::Shutdown::Write)?;
+            let mut response = Vec::new();
+            socket.read_to_end(&mut response)?;
+            Ok(response)
+        });
+        let (stream, _) = listener.accept()?;
+        handle(stream, address.port())?;
+        let response = String::from_utf8(
+            client
+                .join()
+                .map_err(|_| "endpoint HTTP client panicked")??,
+        )?;
+        assert!(response.starts_with("HTTP/1.1 200 OK"));
+        assert!(response.contains("abs-asgs-2026-sa1"));
+        assert!(response.contains("qld-qscf-feature"));
+        Ok(())
+    }
+
     #[test]
     fn hostname() {
         assert!(resolve("bad/name").is_err())
@@ -501,6 +569,32 @@ mod tests {
         assert!(tools.contains("127.0.0.1:8765"));
         assert!(tools.contains("127.0.0.1:18867"));
     }
+    #[test]
+    fn geoint_sources_endpoint_returns_catalogue_json() -> Result<(), Box<dyn std::error::Error>> {
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let address = listener.local_addr()?;
+        let client = std::thread::spawn(move || -> std::io::Result<Vec<u8>> {
+            let mut socket = TcpStream::connect(address)?;
+            let request = format!(
+                "GET /api/geoint/sources HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\r\n",
+                address.port()
+            );
+            socket.write_all(request.as_bytes())?;
+            socket.shutdown(std::net::Shutdown::Write)?;
+            let mut response = Vec::new();
+            socket.read_to_end(&mut response)?;
+            Ok(response)
+        });
+        let (stream, _) = listener.accept()?;
+        handle(stream, address.port())?;
+        let response =
+            String::from_utf8(client.join().map_err(|_| "GEOINT HTTP client panicked")??)?;
+        assert!(response.starts_with("HTTP/1.1 200 OK"));
+        assert!(response.contains("au-abs-asgs-ed4"));
+        assert!(response.contains("qld-qscf"));
+        Ok(())
+    }
+
     #[test]
     fn tool_discovery_uses_the_active_dashboard_port() {
         let tools = local_tools(19000);

@@ -14,7 +14,8 @@ pub const RSS_CEILING_KB: u64 = 131_072; // 128 MiB
 pub const MIN_FREE_DISK_KB: u64 = 524_288; // 512 MiB
 pub const LOOPBACK_PORTS: [u16; 3] = [8080, 18866, 18867];
 pub const STAYWATCH_PORT: u16 = 8765;
-pub const CORE_MODULES: [&str; 10] = [
+pub const CORE_MODULES: [&str; 11] = [
+    "geoint",
     "domain",
     "graph",
     "ingest",
