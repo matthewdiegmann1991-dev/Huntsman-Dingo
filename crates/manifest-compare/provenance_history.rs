@@ -150,20 +150,36 @@ fn git_child(repo: &Path, args: &[&str]) -> io::Result<ChildGuard> {
     Ok(ChildGuard::new(child))
 }
 
+struct PathEvent<'a> {
+    commit: &'a str,
+    tree_oid: &'a str,
+    parents: &'a [String],
+    status: &'a str,
+    old_mode: &'a str,
+    new_mode: &'a str,
+    old_oid: &'a [u8],
+    new_oid: &'a [u8],
+    old_path: Option<&'a [u8]>,
+    new_path: Option<&'a [u8]>,
+}
+
 fn write_event(
     writer: &mut impl Write,
     blobs: &mut BlobReader,
-    commit: &str,
-    tree_oid: &str,
-    parents: &[String],
-    status: &str,
-    old_mode: &str,
-    new_mode: &str,
-    old_oid: &[u8],
-    new_oid: &[u8],
-    old_path: Option<&[u8]>,
-    new_path: Option<&[u8]>,
+    event: PathEvent<'_>,
 ) -> io::Result<()> {
+    let PathEvent {
+        commit,
+        tree_oid,
+        parents,
+        status,
+        old_mode,
+        new_mode,
+        old_oid,
+        new_oid,
+        old_path,
+        new_path,
+    } = event;
     let old_sha256 = if old_mode.starts_with("100") || old_mode == "120000" {
         blobs.digest(old_oid)?
     } else {
@@ -289,16 +305,18 @@ fn parse_commit_diff(
         write_event(
             writer,
             blobs,
-            commit,
-            tree_oid,
-            parents,
-            status,
-            old_mode,
-            new_mode,
-            old_oid,
-            new_oid,
-            old_path_ref,
-            new_path_ref,
+            PathEvent {
+                commit,
+                tree_oid,
+                parents,
+                status,
+                old_mode,
+                new_mode,
+                old_oid,
+                new_oid,
+                old_path: old_path_ref,
+                new_path: new_path_ref,
+            },
         )?;
         count = count
             .checked_add(1)
