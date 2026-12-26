@@ -428,7 +428,7 @@ fn handle(mut s: TcpStream, port: u16) -> std::io::Result<()> {
         | "POST /api/incidents/import HTTP/1.1" => upload_page(&mut s, port, &b[..n], deadline),
         "POST /api/investigations HTTP/1.1" => {
             create_investigation_http(&mut s, port, &b[..n], deadline)
-        },
+        }
         "GET / HTTP/1.1" | "GET / HTTP/1.0" => {
             send(&mut s, "200 OK", "text/html; charset=utf-8", UI)
         }
