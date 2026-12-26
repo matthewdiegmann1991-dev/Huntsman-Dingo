@@ -369,10 +369,7 @@ fn load_vault(password: &str) -> Result<TokenVault, String> {
     open_vault(envelope, password)
 }
 
-fn device_code(
-    client_id: &str,
-    client_secret: Option<&str>,
-) -> Result<DeviceCodeResponse, String> {
+fn device_code(client_id: &str, client_secret: Option<&str>) -> Result<DeviceCodeResponse, String> {
     if client_id.is_empty() || client_id.len() > 512 || client_id.chars().any(char::is_control) {
         return Err("Google OAuth client ID is invalid".into());
     }
