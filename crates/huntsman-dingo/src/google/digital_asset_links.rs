@@ -37,7 +37,7 @@ pub fn validate_domain(domain: &str) -> Result<(), &'static str> {
         || domain.starts_with('.')
         || domain.ends_with('.')
         || domain.contains("://")
-        || domain.contains(['/', '?', '#', '@', ':', '%', '\\'])
+        || domain.bytes().any(|byte| matches!(byte, b'/' | b'?' | b'#' | b'@' | b':' | b'%' | b'\\\\'))
         || domain.parse::<std::net::IpAddr>().is_ok()
     {
         return Err("provide a DNS hostname without a scheme, path, port or IP literal");
