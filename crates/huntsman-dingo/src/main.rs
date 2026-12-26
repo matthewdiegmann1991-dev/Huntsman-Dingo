@@ -582,13 +582,27 @@ fn run(a: &[String]) -> Result<(), String> {
             println!("{}", ip_intelligence::inspect(ip)?);
             Ok(())
         }
+        [c, domain] if c == "google-dal-list" => {
+            let api_key = env::var("GOOGLE_API_KEY")
+                .map_err(|_| "GOOGLE_API_KEY environment variable is required")?;
+            let response = huntsman_dingo::google::digital_asset_links::list_web_statements(
+                domain,
+                &api_key,
+            )?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&response)
+                    .map_err(|_| "failed to serialize Digital Asset Links response")?
+            );
+            Ok(())
+        }
         [c, h] if c == "resolve" => {
             for ip in resolve(h)? {
                 println!("{ip}")
             }
             Ok(())
         }
-        _ => Err("usage: huntsman-dingo status | serve [port] | service-identity <pid> <binary> | service-lock-status <lock-dir> | resolve <hostname> | ip-inspect <ip-address> | investigation-create <title> | incident-import-hibp <case-id> | incident-import-owned <case-id> | incident-import-catalogue <case-id> | incident-import-stix <case-id> | incident-import-page <case-id> | incident-import-ecs <case-id> | incident-import-cef <case-id> | incident-import-ocsf <case-id>".into()),
+        _ => Err("usage: huntsman-dingo status | serve [port] | service-identity <pid> <binary> | service-lock-status <lock-dir> | resolve <hostname> | ip-inspect <ip-address> | google-dal-list <domain> (GOOGLE_API_KEY) | investigation-create <title> | incident-import-hibp <case-id> | incident-import-owned <case-id> | incident-import-catalogue <case-id> | incident-import-stix <case-id> | incident-import-page <case-id> | incident-import-ecs <case-id> | incident-import-cef <case-id> | incident-import-ocsf <case-id>".into()),
     }
 }
 fn main() -> ExitCode {
