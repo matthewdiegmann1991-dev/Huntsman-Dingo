@@ -108,8 +108,7 @@ fn live_http_import_and_graph_survive_server_restart() -> Result<(), Box<dyn std
             None,
         )?;
         assert_eq!(
-            status,
-            400,
+            status, 400,
             "invalid title should be a client error: {body}"
         );
         let (status, body) = request(
