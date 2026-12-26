@@ -1,0 +1,87 @@
+name: PR114 verifier acceptance (Linux; not native Android)
+
+on:
+  push:
+    branches:
+      - diagnostic/pr114-termux-verifier-20261227
+
+permissions:
+  contents: read
+
+jobs:
+  verifier:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Fetch exact workflow revision and pinned PR source
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          git init -q .
+          git remote add origin https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo.git
+          git fetch --no-tags --depth=4 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git cat-file -e '1ad8415f3d5dd059de534302a46eae89b036a707^{commit}'
+          git worktree add --detach "$RUNNER_TEMP/pr114-pinned" 1ad8415f3d5dd059de534302a46eae89b036a707
+      - name: Compile exact embedded Rust and publication probes
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          bash -n scripts/pr114-native-verification.sh
+          rustc --version --verbose
+          cargo --version
+          mkdir "$RUNNER_TEMP/pr114-test"
+          python3 - <<'PY'
+          import os, pathlib, re
+          script = pathlib.Path("scripts/pr114-native-verification.sh").read_text()
+          out = pathlib.Path(os.environ["RUNNER_TEMP"]) / "pr114-test"
+          runner = re.search(r"<<'RUST'\n(.*?)\nRUST\n", script, re.S)
+          probe = re.search(r'r##"\n(.*?)\n"##\)\?;', script, re.S)
+          assert runner and probe, "embedded Rust markers missing"
+          (out / "runner.rs").write_text(runner.group(1) + "\n")
+          (out / "publication_probe.rs").write_text(probe.group(1) + "\n")
+          PY
+          git show 1ad8415f3d5dd059de534302a46eae89b036a707:crates/manifest-compare/publication.rs > "$RUNNER_TEMP/pr114-test/publication.rs"
+          cd "$RUNNER_TEMP/pr114-test"
+          rustc --edition=2024 -D warnings runner.rs -o runner
+          rustc --edition=2024 --test -D warnings publication_probe.rs -o publication-probe
+          TMPDIR="$PWD" ./publication-probe --test-threads=1
+      - name: Verify linked worktree and non-native fail-closed behavior
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          WT="$RUNNER_TEMP/pr114-pinned"
+          test -f "$WT/.git"
+          export WT
+          OUT="$RUNNER_TEMP/pr114-evidence"
+          export OUT
+          mkdir "$OUT"
+          rc=0
+          bash scripts/pr114-native-verification.sh || rc=$?
+          test "$rc" -eq 2
+          grep -q $'PASS\tPINNED_HEAD\t' "$OUT"/pr114-native-*/results.tsv
+          grep -q $'BLOCKED\tNATIVE_ANDROID\t' "$OUT"/pr114-native-*/results.tsv
+          grep -q $'PASS\tSOURCE_PRESERVATION\t' "$OUT"/pr114-native-*/results.tsv
+          test -z "$(git -C "$WT" status --porcelain)"
+          printf 'LINKED_WORKTREE_AND_HOST_GUARD_PASS\n'
+      - name: Reject a dirty checkout and an unpinned checkout
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export WT="$RUNNER_TEMP/pr114-pinned" OUT="$RUNNER_TEMP/pr114-negative"
+          printf 'fixture\n' > "$WT/pr114-verifier-dirty-fixture"
+          rc=0
+          bash scripts/pr114-native-verification.sh || rc=$?
+          test "$rc" -eq 2
+          grep -q $'BLOCKED\tWORKTREE_CLEAN\t' "$OUT"/pr114-native-*/results.tsv
+          test -f "$WT/pr114-verifier-dirty-fixture"
+          rm "$WT/pr114-verifier-dirty-fixture"
+          test -z "$(git -C "$WT" status --porcelain)"
+          # This CI checkout is the diagnostic revision, not the pinned PR.
+          export WT="$GITHUB_WORKSPACE" OUT="$RUNNER_TEMP/pr114-wrong-revision"
+          rc=0
+          bash scripts/pr114-native-verification.sh || rc=$?
+          test "$rc" -eq 2
+          grep -q $'BLOCKED\tWORKTREE_DISCOVERY\t' "$OUT"/pr114-native-*/results.tsv
+          printf 'NEGATIVE_CONTROLS_PASS\n'
