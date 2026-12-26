@@ -143,7 +143,7 @@ argument and is not printed in errors or output:
 
 ```sh
 read -rsp 'Google API key: ' GOOGLE_API_KEY
-printf '\\n'
+printf '\n'
 export GOOGLE_API_KEY
 cargo run --locked -p huntsman-dingo -- google-dal-list example.com
 unset GOOGLE_API_KEY
