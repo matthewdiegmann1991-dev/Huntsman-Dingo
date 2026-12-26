@@ -114,11 +114,15 @@ lock_mutation() {
   }
   chmod 700 "$STATE" || return 1
   export HUNTSMAN_STATE_DIR="$STATE"
-  export HUNTSMAN_INVESTIGATIONS_DB="${HUNTSMAN_INVESTIGATIONS_DB:-$STATE/investigations.sqlite3}"
-  [[ "$HUNTSMAN_INVESTIGATIONS_DB" == /* ]] || {
-    echo "INVALID_INVESTIGATIONS_DB: absolute path required" >&2
-    return 1
-  }
+  # A stop must remain possible even if a caller supplied an invalid database
+  # override after startup. Only start operations validate and export the DB.
+  if [[ "$cmd" == start || ( "$cmd" == stack && "${2:-}" == start ) ]]; then
+    export HUNTSMAN_INVESTIGATIONS_DB="${HUNTSMAN_INVESTIGATIONS_DB:-$STATE/investigations.sqlite3}"
+    [[ "$HUNTSMAN_INVESTIGATIONS_DB" == /* ]] || {
+      echo "INVALID_INVESTIGATIONS_DB: absolute path required" >&2
+      return 1
+    }
+  fi
   if ! mkdir -- "$lock" 2>/dev/null; then
     echo "SERVICE_LOCKED: $lock (use lock-status to inspect; do not clear an unverified lock)" >&2
     return 1
