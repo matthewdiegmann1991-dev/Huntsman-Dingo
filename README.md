@@ -201,10 +201,15 @@ bodies. It does not download file content.
 device flow does not permit Gmail API scopes; Gmail read scopes are restricted
 and require a separate authorization, policy and verification assessment.
 
-**Gaia ID:** no arbitrary third-party Gaia-ID resolver is implemented. The
-OIDC userinfo response may identify only the account that explicitly
-authorized this client; that `sub` value is an OIDC subject, not a public
-lookup service.
+**Google Account ID / Gaia ID:** the documented Google People API
+`people.get` endpoint supports a public-profile lookup by
+`people/{account_id}`. The `google-gaia-lookup <google-account-id>` command
+requests only `names,emailAddresses,metadata`, records the source URL,
+observation time and response SHA-256, and does not request privileged OAuth
+scopes. Google may omit email addresses or other fields when they are not
+public. This is not a method for bypassing privacy settings or resolving
+private account data. Set `GOOGLE_API_KEY` if your Google Cloud project/API
+configuration requires an API key.
 
 The integration uses no Python, pip, Poetry, GHunt cookies or undocumented
 Google endpoints. Google OAuth and Drive API access remains subject to the
