@@ -156,6 +156,10 @@ listener_ready() {
   fi
   curl --noproxy '*' --silent --fail --max-time "$seconds" \
     "http://127.0.0.1:$port$path" >/dev/null
+  if [[ "$name" == huntsman-dingo ]]; then
+    curl --noproxy '*' --silent --fail --max-time "$seconds" \
+      "http://127.0.0.1:$port/api/investigations" >/dev/null || return 1
+  fi
 }
 
 start_named() {

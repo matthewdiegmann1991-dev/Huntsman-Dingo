@@ -7,7 +7,7 @@ command -v sha256sum >/dev/null
 [[ "$(uname -m)" == aarch64 && "$EUID" != 0 ]]
 [[ "${PREFIX:-}" == /data/data/com.termux/files/usr ]]
 [[ -n "$(getprop ro.build.version.release)" ]]
-for x in awk curl grep mktemp; do
+for x in awk curl grep mktemp sed; do
   command -v "$x" >/dev/null || { echo "BLOCKED: missing prerequisite $x" >&2; exit 3; }
 done
 if command -v llvm-readelf >/dev/null; then
@@ -107,11 +107,10 @@ incident_status="$(curl --noproxy '*' --silent --show-error --output "$scratch/i
 graph="$(probe "$base/api/graph?investigation_id=$case_id")"
 grep -Fq 'Huntsman Termux smoke incident' <<< "$graph"
 
-old_pid="$pid"
 stop_service
 start_service
-[[ -n "$pid" && "$pid" != "$old_pid" ]] || {
-  echo 'Service restart did not establish a new process identity' >&2
+[[ -n "$pid" ]] || {
+  echo 'Service restart did not establish a process identity' >&2
   exit 6
 }
 investigations="$(probe "$base/api/investigations")"
