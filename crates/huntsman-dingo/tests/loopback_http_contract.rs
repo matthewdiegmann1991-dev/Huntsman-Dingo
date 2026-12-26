@@ -164,7 +164,16 @@ fn local_case_cli_http_and_restart_persistence() -> Result<(), Box<dyn Error>> {
     };
 
     let (server, addr) = start()?;
-    assert!(case_request(addr)?.starts_with("HTTP/1.1 503 Service Unavailable\r\n"));
+    let empty = case_request(addr)?;
+    assert!(empty.starts_with("HTTP/1.1 200 OK\\r\\n"));
+    let body = empty
+        .split_once("\\r\\n\\r\\n")
+        .ok_or("missing empty investigation response body")?
+        .1;
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(body)?,
+        serde_json::json!([])
+    );
     assert!(!db.exists(), "read-only request created a database");
     let create = |title: &str| -> Result<i64, Box<dyn Error>> {
         let result = Command::new(binary)
