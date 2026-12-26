@@ -111,7 +111,10 @@ fn live_http_import_and_graph_survive_server_restart() -> Result<(), Box<dyn std
             status, 400,
             "invalid title should be a client error: {body}"
         );
-        assert!(!database.exists(), "invalid title must not create the database");
+        assert!(
+            !database.exists(),
+            "invalid title must not create the database"
+        );
         let (status, body) = request(
             port,
             "POST",
