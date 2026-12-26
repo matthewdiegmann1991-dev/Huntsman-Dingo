@@ -239,7 +239,7 @@ fn passphrase() -> Result<String, String> {
 fn derive_key(password: &str, salt: &[u8]) -> [u8; 32] {
     let mut key = [0_u8; 32];
     pbkdf2::derive(
-        &pbkdf2::PBKDF2_HMAC_SHA256,
+        pbkdf2::PBKDF2_HMAC_SHA256,
         NonZeroU32::new(PBKDF2_ITERATIONS).unwrap_or(NonZeroU32::MIN),
         salt,
         password.as_bytes(),
@@ -307,7 +307,7 @@ fn open_vault(envelope: VaultEnvelope, password: &str) -> Result<TokenVault, Str
         .map_err(
             |_| "Google vault authentication failed; check the passphrase or file integrity",
         )?;
-    serde_json::from_slice(plaintext).map_err(|_| "decrypted Google vault data was invalid")
+    serde_json::from_slice(plaintext).map_err(|_| "decrypted Google vault data was invalid".to_string())
 }
 
 fn save_vault(vault: &TokenVault, password: &str) -> Result<(), String> {
@@ -355,7 +355,7 @@ fn load_vault(password: &str) -> Result<TokenVault, String> {
             );
         }
     }
-    let mut file = File::open(path).map_err(|_| "could not open Google vault")?;
+    let file = File::open(path).map_err(|_| "could not open Google vault")?;
     let mut bytes = Vec::new();
     file.take((MAX_OAUTH_BODY + 1) as u64)
         .read_to_end(&mut bytes)
@@ -368,7 +368,10 @@ fn load_vault(password: &str) -> Result<TokenVault, String> {
     open_vault(envelope, password)
 }
 
-fn device_code(client_id: &str) -> Result<DeviceCodeResponse, String> {
+fn device_code(
+    client_id: &str,
+    client_secret: Option<&str>,
+) -> Result<DeviceCodeResponse, String> {
     if client_id.is_empty() || client_id.len() > 512 || client_id.chars().any(char::is_control) {
         return Err("Google OAuth client ID is invalid".into());
     }
@@ -377,13 +380,16 @@ fn device_code(client_id: &str) -> Result<DeviceCodeResponse, String> {
     }) {
         return Err("Google OAuth client secret is invalid".into());
     }
-    let form = [
+    let mut form = vec![
         ("client_id", client_id),
         (
             "scope",
             "openid email profile https://www.googleapis.com/auth/drive.file",
         ),
     ];
+    if let Some(secret) = client_secret {
+        form.push(("client_secret", secret));
+    }
     match agent().post(DEVICE_CODE_URL).send_form(&form) {
         Ok(response) => parse_json(response, MAX_OAUTH_BODY),
         Err(ureq::Error::Status(_, response)) => Err(oauth_error(response)),
@@ -464,7 +470,7 @@ fn poll_device_token(
 
 pub fn authorize_drive(client_id: &str, client_secret: Option<&str>) -> Result<(), String> {
     let password = passphrase()?;
-    let device = device_code(client_id)?;
+    let device = device_code(client_id, client_secret)?;
     let token = poll_device_token(client_id, client_secret, &device)?;
     let scopes = token
         .scope
@@ -521,12 +527,35 @@ fn user_profile(access_token: &str) -> Option<GoogleAccountProfile> {
     parse_json(response, MAX_OAUTH_BODY).ok()
 }
 
-fn encode_query(pairs: &[(&str, &str)]) -> String {
-    let mut serializer = url::form_urlencoded::Serializer::new(String::new());
-    for (key, value) in pairs {
-        serializer.append_pair(key, value);
+fn encode_form_component(value: &str) -> String {
+    let mut encoded = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'*' | b'-' | b'.' | b'_' => {
+                encoded.push(char::from(byte));
+            }
+            b' ' => encoded.push('+'),
+            _ => {
+                use std::fmt::Write as _;
+                let _ = write!(encoded, "%{byte:02X}");
+            }
+        }
     }
-    serializer.finish()
+    encoded
+}
+
+fn encode_query(pairs: &[(&str, &str)]) -> String {
+    pairs
+        .iter()
+        .map(|(key, value)| {
+            format!(
+                "{}={}",
+                encode_form_component(key),
+                encode_form_component(value)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("&")
 }
 
 pub fn list_drive_files() -> Result<GoogleDriveSnapshot, String> {
