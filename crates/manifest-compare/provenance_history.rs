@@ -1,8 +1,8 @@
 #![forbid(unsafe_code)]
 
+use super::publication::NoReplaceFile;
 use ring::digest::{Context, SHA256};
 use serde_json::json;
-use super::publication::NoReplaceFile;
 
 use std::{
     io::{self, BufRead, BufReader, Read, Write},
@@ -398,7 +398,12 @@ pub fn reconstruct(repo: &Path, destination: &Path) -> io::Result<(u64, u64)> {
             }
             event_count = event_count
                 .checked_add(parse_commit_diff(
-                    repo, commit, tree_oid, &parents, output.file_mut()?, &mut blobs,
+                    repo,
+                    commit,
+                    tree_oid,
+                    &parents,
+                    output.file_mut()?,
+                    &mut blobs,
                 )?)
                 .ok_or_else(|| io::Error::other("history event count overflow"))?;
             commit_count = commit_count
