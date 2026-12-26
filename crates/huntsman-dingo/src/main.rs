@@ -596,13 +596,39 @@ fn run(a: &[String]) -> Result<(), String> {
             );
             Ok(())
         }
+        [c, client_id] if c == "google-drive-authorize" => {
+            let client_secret = env::var("GOOGLE_OAUTH_CLIENT_SECRET").ok();
+            huntsman_dingo::google::account::authorize_drive(
+                client_id,
+                client_secret.as_deref(),
+            )
+        }
+        [c] if c == "google-drive-list" => {
+            let response = huntsman_dingo::google::account::list_drive_files()?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&response)
+                    .map_err(|_| "failed to serialize Google Drive metadata")?
+            );
+            Ok(())
+        }
+        [c] if c == "google-capabilities" => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(
+                    &huntsman_dingo::google::account::capability_report()
+                )
+                .map_err(|_| "failed to serialize Google capability report")?
+            );
+            Ok(())
+        }
         [c, h] if c == "resolve" => {
             for ip in resolve(h)? {
                 println!("{ip}")
             }
             Ok(())
         }
-        _ => Err("usage: huntsman-dingo status | serve [port] | service-identity <pid> <binary> | service-lock-status <lock-dir> | resolve <hostname> | ip-inspect <ip-address> | google-dal-list <domain> (GOOGLE_API_KEY) | investigation-create <title> | incident-import-hibp <case-id> | incident-import-owned <case-id> | incident-import-catalogue <case-id> | incident-import-stix <case-id> | incident-import-page <case-id> | incident-import-ecs <case-id> | incident-import-cef <case-id> | incident-import-ocsf <case-id>".into()),
+        _ => Err("usage: huntsman-dingo status | serve [port] | service-identity <pid> <binary> | service-lock-status <lock-dir> | resolve <hostname> | ip-inspect <ip-address> | google-dal-list <domain> (GOOGLE_API_KEY) | google-drive-authorize <oauth-client-id> | google-drive-list | google-capabilities | investigation-create <title> | incident-import-hibp <case-id> | incident-import-owned <case-id> | incident-import-catalogue <case-id> | incident-import-stix <case-id> | incident-import-page <case-id> | incident-import-ecs <case-id> | incident-import-cef <case-id> | incident-import-ocsf <case-id>".into()),
     }
 }
 fn main() -> ExitCode {
