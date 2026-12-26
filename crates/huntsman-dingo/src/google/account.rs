@@ -63,8 +63,6 @@ struct OAuthTokenResponse {
     #[serde(default)]
     refresh_token: Option<String>,
     #[serde(default)]
-    expires_in: Option<u64>,
-    #[serde(default)]
     scope: Option<String>,
     #[serde(default)]
     token_type: Option<String>,
@@ -364,6 +362,11 @@ fn device_code(client_id: &str) -> Result<DeviceCodeResponse, String> {
     if client_id.is_empty() || client_id.len() > 512 || client_id.chars().any(char::is_control) {
         return Err("Google OAuth client ID is invalid".into());
     }
+    if client_secret.is_some_and(|secret| {
+        secret.is_empty() || secret.len() > 1024 || secret.chars().any(char::is_control)
+    }) {
+        return Err("Google OAuth client secret is invalid".into());
+    }
     let form = [
         ("client_id", client_id),
         ("scope", "openid email profile https://www.googleapis.com/auth/drive.file"),
@@ -557,18 +560,25 @@ pub fn list_drive_files() -> Result<GoogleDriveSnapshot, String> {
             return Err("Google Drive API returned a non-JSON response".into());
         }
         let body = read_bounded(response, MAX_DRIVE_BODY)?;
+        raw_responses.extend_from_slice(&(body.len() as u64).to_be_bytes());
         raw_responses.extend_from_slice(&body);
         let result: DriveListResponse = serde_json::from_slice(&body)
             .map_err(|_| "Google Drive API returned invalid JSON")?;
         page_count += 1;
         files.extend(result.files);
+        let has_next_page = result.next_page_token.is_some();
         if files.len() >= MAX_DRIVE_FILES {
             files.truncate(MAX_DRIVE_FILES);
-            truncated = true;
+            truncated = has_next_page;
             break;
         }
         match result.next_page_token {
-            Some(next) if page + 1 < MAX_DRIVE_PAGES => page_token = next,
+            Some(next) if next.len() <= 4096 && page + 1 < MAX_DRIVE_PAGES => {
+                page_token = next;
+            }
+            Some(next) if next.len() > 4096 => {
+                return Err("Google Drive API returned an oversized page token".into());
+            }
             Some(_) => {
                 truncated = true;
                 break;
