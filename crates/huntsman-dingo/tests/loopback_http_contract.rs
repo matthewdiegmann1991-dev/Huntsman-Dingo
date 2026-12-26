@@ -80,6 +80,10 @@ fn loopback_status_service_identity_and_ui() -> Result<(), Box<dyn Error>> {
     let ui = request(addr, "/")?;
     assert!(ui.starts_with("HTTP/1.1 200 OK\r\n"));
     assert!(ui.contains("Content-Type: text/html"));
+    assert!(ui.contains("id=\"case-create\""));
+    assert!(ui.contains("id=\"graph-load\""));
+    assert!(ui.contains("fetch('/api/graph?"));
+    assert!(ui.contains("id=\"ip-intelligence\""));
 
     let missing = request(addr, "/nonexistent-contract-path")?;
     assert!(missing.starts_with("HTTP/1.1 404 Not Found\r\n"));

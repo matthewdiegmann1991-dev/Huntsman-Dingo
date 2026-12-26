@@ -66,7 +66,7 @@ fn with_path<T>(
     action(&connection).map_err(io::Error::other)
 }
 
-fn title_is_valid(title: &str) -> bool {
+pub(crate) fn title_is_valid(title: &str) -> bool {
     !title.is_empty() && title.len() <= 160 && !title.chars().any(char::is_control)
 }
 
