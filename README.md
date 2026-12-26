@@ -142,8 +142,11 @@ API key through the environment. The key is not accepted as a command-line
 argument and is not printed in errors or output:
 
 ```sh
-export GOOGLE_API_KEY='[your Google API key]'
+read -rsp 'Google API key: ' GOOGLE_API_KEY
+printf '\\n'
+export GOOGLE_API_KEY
 cargo run --locked -p huntsman-dingo -- google-dal-list example.com
+unset GOOGLE_API_KEY
 ```
 
 The client enforces DNS-hostname input, HTTPS to Google's API, disabled
