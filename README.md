@@ -200,6 +200,8 @@ bodies. It does not download file content.
 **Gmail:** not implemented through this device flow. Google's documented
 device flow does not permit Gmail API scopes; Gmail read scopes are restricted
 and require a separate authorization, policy and verification assessment.
+The Gmail API user-data policy also limits permitted application use cases, so
+adding it requires a separate product-purpose and compliance review.
 
 **Google Account ID / Gaia ID:** the documented Google People API
 `people.get` endpoint supports a public-profile lookup by
