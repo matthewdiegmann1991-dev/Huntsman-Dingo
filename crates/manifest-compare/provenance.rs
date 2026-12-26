@@ -1,11 +1,11 @@
 #![forbid(unsafe_code)]
 
-#[path = "publication.rs"]
-mod publication;
 #[path = "provenance_history.rs"]
 mod history;
 #[path = "provenance_manifest.rs"]
 mod manifest;
+#[path = "publication.rs"]
+mod publication;
 
 use std::{
     collections::BTreeMap,
