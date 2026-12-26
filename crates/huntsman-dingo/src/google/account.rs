@@ -2,11 +2,10 @@
 //! TV / limited-input device OAuth flow. Only the drive.file scope is used.
 #![forbid(unsafe_code)]
 
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use ring::{
-    aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM},
-    digest,
-    pbkdf2,
+    aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey},
+    digest, pbkdf2,
     rand::{SecureRandom, SystemRandom},
 };
 use serde::{Deserialize, Serialize};
@@ -185,7 +184,10 @@ fn parse_json<T: for<'de> Deserialize<'de>>(
     limit: usize,
 ) -> Result<T, String> {
     let content_type = response.header("Content-Type").unwrap_or("");
-    if !content_type.to_ascii_lowercase().starts_with("application/json") {
+    if !content_type
+        .to_ascii_lowercase()
+        .starts_with("application/json")
+    {
         return Err("Google API returned a non-JSON response".into());
     }
     let body = read_bounded(response, limit)?;
@@ -214,7 +216,8 @@ fn vault_path() -> Result<PathBuf, String> {
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
         .ok_or("HOME or XDG_CONFIG_HOME is required for the Google token vault")?;
     let directory = root.join("huntsman-dingo");
-    fs::create_dir_all(&directory).map_err(|_| "could not create private Google vault directory")?;
+    fs::create_dir_all(&directory)
+        .map_err(|_| "could not create private Google vault directory")?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -249,16 +252,18 @@ fn seal_vault(vault: &TokenVault, password: &str) -> Result<VaultEnvelope, Strin
     let rng = SystemRandom::new();
     let mut salt = [0_u8; 16];
     let mut nonce_bytes = [0_u8; 12];
-    rng.fill(&mut salt).map_err(|_| "secure random generation failed")?;
-    rng.fill(&mut nonce_bytes).map_err(|_| "secure random generation failed")?;
+    rng.fill(&mut salt)
+        .map_err(|_| "secure random generation failed")?;
+    rng.fill(&mut nonce_bytes)
+        .map_err(|_| "secure random generation failed")?;
 
     let key_bytes = derive_key(password, &salt);
     let key = UnboundKey::new(&AES_256_GCM, &key_bytes)
         .map_err(|_| "could not initialise Google vault encryption")?;
     let sealing_key = LessSafeKey::new(key);
     let nonce = Nonce::assume_unique_for_key(nonce_bytes);
-    let mut plaintext = serde_json::to_vec(vault)
-        .map_err(|_| "could not serialize Google credentials")?;
+    let mut plaintext =
+        serde_json::to_vec(vault).map_err(|_| "could not serialize Google credentials")?;
     sealing_key
         .seal_in_place_append_tag(nonce, Aad::from(VAULT_AAD), &mut plaintext)
         .map_err(|_| "could not encrypt Google credentials")?;
@@ -299,7 +304,9 @@ fn open_vault(envelope: VaultEnvelope, password: &str) -> Result<TokenVault, Str
             Aad::from(VAULT_AAD),
             &mut ciphertext,
         )
-        .map_err(|_| "Google vault authentication failed; check the passphrase or file integrity")?;
+        .map_err(
+            |_| "Google vault authentication failed; check the passphrase or file integrity",
+        )?;
     serde_json::from_slice(plaintext).map_err(|_| "decrypted Google vault data was invalid")
 }
 
@@ -334,7 +341,8 @@ fn save_vault(vault: &TokenVault, password: &str) -> Result<(), String> {
 
 fn load_vault(password: &str) -> Result<TokenVault, String> {
     let path = vault_path()?;
-    let metadata = fs::metadata(&path).map_err(|_| "Google vault not found; authorize Drive first")?;
+    let metadata =
+        fs::metadata(&path).map_err(|_| "Google vault not found; authorize Drive first")?;
     if metadata.len() > MAX_OAUTH_BODY as u64 {
         return Err("Google vault exceeds configured size limit".into());
     }
@@ -342,7 +350,9 @@ fn load_vault(password: &str) -> Result<TokenVault, String> {
     {
         use std::os::unix::fs::PermissionsExt;
         if metadata.permissions().mode() & 0o077 != 0 {
-            return Err("Google vault permissions are too broad; set the vault file to mode 0600".into());
+            return Err(
+                "Google vault permissions are too broad; set the vault file to mode 0600".into(),
+            );
         }
     }
     let mut file = File::open(path).map_err(|_| "could not open Google vault")?;
@@ -369,7 +379,10 @@ fn device_code(client_id: &str) -> Result<DeviceCodeResponse, String> {
     }
     let form = [
         ("client_id", client_id),
-        ("scope", "openid email profile https://www.googleapis.com/auth/drive.file"),
+        (
+            "scope",
+            "openid email profile https://www.googleapis.com/auth/drive.file",
+        ),
     ];
     match agent().post(DEVICE_CODE_URL).send_form(&form) {
         Ok(response) => parse_json(response, MAX_OAUTH_BODY),
@@ -412,13 +425,14 @@ fn poll_device_token(
         match agent().post(TOKEN_URL).send_form(&form) {
             Ok(response) => {
                 let token: OAuthTokenResponse = parse_json(response, MAX_OAUTH_BODY)?;
-                if token.token_type.as_deref() != Some("Bearer")
-                    || token.access_token.is_empty()
-                {
+                if token.token_type.as_deref() != Some("Bearer") || token.access_token.is_empty() {
                     return Err("Google returned an invalid token response".into());
                 }
                 let scopes = token.scope.as_deref().unwrap_or("");
-                if !scopes.split_whitespace().any(|scope| scope == DRIVE_FILE_SCOPE) {
+                if !scopes
+                    .split_whitespace()
+                    .any(|scope| scope == DRIVE_FILE_SCOPE)
+                {
                     return Err("Google consent did not grant the required drive.file scope".into());
                 }
                 if token.refresh_token.as_deref().unwrap_or("").is_empty() {
@@ -562,8 +576,8 @@ pub fn list_drive_files() -> Result<GoogleDriveSnapshot, String> {
         let body = read_bounded(response, MAX_DRIVE_BODY)?;
         raw_responses.extend_from_slice(&(body.len() as u64).to_be_bytes());
         raw_responses.extend_from_slice(&body);
-        let result: DriveListResponse = serde_json::from_slice(&body)
-            .map_err(|_| "Google Drive API returned invalid JSON")?;
+        let result: DriveListResponse =
+            serde_json::from_slice(&body).map_err(|_| "Google Drive API returned invalid JSON")?;
         page_count += 1;
         files.extend(result.files);
         let has_next_page = result.next_page_token.is_some();
@@ -697,7 +711,10 @@ mod tests {
 
     #[test]
     fn drive_file_scope_is_the_only_drive_data_scope() {
-        assert_eq!(DRIVE_FILE_SCOPE, "https://www.googleapis.com/auth/drive.file");
+        assert_eq!(
+            DRIVE_FILE_SCOPE,
+            "https://www.googleapis.com/auth/drive.file"
+        );
         assert!(!DRIVE_FILE_SCOPE.contains("readonly"));
         assert!(!DRIVE_FILE_SCOPE.ends_with("/drive"));
     }
@@ -752,7 +769,10 @@ mod tests {
         }"#;
         let profile: GooglePublicPerson = serde_json::from_slice(input)?;
         assert_eq!(profile.resource_name, "people/12345678901234567890");
-        assert_eq!(profile.names[0].display_name.as_deref(), Some("Example Person"));
+        assert_eq!(
+            profile.names[0].display_name.as_deref(),
+            Some("Example Person")
+        );
         assert_eq!(profile.email_addresses[0].value, "public@example.org");
         Ok(())
     }
@@ -768,11 +788,13 @@ mod tests {
         let envelope = seal_vault(&vault, "correct horse battery staple")?;
         let decrypted = open_vault(envelope, "correct horse battery staple")?;
         assert_eq!(decrypted.refresh_token, "refresh-token-secret");
-        assert!(open_vault(
-            seal_vault(&vault, "correct horse battery staple")?,
-            "incorrect password"
-        )
-        .is_err());
+        assert!(
+            open_vault(
+                seal_vault(&vault, "correct horse battery staple")?,
+                "incorrect password"
+            )
+            .is_err()
+        );
         Ok(())
     }
 }
