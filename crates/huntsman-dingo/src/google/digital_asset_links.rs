@@ -8,8 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::io::Read;
 use std::time::Duration;
 
-const API_ENDPOINT: &str =
-    "https://digitalassetlinks.googleapis.com/v1/statements:list";
+const API_ENDPOINT: &str = "https://digitalassetlinks.googleapis.com/v1/statements:list";
 const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
@@ -37,7 +36,9 @@ pub fn validate_domain(domain: &str) -> Result<(), &'static str> {
         || domain.starts_with('.')
         || domain.ends_with('.')
         || domain.contains("://")
-        || domain.bytes().any(|byte| matches!(byte, b'/' | b'?' | b'#' | b'@' | b':' | b'%' | 0x5c))
+        || domain
+            .bytes()
+            .any(|byte| matches!(byte, b'/' | b'?' | b'#' | b'@' | b':' | b'%' | 0x5c))
         || domain.parse::<std::net::IpAddr>().is_ok()
     {
         return Err("provide a DNS hostname without a scheme, path, port or IP literal");
@@ -91,10 +92,7 @@ fn request_url(domain: &str, api_key: &str) -> String {
 /// data or error messages. Redirects are disabled and the response is bounded.
 pub fn list_web_statements(domain: &str, api_key: &str) -> Result<DalResponse, String> {
     validate_domain(domain).map_err(str::to_owned)?;
-    if api_key.is_empty()
-        || api_key.len() > 512
-        || api_key.chars().any(char::is_control)
-    {
+    if api_key.is_empty() || api_key.len() > 512 || api_key.chars().any(char::is_control) {
         return Err("GOOGLE_API_KEY is missing or invalid".into());
     }
 
@@ -108,7 +106,9 @@ pub fn list_web_statements(domain: &str, api_key: &str) -> Result<DalResponse, S
     let response = match agent.get(&request_url(domain, api_key)).call() {
         Ok(response) => response,
         Err(ureq::Error::Status(status, _)) => {
-            return Err(format!("Google Digital Asset Links API returned HTTP {status}"));
+            return Err(format!(
+                "Google Digital Asset Links API returned HTTP {status}"
+            ));
         }
         Err(_) => return Err("Google Digital Asset Links request failed".into()),
     };
@@ -210,9 +210,7 @@ mod tests {
 
     #[test]
     fn parses_empty_statement_response() -> Result<(), Box<dyn std::error::Error>> {
-        let response: DalResponse = serde_json::from_slice(
-            br#"{"statements":[],"maxAge":"60s"}"#,
-        )?;
+        let response: DalResponse = serde_json::from_slice(br#"{"statements":[],"maxAge":"60s"}"#)?;
         assert!(response.statements.is_empty());
         assert_eq!(response.max_age, "60s");
         Ok(())
