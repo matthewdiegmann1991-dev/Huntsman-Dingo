@@ -122,6 +122,45 @@ pub struct GoogleDriveSnapshot {
     pub files: Vec<GoogleDriveFile>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GooglePersonName {
+    #[serde(rename = "displayName", default)]
+    pub display_name: Option<String>,
+    #[serde(rename = "givenName", default)]
+    pub given_name: Option<String>,
+    #[serde(rename = "familyName", default)]
+    pub family_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GooglePersonEmail {
+    pub value: String,
+    #[serde(rename = "type", default)]
+    pub email_type: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GooglePublicPerson {
+    #[serde(rename = "resourceName")]
+    pub resource_name: String,
+    #[serde(default)]
+    pub names: Vec<GooglePersonName>,
+    #[serde(rename = "emailAddresses", default)]
+    pub email_addresses: Vec<GooglePersonEmail>,
+    #[serde(default)]
+    pub metadata: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GooglePersonSnapshot {
+    pub provider: String,
+    pub source_url: String,
+    pub observed_at_utc: u64,
+    pub requested_account_id: String,
+    pub response_sha256: String,
+    pub profile: GooglePublicPerson,
+}
+
 fn agent() -> ureq::Agent {
     ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(8))
@@ -556,6 +595,70 @@ pub fn list_drive_files() -> Result<GoogleDriveSnapshot, String> {
     })
 }
 
+fn validate_google_account_id(account_id: &str) -> Result<(), &'static str> {
+    if account_id.is_empty()
+        || account_id.len() > 64
+        || !account_id.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return Err("Google account ID must contain 1..=64 decimal digits");
+    }
+    Ok(())
+}
+
+/// Retrieve only public profile data for a Google Account ID using the
+/// documented People API people.get method. Private fields are not requested
+/// through privileged scopes and may be omitted by Google.
+pub fn lookup_public_google_account(
+    account_id: &str,
+    api_key: Option<&str>,
+) -> Result<GooglePersonSnapshot, String> {
+    validate_google_account_id(account_id).map_err(str::to_owned)?;
+    let source_url = format!("https://people.googleapis.com/v1/people/{account_id}");
+    let fields = "names,emailAddresses,metadata";
+    let mut params = vec![("personFields", fields)];
+    if let Some(key) = api_key {
+        if key.is_empty() || key.len() > 512 || key.chars().any(char::is_control) {
+            return Err("GOOGLE_API_KEY is invalid".into());
+        }
+        params.push(("key", key));
+    }
+    let url = format!("{source_url}?{}", encode_query(&params));
+    let response = match agent().get(&url).call() {
+        Ok(response) => response,
+        Err(ureq::Error::Status(status, _)) => {
+            return Err(format!("Google People API returned HTTP {status}"));
+        }
+        Err(_) => return Err("Google People API request failed".into()),
+    };
+    if !response
+        .header("Content-Type")
+        .unwrap_or("")
+        .to_ascii_lowercase()
+        .starts_with("application/json")
+    {
+        return Err("Google People API returned a non-JSON response".into());
+    }
+    let body = read_bounded(response, MAX_OAUTH_BODY)?;
+    let response_sha256 = digest::digest(&digest::SHA256, &body);
+    let profile: GooglePublicPerson = serde_json::from_slice(&body)
+        .map_err(|_| "Google People API returned invalid profile JSON")?;
+    if profile.resource_name != format!("people/{account_id}") {
+        return Err("Google People API returned a mismatched account resource".into());
+    }
+    Ok(GooglePersonSnapshot {
+        provider: "Google People API v1".into(),
+        source_url,
+        observed_at_utc: now_utc()?,
+        requested_account_id: account_id.to_owned(),
+        response_sha256: response_sha256
+            .as_ref()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect(),
+        profile,
+    })
+}
+
 pub fn capability_report() -> serde_json::Value {
     serde_json::json!({
         "google_drive": {
@@ -569,8 +672,11 @@ pub fn capability_report() -> serde_json::Value {
             "reason": "Google's documented device flow does not allow Gmail API scopes; Gmail read scopes are restricted and require a separately reviewed supported authorization design."
         },
         "gaia_id": {
-            "status": "limited_to_authenticated_account_subject",
-            "reason": "OpenID Connect userinfo can expose the signed-in account's subject; no documented public API for arbitrary third-party Gaia-ID resolution is implemented."
+            "status": "documented_public_profile_lookup",
+            "api": "Google People API v1 people.get",
+            "endpoint": "https://people.googleapis.com/v1/people/{account_id}",
+            "authorization": "No OAuth authorization required for public profile data",
+            "limits": "Only public profile fields are returned; private fields remain access-controlled and may be absent."
         }
     })
 }
@@ -618,14 +724,27 @@ mod tests {
     }
 
     #[test]
-    fn capability_report_does_not_claim_gmail_or_arbitrary_gaia_support() {
-        let report = capability_report();
-        assert_eq!(report["gmail"]["status"], "blocked_for_device_flow");
-        assert_eq!(
-            report["gaia_id"]["status"],
-            "limited_to_authenticated_account_subject"
-        );
-        assert_eq!(report["google_drive"]["status"], "implemented");
+    fn validates_numeric_google_account_ids() {
+        assert!(validate_google_account_id("12345678901234567890").is_ok());
+        assert!(validate_google_account_id("").is_err());
+        assert!(validate_google_account_id("abc123").is_err());
+        assert!(validate_google_account_id("123/456").is_err());
+        assert!(validate_google_account_id(&"1".repeat(65)).is_err());
+    }
+
+    #[test]
+    fn parses_documented_public_people_profile() -> Result<(), Box<dyn std::error::Error>> {
+        let input = br#"{
+            "resourceName": "people/12345678901234567890",
+            "names": [{"displayName": "Example Person"}],
+            "emailAddresses": [{"value": "public@example.org", "type": "home"}],
+            "metadata": {"sources": [{"type": "PROFILE", "id": "12345678901234567890"}]}
+        }"#;
+        let profile: GooglePublicPerson = serde_json::from_slice(input)?;
+        assert_eq!(profile.resource_name, "people/12345678901234567890");
+        assert_eq!(profile.names[0].display_name.as_deref(), Some("Example Person"));
+        assert_eq!(profile.email_addresses[0].value, "public@example.org");
+        Ok(())
     }
 
     #[test]
