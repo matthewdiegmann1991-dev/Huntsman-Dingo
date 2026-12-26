@@ -211,7 +211,7 @@ fn verified_identity_stops_owned_child() -> Result<(), Box<dyn std::error::Error
         Command::new(&binary)
             .args(["serve", &port])
             .env("HUNTSMAN_STATE_DIR", &fixture.0)
-            .env_remove("HUNTSMAN_INVESTIGATIONS_DB")
+            .env("HUNTSMAN_INVESTIGATIONS_DB", fixture.0.join("investigations.sqlite3"))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
