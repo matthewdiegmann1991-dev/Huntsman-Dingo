@@ -156,3 +156,57 @@ or put them in shell history. The implementation uses the workspace's existing
 Rust HTTP dependency family and does not invoke Python, pip, Poetry or a
 Python subprocess.
 
+
+## Google account integration (user-consented)
+
+The Google integration now includes a read-only Google Drive metadata listing
+path using Google's documented **TV and Limited-Input Device OAuth** flow.
+Create an OAuth client of type **TVs and Limited Input devices**, enable the
+Google Drive API, and add your account as a test user if the consent screen is
+in testing mode. The supported scope is only
+`https://www.googleapis.com/auth/drive.file`: the app can see files it created
+or files explicitly opened/shared with it, not the user's entire Drive.
+
+Set a long passphrase using a hidden terminal prompt before authorizing. The
+refresh token is stored in an AES-256-GCM encrypted vault; the encryption key
+is derived with PBKDF2-HMAC-SHA256 (600,000 iterations). The vault directory
+and file are restricted to owner-only permissions on Unix-like systems.
+Access tokens are refreshed in memory and are not persisted.
+
+```sh
+read -rsp 'Google vault passphrase (12+ characters): ' HUNTSMAN_GOOGLE_VAULT_PASSPHRASE
+printf '\\n'
+export HUNTSMAN_GOOGLE_VAULT_PASSPHRASE
+read -rp 'Google OAuth client ID: ' GOOGLE_OAUTH_CLIENT_ID
+export GOOGLE_OAUTH_CLIENT_ID
+# Optional: only if your Google device OAuth client requires a client secret.
+# Read it with a hidden prompt; never place it in shell history.
+# read -rsp 'Google OAuth client secret: ' GOOGLE_OAUTH_CLIENT_SECRET
+# printf '\\n'
+# export GOOGLE_OAUTH_CLIENT_SECRET
+
+cargo run --locked -p huntsman-dingo -- google-drive-authorize "$GOOGLE_OAUTH_CLIENT_ID"
+cargo run --locked -p huntsman-dingo -- google-drive-list
+cargo run --locked -p huntsman-dingo -- google-capabilities
+
+unset HUNTSMAN_GOOGLE_VAULT_PASSPHRASE GOOGLE_OAUTH_CLIENT_ID GOOGLE_OAUTH_CLIENT_SECRET
+```
+
+The Drive listing is capped at 5 pages / 500 files, excludes trashed files,
+returns metadata only, and includes the observation time, API source, granted
+scope, page count, truncation indicator and SHA-256 digest of the response
+bodies. It does not download file content.
+
+**Gmail:** not implemented through this device flow. Google's documented
+device flow does not permit Gmail API scopes; Gmail read scopes are restricted
+and require a separate authorization, policy and verification assessment.
+
+**Gaia ID:** no arbitrary third-party Gaia-ID resolver is implemented. The
+OIDC userinfo response may identify only the account that explicitly
+authorized this client; that `sub` value is an OIDC subject, not a public
+lookup service.
+
+The integration uses no Python, pip, Poetry, GHunt cookies or undocumented
+Google endpoints. Google OAuth and Drive API access remains subject to the
+user's consent, Google Cloud configuration, API enablement and applicable
+Google policies.
