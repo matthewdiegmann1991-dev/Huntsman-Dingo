@@ -103,8 +103,22 @@ lock_mutation() {
   local lock="$STATE/.service-mutation.lock" helper token
   # Initialise state only for commands that acquire the mutation lock.
   # Explicit checks are required because callers use conditional execution.
+  [[ "$STATE" == /* && ! -L "$STATE" ]] || {
+    echo "INVALID_SERVICE_STATE: $STATE" >&2
+    return 1
+  }
   mkdir -p "$STATE" || return 1
+  [[ -d "$STATE" && ! -L "$STATE" ]] || {
+    echo "INVALID_SERVICE_STATE: $STATE" >&2
+    return 1
+  }
   chmod 700 "$STATE" || return 1
+  export HUNTSMAN_STATE_DIR="$STATE"
+  export HUNTSMAN_INVESTIGATIONS_DB="${HUNTSMAN_INVESTIGATIONS_DB:-$STATE/investigations.sqlite3}"
+  [[ "$HUNTSMAN_INVESTIGATIONS_DB" == /* ]] || {
+    echo "INVALID_INVESTIGATIONS_DB: absolute path required" >&2
+    return 1
+  }
   if ! mkdir -- "$lock" 2>/dev/null; then
     echo "SERVICE_LOCKED: $lock (use lock-status to inspect; do not clear an unverified lock)" >&2
     return 1
