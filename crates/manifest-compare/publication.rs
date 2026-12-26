@@ -23,7 +23,9 @@ impl NoReplaceFile {
             .filter(|path| !path.as_os_str().is_empty())
             .unwrap_or(Path::new("."));
         if !parent.is_dir() {
-            return Err(io::Error::other("publication parent directory does not exist"));
+            return Err(io::Error::other(
+                "publication parent directory does not exist",
+            ));
         }
 
         let name = destination
@@ -39,12 +41,13 @@ impl NoReplaceFile {
             temporary_name.push(name);
             temporary_name.push(format!(".{}.{}.{}.tmp", std::process::id(), nonce, attempt));
             let path = parent.join(temporary_name);
-            match OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&path)
-            {
-                Ok(file) => return Ok(Self { path, file: Some(file) }),
+            match OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(file) => {
+                    return Ok(Self {
+                        path,
+                        file: Some(file),
+                    });
+                }
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
                 Err(error) => return Err(error),
             }
