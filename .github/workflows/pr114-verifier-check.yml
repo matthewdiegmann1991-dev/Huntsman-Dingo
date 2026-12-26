@@ -11,7 +11,7 @@ permissions:
 jobs:
   verifier:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - name: Fetch exact workflow revision and pinned PR source
         shell: bash
@@ -85,3 +85,57 @@ jobs:
           test "$rc" -eq 2
           grep -q $'BLOCKED\tWORKTREE_DISCOVERY\t' "$OUT"/pr114-native-*/results.tsv
           printf 'NEGATIVE_CONTROLS_PASS\n'
+      - name: Verify automatic discovery and ambiguity rejection
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          fake_home="$RUNNER_TEMP/pr114-fake-home"
+          mkdir "$fake_home"
+          git worktree add --detach "$fake_home/Huntsman-Dingo-pr114-device-first" 1ad8415f3d5dd059de534302a46eae89b036a707
+          export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+          export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
+          unset WT
+          export HOME="$fake_home" OUT="$RUNNER_TEMP/pr114-discovery"
+          rc=0
+          bash scripts/pr114-native-verification.sh || rc=$?
+          test "$rc" -eq 2
+          grep -q $'PASS\tWORKTREE_DISCOVERY\t' "$OUT"/pr114-native-*/results.tsv
+          grep -q $'BLOCKED\tNATIVE_ANDROID\t' "$OUT"/pr114-native-*/results.tsv
+          git worktree add --detach "$fake_home/Huntsman-Dingo-pr114-device-second" 1ad8415f3d5dd059de534302a46eae89b036a707
+          export OUT="$RUNNER_TEMP/pr114-ambiguity"
+          rc=0
+          bash scripts/pr114-native-verification.sh || rc=$?
+          test "$rc" -eq 2
+          grep -q '2 matching worktrees' "$OUT"/pr114-native-*/results.tsv
+          printf 'AUTOMATIC_DISCOVERY_AND_AMBIGUITY_PASS\n'
+      - name: Android AArch64 cross-build and 16 KiB ELF alignment (not native execution)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          rustup target add aarch64-linux-android
+          ndk="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
+          linker="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android35-clang"
+          if [[ ! -x "$linker" ]]; then
+            sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+            test -n "$sdk"
+            linker="$(find "$sdk/ndk" -name aarch64-linux-android35-clang -print | sort -V | tail -n1)"
+          fi
+          test -x "$linker"
+          readelf="$(dirname "$linker")/llvm-readelf"
+          test -x "$readelf"
+          cd "$RUNNER_TEMP/pr114-test"
+          rustc --edition=2024 -D warnings --target aarch64-linux-android -C "linker=$linker" -C link-arg=-Wl,-z,max-page-size=16384 runner.rs -o runner-android
+          rustc --edition=2024 -D warnings --test --target aarch64-linux-android -C "linker=$linker" -C link-arg=-Wl,-z,max-page-size=16384 publication_probe.rs -o publication-probe-android
+          for binary in runner-android publication-probe-android; do
+            "$readelf" -h "$binary" | tee "$binary.header"
+            grep -Eq 'Machine:[[:space:]]+AArch64' "$binary.header"
+            "$readelf" -lW "$binary" | tee "$binary.segments"
+            python3 - "$binary.segments" <<'PY'
+          import pathlib, sys
+          rows = [r.split() for r in pathlib.Path(sys.argv[1]).read_text().splitlines() if r.strip().startswith("LOAD ")]
+          assert rows, "missing ELF LOAD segments"
+          assert all(int(r[-1], 16) >= 16384 for r in rows), rows
+          print("ELF_AARCH64_16K_ALIGNMENT_PASS")
+          PY
+          done
+          printf 'ANDROID_CROSS_BUILD_PASS_NOT_NATIVE_EXECUTION\n'
