@@ -127,3 +127,29 @@ reads at most the 100 most recent titles; it does not modify the database.
 Leave the environment variable unset to run without this opt-in store. Use the
 literal loopback URL shown above; other hostnames are not accepted by the
 investigation endpoint. Do not use this preview to store sensitive records.
+
+## Rust-native Google Digital Asset Links lookup
+
+The workspace includes a bounded Rust client for Google's documented public
+[Digital Asset Links API](https://developers.google.com/digital-asset-links/reference/rest/v1/statements/list).
+It lists public website statements for the
+`delegate_permission/common.handle_all_urls` relation. It is a limited,
+public-asset integration—not a full GHunt port and not a Google-account
+reconnaissance or authentication implementation.
+
+Enable the Digital Asset Links API in a Google Cloud project and supply its
+API key through the environment. The key is not accepted as a command-line
+argument and is not printed in errors or output:
+
+```sh
+export GOOGLE_API_KEY='[your Google API key]'
+cargo run --locked -p huntsman-dingo -- google-dal-list example.com
+```
+
+The client enforces DNS-hostname input, HTTPS to Google's API, disabled
+redirects, connection/read timeouts and a 1 MiB response limit. It does not
+follow redirects or access private Google account data. Do not commit API keys
+or put them in shell history. The implementation uses the workspace's existing
+Rust HTTP dependency family and does not invoke Python, pip, Poetry or a
+Python subprocess.
+
