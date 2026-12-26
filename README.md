@@ -175,14 +175,14 @@ Access tokens are refreshed in memory and are not persisted.
 
 ```sh
 read -rsp 'Google vault passphrase (12+ characters): ' HUNTSMAN_GOOGLE_VAULT_PASSPHRASE
-printf '\\n'
+printf '\n'
 export HUNTSMAN_GOOGLE_VAULT_PASSPHRASE
 read -rp 'Google OAuth client ID: ' GOOGLE_OAUTH_CLIENT_ID
 export GOOGLE_OAUTH_CLIENT_ID
 # Optional: only if your Google device OAuth client requires a client secret.
 # Read it with a hidden prompt; never place it in shell history.
 # read -rsp 'Google OAuth client secret: ' GOOGLE_OAUTH_CLIENT_SECRET
-# printf '\\n'
+# printf '\n'
 # export GOOGLE_OAUTH_CLIENT_SECRET
 
 cargo run --locked -p huntsman-dingo -- google-drive-authorize "$GOOGLE_OAUTH_CLIENT_ID"
