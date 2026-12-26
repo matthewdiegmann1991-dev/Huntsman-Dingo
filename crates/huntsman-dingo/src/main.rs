@@ -244,6 +244,9 @@ fn create_investigation_http(
     let Ok(input) = serde_json::from_slice::<Input>(&bytes) else {
         return bad(s);
     };
+    if !investigations::title_is_valid(input.title.trim()) {
+        return bad(s);
+    }
     match investigations::create(&input.title) {
         Ok(id) => send(
             s,
