@@ -24,11 +24,7 @@ pub(crate) fn with_db<T>(
     with_path(Path::new(&value), write, action)
 }
 
-fn with_path<T>(
-    path: &Path,
-    write: bool,
-    action: impl FnOnce(&Connection) -> rusqlite::Result<T>,
-) -> io::Result<T> {
+fn validate_parent(path: &Path) -> io::Result<()> {
     let parent = path
         .parent()
         .filter(|_| path.is_absolute() && path.file_name().is_some())
@@ -46,6 +42,15 @@ fn with_path<T>(
             ));
         }
     }
+    Ok(())
+}
+
+fn with_path<T>(
+    path: &Path,
+    write: bool,
+    action: impl FnOnce(&Connection) -> rusqlite::Result<T>,
+) -> io::Result<T> {
+    validate_parent(path)?;
     match fs::symlink_metadata(path) {
         Ok(meta) if !meta.is_file() => {
             return Err(io::Error::other("database must be a regular file"));
@@ -117,14 +122,27 @@ pub(crate) fn create(input: &str) -> io::Result<i64> {
     with_db(true, |connection| insert(connection, title))
 }
 
-pub(crate) fn list_json() -> io::Result<Option<String>> {
-    if env::var_os("HUNTSMAN_INVESTIGATIONS_DB").is_none() {
-        return Ok(None);
+fn list_at_path(path: &Path) -> io::Result<String> {
+    validate_parent(path)?;
+    match fs::symlink_metadata(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok("[]".to_owned());
+        }
+        Err(error) => return Err(error),
+        Ok(meta) if !meta.is_file() => {
+            return Err(io::Error::other("database must be a regular file"));
+        }
+        Ok(_) => (),
     }
-    let rows = with_db(false, recent)?;
-    serde_json::to_string(&rows)
-        .map(Some)
-        .map_err(io::Error::other)
+    let rows = with_path(path, false, recent)?;
+    serde_json::to_string(&rows).map_err(io::Error::other)
+}
+
+pub(crate) fn list_json() -> io::Result<Option<String>> {
+    let Some(path) = env::var_os("HUNTSMAN_INVESTIGATIONS_DB") else {
+        return Ok(None);
+    };
+    list_at_path(Path::new(&path)).map(Some)
 }
 
 #[cfg(test)]
@@ -180,6 +198,27 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].id, id);
         assert_eq!(rows[0].title, boundary);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn missing_database_lists_empty_without_creating_a_file()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use std::{os::unix::fs::DirBuilderExt, time::SystemTime};
+
+        let nonce = SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos();
+        let dir = env::temp_dir().join(format!("dingo-empty-{}-{nonce}", std::process::id()));
+        fs::DirBuilder::new().mode(0o700).create(&dir)?;
+        let path = dir.join("cases.sqlite3");
+        assert_eq!(list_at_path(&path)?, "[]");
+        assert!(!path.exists());
+        let id = with_path(&path, true, |db| insert(db, "Fixture"))?;
+        assert_eq!(id, 1);
+        assert!(list_at_path(&path)?.contains("Fixture"));
+        fs::remove_dir_all(dir)?;
         Ok(())
     }
 

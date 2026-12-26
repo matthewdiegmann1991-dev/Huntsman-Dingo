@@ -24,7 +24,10 @@ impl Fixture {
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));
             match fs::create_dir(&path) {
-                Ok(()) => return Ok(Self(path, AtomicBool::new(false))),
+                Ok(()) => {
+                    fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
+                    return Ok(Self(path, AtomicBool::new(false)));
+                }
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
                 Err(e) => return Err(e),
             }
@@ -211,7 +214,10 @@ fn verified_identity_stops_owned_child() -> Result<(), Box<dyn std::error::Error
         Command::new(&binary)
             .args(["serve", &port])
             .env("HUNTSMAN_STATE_DIR", &fixture.0)
-            .env_remove("HUNTSMAN_INVESTIGATIONS_DB")
+            .env(
+                "HUNTSMAN_INVESTIGATIONS_DB",
+                fixture.0.join("investigations.sqlite3"),
+            )
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
