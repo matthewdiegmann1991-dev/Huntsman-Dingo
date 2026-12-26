@@ -307,7 +307,8 @@ fn open_vault(envelope: VaultEnvelope, password: &str) -> Result<TokenVault, Str
         .map_err(
             |_| "Google vault authentication failed; check the passphrase or file integrity",
         )?;
-    serde_json::from_slice(plaintext).map_err(|_| "decrypted Google vault data was invalid".to_string())
+    serde_json::from_slice(plaintext)
+        .map_err(|_| "decrypted Google vault data was invalid".to_string())
 }
 
 fn save_vault(vault: &TokenVault, password: &str) -> Result<(), String> {
