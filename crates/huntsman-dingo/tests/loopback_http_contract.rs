@@ -165,9 +165,9 @@ fn local_case_cli_http_and_restart_persistence() -> Result<(), Box<dyn Error>> {
 
     let (server, addr) = start()?;
     let empty = case_request(addr)?;
-    assert!(empty.starts_with("HTTP/1.1 200 OK\\r\\n"));
+    assert!(empty.starts_with("HTTP/1.1 200 OK\r\n"));
     let body = empty
-        .split_once("\\r\\n\\r\\n")
+        .split_once("\r\n\r\n")
         .ok_or("missing empty investigation response body")?
         .1;
     assert_eq!(
