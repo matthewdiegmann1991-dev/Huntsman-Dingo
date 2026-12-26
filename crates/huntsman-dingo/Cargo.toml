@@ -12,7 +12,7 @@ android-cross-sqlite = ["rusqlite/bundled"]
 rusqlite = "0.32"
 serde = { workspace = true }
 serde_json = { workspace = true, features = ["raw_value"] }
-ureq = "2.12"
+ureq = { version = "2.10", default-features = false, features = ["tls", "json"] }
 
 [lints]
 workspace = true
