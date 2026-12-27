@@ -28,7 +28,7 @@ for provenance; review any unique behavior before selectively incorporating it.
 
 The optional `scripts/first-install-termux.sh` prepares missing Termux packages
 and delegates repository integrity, fast-forward-only updates, build, installation,
-and verification to the maintained `scripts/bootstrap-termux.sh`. It does not
+and verification to an integrity-checked, pinned version of `scripts/bootstrap-termux.sh`. It does not
 replace the canonical bootstrap or overwrite local changes.
 
 After cloning the repository, run:
@@ -52,7 +52,7 @@ The workspace verification command is `cargo run --locked -p xtask -- gate full`
 
 ## Android Termux (unrooted)
 
-Install the build and runtime prerequisites using `pkg install git rust clang pkg-config libsqlite curl coreutils procps util-linux` if absent. No root access is required. The installer checks the compiler, SQLite development metadata, HTTP client, and service-manager utilities before building. After the GitHub `main` branch has been published and verified:
+Install the build and runtime prerequisites using `pkg install git rust clang pkg-config libsqlite curl coreutils procps util-linux make llvm diffutils gawk grep sed` if absent. No root access is required. The installer checks the compiler, SQLite development metadata, HTTP client, and service-manager utilities before building. After the GitHub `main` branch has been published and verified:
 
 ```sh
 git clone https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo.git

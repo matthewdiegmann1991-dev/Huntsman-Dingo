@@ -8,9 +8,9 @@ fail() { printf 'BLOCKED: %s\n' "$*" >&2; exit 77; }
 [[ "$(uname -m)" == aarch64 && "${PREFIX:-}" == /data/data/com.termux/files/usr && "$EUID" != 0 ]] ||
   fail 'Unrooted Android AArch64 Termux required'
 command -v pkg >/dev/null || fail 'Termux package manager missing'
-pkg install -y git rust clang pkg-config libsqlite curl coreutils procps util-linux make llvm ||
+pkg install -y git rust clang pkg-config libsqlite curl coreutils procps util-linux make llvm diffutils gawk grep sed ||
   fail 'Termux package installation failed'
-for tool in git bash cargo rustc clang pkg-config curl sha256sum mktemp flock getprop llvm-readelf; do
+for tool in git bash cargo rustc clang pkg-config curl sha256sum mktemp flock getprop llvm-readelf make ps setsid nohup install cmp awk grep sed; do
   command -v "$tool" >/dev/null || fail "Missing prerequisite: $tool"
 done
 pkg-config --exists sqlite3 || fail 'SQLite development files unavailable'

@@ -74,9 +74,15 @@ run_prereqs() {
   local mode="$1"
   PREREQ_LOG="$prereq_log" PREREQ_MODE="$mode" bash -Eeuo pipefail -c '
     fail() { printf "BLOCKED: %s\\n" "$*" >&2; exit 77; }
-    pkg() { printf "%s\\n" "$*" >> "$PREREQ_LOG"; [[ "$PREREQ_MODE" == success ]]; }
-    command() { [[ "$PREREQ_MODE" == ready || "$2" == pkg ]]; }
-    pkg-config() { return 0; }
+    pkg() { printf "%s\\n" "$*" >> "$PREREQ_LOG"; [[ "$PREREQ_MODE" != failure ]]; }
+    command() {
+      case "$PREREQ_MODE" in
+        ready|sqlite) return 0 ;;
+        missing_cmp) [[ "$2" != cmp ]] ;;
+        *) [[ "$2" == pkg ]] ;;
+      esac
+    }
+    pkg-config() { [[ "$PREREQ_MODE" != sqlite ]]; }
     eval "$1"
   ' fixture "$prereq_block"
 }
@@ -93,4 +99,13 @@ grep -Fq 'Unable to install Termux build prerequisites' "$tmp/prereq.out" ||
 run_prereqs success
 [[ "$(wc -l < "$prereq_log")" -eq 1 ]] ||
   { echo 'FAIL: successful prerequisite setup not invoked exactly once'; exit 1; }
+for mode in missing_cmp sqlite; do
+  : > "$prereq_log"
+  run_prereqs "$mode"
+  [[ "$(wc -l < "$prereq_log")" -eq 1 ]]
+  grep -Eq '(^| )diffutils( |$)' "$prereq_log"
+  grep -Eq '(^| )libsqlite( |$)' "$prereq_log"
+done
+first="$(dirname "$bootstrap")/first-install-termux.sh"
+[[ "$(sed -n 's/^ *pkg install -y //p' "$bootstrap")" == "$(sed -n 's/^ *pkg install -y //p' "$first")" ]]
 echo 'BOOTSTRAP_PREREQUISITE_FIXTURE_PASS'
