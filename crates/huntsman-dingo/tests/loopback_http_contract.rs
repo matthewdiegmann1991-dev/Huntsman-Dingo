@@ -437,7 +437,10 @@ mod endurance {
         if server.0.wait()?.signal() != Some(9) {
             return Err("child termination did not match the requested kill".into());
         }
-        require_refusal(TcpStream::connect_timeout(&addr, Duration::from_millis(500)))?;
+        require_refusal(TcpStream::connect_timeout(
+            &addr,
+            Duration::from_millis(500),
+        ))?;
         println!("CHILD_REAPED pid={pid} signal=9 listener=refused");
         println!(
             "CANDIDATE_LOOPBACK_PASS slots={slots} requests={requests} failures=0 missed_slots=0 elapsed_ms={elapsed} peak_hwm_kib={peak}"
