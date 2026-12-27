@@ -517,9 +517,8 @@ mod tests {
              INSERT INTO hd_incident_v1(investigation,provider,incident,observation)
              SELECT 1,'example','repeat','{}' FROM n;",
         )?;
-        let read = || {
-            persisted_incident_graph(&db, 1, None, None)?.ok_or(rusqlite::Error::InvalidQuery)
-        };
+        let read =
+            || persisted_incident_graph(&db, 1, None, None)?.ok_or(rusqlite::Error::InvalidQuery);
         assert!(!read()?.truncated);
         db.execute(
             "INSERT INTO hd_incident_v1 VALUES(0,1,'example','older','{}')",
