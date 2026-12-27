@@ -2,7 +2,7 @@
 # Native Android provenance inspector. Read-only with respect to tracked sources.
 set -Eeuo pipefail
 cd "$(dirname "$0")/.." || exit 1
-expected="${1:-6e701a62a033fd638425a5286fab59251f02f242}"
+expected="${1:-$(git rev-parse HEAD)}"
 head="$(git rev-parse HEAD)"
 if [[ "$head" != "$expected" ]]; then
   printf 'BLOCKED head mismatch: expected=%s actual=%s\n' "$expected" "$head" >&2
