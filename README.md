@@ -64,13 +64,15 @@ cargo run --locked -p huntsman-dingo -- status
 
 The offline test requires dependencies already cached locally; omit `--offline` on the first dependency fetch. Native acceptance is performed on physical Android AArch64 Termux, not Windows.
 
-The workspace has one root `Cargo.lock` and shared dependency declarations. Release builds use a moderate optimization level and four codegen units to balance Termux build time, memory use, and runtime performance. The web services bind to loopback by default on separate ports: HUNTSMAN-Dingo on `8080`, Manifest Compare on `18866`, and HSE Node on `18867`. Start the main mobile dashboard with:
+The workspace has one root `Cargo.lock` and shared dependency declarations. Release builds use a moderate optimization level and four codegen units to balance Termux build time, memory use, and runtime performance. The web services bind to loopback by default on separate ports: service-managed HUNTSMAN-Dingo on `8080` (bare `huntsman-dingo serve` defaults to `18865`), Manifest Compare on `18866`, and HSE Node on `18867`. Start the main mobile dashboard with:
 
 ```sh
 $HOME/.local/bin/huntsman-service start
 ```
 
-Open `http://127.0.0.1:8080/` in the Android browser. Stop it with `$HOME/.local/bin/huntsman-service stop`. For an optional full local stack, start all four services with `$HOME/.local/bin/huntsman-service stack start`, inspect them with `stack status`, and stop them with `stack stop`. Starting only the main dashboard is the lower-memory default; stack commands preserve separate processes and loopback-only bindings.
+Open `http://127.0.0.1:8080/` in the Android browser. Stop it with `$HOME/.local/bin/huntsman-service stop`. For an optional full local stack, start the three managed services with `$HOME/.local/bin/huntsman-service stack start`, inspect them with `stack status`, and stop them with `stack stop`. Starting only the main dashboard is the lower-memory default; the stack runs separate processes. Staywatch is an optional external service detected on port `8765`. The separate `dingo_ui` diagnostic console defaults to `18868`.
+
+Local hosting does not guarantee offline operation. `ip-inspect` is offline. `resolve` uses the system resolver. HSE Node can contact Google DNS and the requested destination during network checks. Keep its default loopback binding.
 
 ## Provenance and limitations
 
@@ -101,16 +103,13 @@ not proof that the installed files are aligned. If custom `RUSTFLAGS` or
 `CARGO_ENCODED_RUSTFLAGS` replace the target configuration, preserve the
 alignment flag and rely on the native readelf check for the actual result.
 
-### Local investigation titles (opt-in)
+### Local investigations and incident records
 
-Use a private directory outside the checkout. This keeps the dashboard read-only:
-create a title through the CLI, then display persisted titles in the browser. No
-people, accounts or remote services are searched. The existing /api/graph
-endpoint now derives bounded organisation/service/report relationships from
-persisted incident observations when the opt-in investigation database is
-configured. It does not index owned-account or owned-domain identifiers.
-Synthetic graph fixtures remain available only through explicit opt-in.
-GitHub CI verifies the Rust implementation, not physical Android Chrome use.
+`huntsman-service start` defaults to `$HOME/.local/state/huntsman-dingo/investigations.sqlite3` unless the state directory or database path is overridden. Direct CLI use requires `HUNTSMAN_INVESTIGATIONS_DB` for persistence. Use an absolute path in a private directory outside the checkout.
+
+The dashboard can create investigations and import incident observations. The graph considers the newest 256 observations in the selected case and indicates truncation when older rows or excess nodes or edges are omitted. The incident JSON download covers the latest 50 observations **across all cases**, regardless of the selected graph or category filter. Keep original files separately.
+
+To check persistence in a disposable database:
 
 ```bash
 umask 077
@@ -123,7 +122,7 @@ export HUNTSMAN_INVESTIGATIONS_DB="$db_dir/cases.sqlite3"
 Open http://127.0.0.1:8080 in Chrome and confirm that Investigations shows the
 fixture. Stop the server with Ctrl+C and rerun only the last command with the
 same database path. Confirm the title reappears, and only once. The dashboard
-reads at most the 100 most recent titles; it does not modify the database.
-Leave the environment variable unset to run without this opt-in store. Use the
+reads at most the 100 most recent titles.
+Leave the variable unset when running the binary directly to disable the store. Use the
 literal loopback URL shown above; other hostnames are not accepted by the
 investigation endpoint. Do not use this preview to store sensitive records.
