@@ -5,6 +5,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  issues: write
 concurrency:
   group: daily-verification
   cancel-in-progress: false
@@ -46,6 +47,24 @@ jobs:
           printf 'GATE_EXIT_CODE=%s\n' "$rc" | tee -a verification/provenance.txt
           tail -n 100 verification/gate.log
           exit "$rc"
+      - name: Open or update failure issue
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          HEAD_SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          title="Automated daily verification failure"
+          body="$(printf 'Daily verification failed.\n\nRun: %s\nCommit: %s\n\nInspect the retained daily-gate-evidence artifact before attempting a repair.\n' "$RUN_URL" "$HEAD_SHA")"
+          existing="$(gh issue list --state open --search "$title in:title" --json number,title --jq '.[] | select(.title == "Automated daily verification failure") | .number' | head -n 1)"
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body "$body"
+          else
+            gh issue create --title "$title" --body "$body"
+          fi
       - name: Retain evidence
         if: always()
         uses: actions/upload-artifact@v4
