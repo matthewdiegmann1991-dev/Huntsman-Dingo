@@ -1,13 +1,13 @@
 #![forbid(unsafe_code)]
 
+use super::publication::NoReplaceFile;
 use ring::digest::{Context, SHA256};
 use serde_json::json;
+
 use std::{
-    fs::{self, OpenOptions},
     io::{self, BufRead, BufReader, Read, Write},
     path::Path,
     process::{Child, Command, Stdio},
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 struct ChildGuard {
@@ -344,31 +344,8 @@ fn parse_commit_diff(
 /// Lossless bounded-memory NDJSON stream of path events from refs, HEAD and reflogs.
 /// A deletion event is not, by itself, evidence of unexplained loss or intent.
 pub fn reconstruct(repo: &Path, destination: &Path) -> io::Result<(u64, u64)> {
-    let parent = destination
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    if !parent.is_dir() {
-        return Err(io::Error::other("history output parent does not exist"));
-    }
-    let name = destination
-        .file_name()
-        .ok_or_else(|| io::Error::other("history output has no filename"))?;
-    let nonce = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(io::Error::other)?
-        .as_nanos();
-    let temp = parent.join(format!(
-        ".{}.{}.{}.tmp",
-        name.to_string_lossy(),
-        std::process::id(),
-        nonce
-    ));
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temp)?;
-    let result = (|| -> io::Result<(u64, u64)> {
+    let mut output = NoReplaceFile::create(destination)?;
+    let counts = (|| -> io::Result<(u64, u64)> {
         let mut commits_child = git_child(
             repo,
             &[
@@ -421,7 +398,12 @@ pub fn reconstruct(repo: &Path, destination: &Path) -> io::Result<(u64, u64)> {
             }
             event_count = event_count
                 .checked_add(parse_commit_diff(
-                    repo, commit, tree_oid, &parents, &mut file, &mut blobs,
+                    repo,
+                    commit,
+                    tree_oid,
+                    &parents,
+                    output.file_mut()?,
+                    &mut blobs,
                 )?)
                 .ok_or_else(|| io::Error::other("history event count overflow"))?;
             commit_count = commit_count
@@ -431,13 +413,8 @@ pub fn reconstruct(repo: &Path, destination: &Path) -> io::Result<(u64, u64)> {
         drop(commits);
         commits_child.wait("git log")?;
         blobs.finish()?;
-        file.sync_all()?;
-        fs::hard_link(&temp, destination)?;
-        fs::remove_file(&temp)?;
         Ok((commit_count, event_count))
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&temp);
-    }
-    result
+    })()?;
+    output.publish(destination)?;
+    Ok(counts)
 }
