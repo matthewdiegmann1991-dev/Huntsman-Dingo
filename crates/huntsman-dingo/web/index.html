@@ -209,6 +209,7 @@
           <h2>Entity relationships</h2>
           <label>Investigation <select id="graph-case"><option value="">Select an investigation</option></select></label>
           <button id="graph-load" type="button">Load relationships</button>
+          <button id="graph-export" type="button" disabled>Export selected graph as JSON</button>
           <p id="graph-status" role="status">Select an investigation to load persisted relationships.</p>
           <ul id="graph-nodes"></ul>
           <ul id="graph-edges"></ul>
@@ -376,7 +377,10 @@
     }
 
     let graphRevision = 0;
+    let loadedGraph = null;
     function clearGraph() {
+      loadedGraph = null;
+      document.getElementById('graph-export').disabled = true;
       graphRevision++;
       document.getElementById('graph-nodes').replaceChildren();
       document.getElementById('graph-edges').replaceChildren();
@@ -456,6 +460,8 @@
           item.textContent = `${edge.source} → ${edge.relation} → ${edge.target} · Source: ${edge.source_origin}`;
           edges.append(item);
         }
+        loadedGraph = graph;
+        document.getElementById('graph-export').disabled = false;
         status.textContent = `${nodes.children.length} entities, ${edges.children.length} relationships${graph.truncated ? ' (truncated)' : ''}`;
       } catch (error) {
         if (revision === graphRevision) status.textContent = error.message || 'Graph unavailable';
@@ -464,6 +470,20 @@
       }
     }
     document.getElementById('graph-load').onclick = refreshGraph;
+    document.getElementById('graph-export').onclick = () => {
+      const id = document.getElementById('graph-case').value;
+      if (!loadedGraph || String(loadedGraph.investigation_id) !== id ||
+          !/^[1-9][0-9]*$/.test(id)) return;
+      const blob = new Blob([JSON.stringify(loadedGraph, null, 2) + '\n'], {type: 'application/json'});
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `huntsman-graph-case-${id}.json`;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    };
 
     document.getElementById('case-create').onclick = async () => {
       const title = document.getElementById('case-title');
