@@ -60,13 +60,19 @@ elif [[ $* == *--no-run* ]]; then
 elif [[ $* == *--ignored* ]]; then
  if [[ $FAULT == fail ]]; then exit 101; fi
  if [[ $FAULT == short ]]; then exit 0; fi
- for ((n=0;n<600;n++)); do echo "slot=$n requests=$((2*n+2)) rss_kib=3500 hwm_kib=5000"; done
+ identity=$(stat -Lc '%d:%i' "$dir/huntsman-dingo")
+ if [[ $FAULT == mismatch ]]; then identity=0:1; fi
+ echo "CHILD_BOUND pid=100 executable=$identity"
+ for ((n=0;n<600;n++)); do
+   echo "slot=$n requests=$((2*n+2)) rss_kib=3500 hwm_kib=5000 completed_us=$((1000000*n+42))"
+ done
+ if [[ $FAULT != orphan ]]; then echo 'CHILD_REAPED pid=100 signal=9 listener=refused'; fi
  echo 'CANDIDATE_LOOPBACK_PASS slots=600 requests=1200 failures=0 missed_slots=0 elapsed_ms=600000 peak_hwm_kib=5010'
  echo 'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 600.01s'
 fi
 SH
 chmod +x "$base/bin"/*
-for spec in valid:0 missing:2 elf:1 smoke:8 mutate:1 dirty:1 changed:1 short:1 fail:101; do
+for spec in valid:0 missing:2 elf:1 smoke:8 mutate:1 dirty:1 changed:1 short:1 mismatch:1 orphan:1 fail:101; do
  FAULT=${spec%:*}
  expected=${spec#*:}
  export FAULT

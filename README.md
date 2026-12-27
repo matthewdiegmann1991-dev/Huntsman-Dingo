@@ -160,3 +160,19 @@ The Linux release gate runs `cargo run --locked -p xtask -- gate full`, then
 Chrome and Node are host test tools only. On Android Chrome, select two cases
 quickly, verify the last selection and compare two consecutive exports with that
 case. Production installation and device browser acceptance remain separate.
+
+### Endurance evidence
+
+The runner records the preflight executable's device and inode and checks
+`/proc/<pid>/exe` at readiness, in each measurement slot and before shutdown.
+Each slot records microseconds since the measurement start. The summary's
+`max_slot_offset_us` measures the latest completion relative to its scheduled
+slot start, including both requests and the memory check. It must be below
+1,000,000. A successful shutdown requires reaping the same child after the
+requested kill and receiving a connection refusal on the former listener.
+Inaccessible process metadata or an inconclusive probe blocks acceptance.
+
+The stricter log validator requires the binding, timing and shutdown records.
+Earlier logs remain historical evidence but cannot satisfy this gate. Host CI
+uses a separate two-slot release test, including a wrong-identity rejection.
+It cannot produce a native acceptance receipt.

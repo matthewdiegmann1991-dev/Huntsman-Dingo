@@ -8,7 +8,7 @@ name=endurance::native_candidate_endurance_600s
 work=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
 validate() {
-    awk -v testname="$name" '
+    awk -v testname="$name" -v total="${2:-600}" -v expected="${3:-}" '
     function reject(msg) {print "Invalid evidence at line " NR ": " msg > "/dev/stderr"; bad=1; exit 1}
     function number(field,key, value) {
         if (index(field,key "=")!=1) reject(key)
@@ -21,20 +21,36 @@ validate() {
         prefix="test " testname " ... "
         if (index($0,prefix)==1) $0=substr($0,length(prefix)+1)
     }
+    /^CHILD_BOUND/ {
+        if (bound || n || done || NF!=3 || $1!="CHILD_BOUND" ||
+            $3 !~ /^executable=[0-9]+:[0-9]+$/) reject("child binding")
+        pid=number($2,"pid")
+        if (!pid || (expected!="" && $3!="executable=" expected)) reject("executable identity")
+        executable=$3
+        bound=1; next
+    }
     /^slot=/ {
-        if (done || result || n>=600 || NF!=4 || number($1,"slot")!=n ||
-            number($2,"requests")!=2*(n+1)) reject("slot or request count")
+        if (!bound || reaped || done || result || n>=total || NF!=5 ||
+            number($1,"slot")!=n || number($2,"requests")!=2*(n+1)) reject("slot or request count")
         rss=number($3,"rss_kib"); hwm=number($4,"hwm_kib")
         if (!rss || rss>hwm || hwm>131072) reject("memory")
+        elapsed=number($5,"completed_us")-n*1000000
+        if (elapsed<0 || elapsed>=1000000) reject("slot deadline")
+        if (elapsed>slowest) slowest=elapsed
         if (hwm>peak) peak=hwm
         n++; next
     }
+    /^CHILD_REAPED/ {
+        if (!bound || reaped || n!=total || NF!=4 || $1!="CHILD_REAPED" ||
+            number($2,"pid")!=pid || $3!="signal=9" || $4!="listener=refused") reject("shutdown")
+        reaped=1; next
+    }
     /^CANDIDATE_LOOPBACK_PASS/ {
-        if (done || result || n!=600 || NF!=7 || $1!="CANDIDATE_LOOPBACK_PASS" ||
-            $2!="slots=600" || $3!="requests=1200" || $4!="failures=0" ||
-            $5!="missed_slots=0") reject("summary")
+        if (!reaped || done || result || n!=total || NF!=7 || $1!="CANDIDATE_LOOPBACK_PASS" ||
+            number($2,"slots")!=total || number($3,"requests")!=2*total ||
+            $4!="failures=0" || $5!="missed_slots=0") reject("summary")
         ms=number($6,"elapsed_ms"); finalpeak=number($7,"peak_hwm_kib")
-        if (ms<600000 || finalpeak<peak || finalpeak>131072) reject("duration or peak")
+        if (ms<total*1000 || finalpeak<peak || finalpeak>131072) reject("duration or peak")
         done=1; next
     }
     /^test result:/ {
@@ -43,9 +59,16 @@ validate() {
     }
     END {
         if (bad || !result) exit 1
-        printf "slots=600 requests=1200 elapsed_ms=%d peak_hwm_kib=%d\n",ms,finalpeak
+        printf "slots=%d requests=%d elapsed_ms=%d peak_hwm_kib=%d max_slot_offset_us=%d pid=%d %s\n",total,2*total,ms,finalpeak,slowest,pid,executable
     }' "$1"
 }
+if [[ ${1:-} == --validate-host-log ]]; then
+    [[ $# == 3 && -f $2 && $3 =~ ^[0-9]+:[0-9]+$ ]] || exit 2
+    name=endurance::owned_loopback_endurance_short_contract
+    validate "$2" 2 "$3"
+    echo HOST_LOG_ONLY_VALID
+    exit 0
+fi
 if [[ ${1:-} == --validate-log ]]; then
     [[ $# == 2 && -f $2 ]] || exit 2
     validate "${2:?Specify a log file}"
@@ -121,6 +144,8 @@ if [[ -n ${HUNTSMAN_EXPECTED_BINARY_SHA256:-} ]]; then
     [[ $(cut -d ' ' -f 1 "$audit/candidate.sha256") == "$HUNTSMAN_EXPECTED_BINARY_SHA256" ]]
 fi
 stat -Lc '%d:%i %s' "$bin" > "$audit/before.identity"
+HUNTSMAN_EXPECTED_EXECUTABLE=$(stat -Lc '%d:%i' "$bin")
+export HUNTSMAN_EXPECTED_EXECUTABLE
 stage=endurance
 trap - ERR
 set +e
@@ -134,11 +159,14 @@ printf 'cargo=%s tee=%s display=%s\n' "${codes[@]}" > "$audit/exits.txt"
 if ((codes[1] || codes[2])); then exit 1; fi
 if ((codes[0])); then
     tail -n 20 "$audit/endurance.log" >&2
-    if grep -Fq 'BLOCKED:' "$audit/endurance.log"; then outcome=BLOCKED; fi
+    if grep -Fq 'BLOCKED:' "$audit/endurance.log"; then
+        outcome=BLOCKED
+        echo 'BLOCKED: runtime evidence unavailable' >&2
+    fi
     exit "${codes[0]}"
 fi
 stage=verify
-validate "$audit/endurance.log" | tee "$audit/metrics.txt"
+validate "$audit/endurance.log" 600 "$HUNTSMAN_EXPECTED_EXECUTABLE" | tee "$audit/metrics.txt"
 sha256sum -c "$audit/candidate.sha256"
 stat -Lc '%d:%i %s' "$bin" > "$audit/after.identity"
 [[ $(<"$audit/before.identity") == "$(<"$audit/after.identity")" ]]
