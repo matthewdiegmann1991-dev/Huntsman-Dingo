@@ -93,9 +93,7 @@ fn loopback_status_service_identity_and_ui() -> Result<(), Box<dyn Error>> {
 #[cfg(unix)]
 #[test]
 fn local_case_cli_http_and_restart_persistence() -> Result<(), Box<dyn Error>> {
-    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
-    use std::os::unix::process::ExitStatusExt;
-    use std::{fs, path::PathBuf, time::SystemTime};
+    use std::{fs, os::unix::fs::DirBuilderExt, path::PathBuf, time::SystemTime};
 
     struct Fixture(PathBuf);
     impl Drop for Fixture {
