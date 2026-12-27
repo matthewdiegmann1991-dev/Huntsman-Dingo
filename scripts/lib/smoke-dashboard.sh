@@ -55,6 +55,7 @@ cleanup() {
   exit "$rc"
 }
 trap cleanup EXIT
+trap 'printf "SMOKE_FAIL line=%s exit=%s\n" "$LINENO" "$?" >&2' ERR
 start_service
 reply="$(probe "$base/api/status")"
 [[ "$reply" == "$status" ]]
@@ -80,18 +81,27 @@ case_id="$(sed -n 's/.*"id":\([1-9][0-9]*\).*/\1/p' "$scratch/create.json")"
 investigations="$(probe "$base/api/investigations")"
 grep -Fq 'Huntsman Termux smoke fixture' <<< "$investigations"
 
-incident_payload='{"Name":"Huntsman Termux smoke incident","BreachDate":"2024-02-29","IsVerified":true,"DataClasses":["Names"]}'
-incident_status="$(curl --noproxy '*' --silent --show-error --output "$scratch/import.json" \
-  --write-out '%{http_code}' --max-time 3 -H "Origin: $base" \
-  -H 'Content-Type: application/json' -H "X-Huntsman-Case: $case_id" \
-  --data-binary "$incident_payload" "$base/api/incidents/hibp")"
-[[ "$incident_status" == 200 ]] || {
-  echo "Incident import failed: HTTP $incident_status" >&2
-  cat "$scratch/import.json" >&2
-  exit 6
+import_fixture() {
+  local name=$1 inserted=$2 rejected=$3 payload http
+  printf -v payload '{"Name":"%s","BreachDate":"2024-02-29","IsVerified":true,"DataClasses":["Names"]}' "$name"
+  http="$(curl --noproxy '*' --silent --show-error --output "$scratch/import.json" \
+    --write-out '%{http_code}' --max-time 3 -H "Origin: $base" \
+    -H 'Content-Type: application/json' -H "X-Huntsman-Case: $case_id" \
+    --data-binary "$payload" "$base/api/incidents/hibp")"
+  if [[ $http != 200 ]] ||
+     ! grep -Eq '"inserted":'"$inserted"'[,}]' "$scratch/import.json" ||
+     ! grep -Eq '"rejected":'"$rejected"'[,}]' "$scratch/import.json"; then
+    printf 'Import receipt mismatch HTTP=%s expected inserted=%s rejected=%s\n' "$http" "$inserted" "$rejected" >&2
+    cat "$scratch/import.json" >&2
+    exit 6
+  fi
 }
+# HTTP 200 acknowledges a batch even when every row failed validation.
+import_fixture 'Huntsman Termux smoke incident' 0 1
+echo 'INVALID_INCIDENT_REJECTION_PASS'
+import_fixture HuntsmanTermuxSmokeIncident 1 0
 graph="$(probe "$base/api/graph?investigation_id=$case_id")"
-grep -Fq 'Huntsman Termux smoke incident' <<< "$graph"
+grep -Fq 'HuntsmanTermuxSmokeIncident' <<< "$graph"
 
 stop_service
 start_service
@@ -102,9 +112,9 @@ start_service
 investigations="$(probe "$base/api/investigations")"
 grep -Fq 'Huntsman Termux smoke fixture' <<< "$investigations"
 incidents="$(probe "$base/api/incidents")"
-grep -Fq 'Huntsman Termux smoke incident' <<< "$incidents"
+grep -Fq 'HuntsmanTermuxSmokeIncident' <<< "$incidents"
 graph="$(probe "$base/api/graph?investigation_id=$case_id")"
-grep -Fq 'Huntsman Termux smoke incident' <<< "$graph"
+grep -Fq 'HuntsmanTermuxSmokeIncident' <<< "$graph"
 owns_listener || { echo 'Restarted service identity did not match its PID record' >&2; exit 6; }
 
 peak="$(LC_ALL=C awk '$1 == "VmHWM:" && $2 ~ /^[0-9]+$/ && $3 == "kB" { print $2 }' "/proc/$pid/status")" ||

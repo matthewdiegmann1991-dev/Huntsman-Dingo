@@ -49,6 +49,7 @@ jobs:
       - name: Endurance evidence and dashboard regressions
         run: |
           bash scripts/test-endurance-log.sh
+          bash scripts/test-candidate-pipeline.sh
           node scripts/test-graph-dashboard.mjs
 
       - name: Bootstrap source-status regression
