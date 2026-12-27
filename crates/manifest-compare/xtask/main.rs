@@ -29,22 +29,24 @@ fn validate_root(root: &Path) -> io::Result<()> {
 }
 
 fn main() -> io::Result<()> {
-    if !std::env::args_os().skip(1).eq(["gate", "full"]) {
+    let fixtures_only = std::env::args_os().skip(1).eq(["gate", "fixtures"]);
+    if !fixtures_only && !std::env::args_os().skip(1).eq(["gate", "full"]) {
         return Err(io::Error::other(
-            "usage: cargo run --locked -p xtask -- gate full",
+            "usage: cargo run --locked -p xtask -- gate full | <release>/xtask gate fixtures",
         ));
     }
     let root = std::env::current_dir()?;
     validate_root(&root)?;
     let target = root.join("target").join("verification");
     eprintln!("Workspace {root:?} target {target:?}");
-    let fixtures = root.join("crates/manifest-compare");
-    let input = fs::read(fixtures.join("case.json"))?;
-    let expected_html = fs::read(fixtures.join("sample.html"))?;
-    let expected_json: serde_json::Value =
-        serde_json::from_slice(&fs::read(fixtures.join("expected.json"))?)?;
-    if input.len() > 65536 {
-        return Err(io::Error::other("fixture exceeds input limit"));
+    if fixtures_only {
+        let executable = std::env::current_exe()?;
+        let directory = executable
+            .parent()
+            .ok_or_else(|| io::Error::other("missing executable directory"))?;
+        release_fixtures(&root, directory)?;
+        println!("RELEASE_FIXTURES_PASS");
+        return Ok(());
     }
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     for args in [
@@ -63,19 +65,23 @@ fn main() -> io::Result<()> {
         }
         check(&mut cmd)?;
     }
+    release_fixtures(&root, &target.join("release"))?;
+    println!("PASS workspace build gates and release fixtures. Runtime acceptance is separate.");
+    Ok(())
+}
+
+fn release_fixtures(root: &Path, directory: &Path) -> io::Result<()> {
+    let fixtures = root.join("crates/manifest-compare");
+    let input = fs::read(fixtures.join("case.json"))?;
+    let expected_html = fs::read(fixtures.join("sample.html"))?;
+    let expected_json: serde_json::Value =
+        serde_json::from_slice(&fs::read(fixtures.join("expected.json"))?)?;
+    if input.len() > 65536 {
+        return Err(io::Error::other("fixture exceeds input limit"));
+    }
+    let program = directory.join(format!("manifest-compare{}", std::env::consts::EXE_SUFFIX));
     for html in [false, true] {
-        let mut cmd = Command::new(&cargo);
-        cmd.env("CARGO_TARGET_DIR", &target);
-        cmd.args([
-            "run",
-            "--locked",
-            "--release",
-            "-p",
-            "manifest-compare",
-            "--bin",
-            "manifest-compare",
-            "--",
-        ]);
+        let mut cmd = Command::new(&program);
         if html {
             cmd.arg("--html");
         }
@@ -101,7 +107,6 @@ fn main() -> io::Result<()> {
             }
         }
     }
-    println!("PASS workspace build gates and release fixtures. Runtime acceptance is separate.");
     Ok(())
 }
 

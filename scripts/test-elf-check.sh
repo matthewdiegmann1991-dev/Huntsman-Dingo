@@ -6,7 +6,7 @@ umask 077
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 tmp="$(mktemp -d)"
 trap 'rm -rf -- "$tmp"' EXIT
-sed -n '/^check_elf() {/,/^}/p' scripts/verify-termux.sh > "$tmp/check"
+sed -n '/^check_elf() {/,/^}/p' scripts/lib/check-elf.sh > "$tmp/check"
 test -s "$tmp/check"
 source "$tmp/check"
 

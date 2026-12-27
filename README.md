@@ -127,26 +127,36 @@ Leave the variable unset when running the binary directly to disable the store. 
 literal loopback URL shown above; other hostnames are not accepted by the
 investigation endpoint. Do not use this preview to store sensitive records.
 
-## Candidate acceptance
+## End-to-end candidate acceptance
 
-Run from a clean, isolated checkout. Supply the independently recorded 40-character
-commit ID as `EXPECTED_SHA`. The verifier checks this pin before and after testing.
-It neither installs the candidate nor changes the active service.
+From a clean checkout on physical Android AArch64 Termux, set `EXPECTED_SHA` to
+the reviewed 40-character commit ID. Keep Termux foregrounded.
 
 ```bash
-cargo run --locked -p xtask -- gate full &&
-bash scripts/verify-endurance.sh "${EXPECTED_SHA:?set the reviewed commit ID}"
+bash scripts/run-native-candidate.sh --full "${EXPECTED_SHA:?set the reviewed commit ID}"
 ```
 
-Keep Termux foregrounded. The second command runs the ignored release test with an
-explicit Android AArch64 target. It checks 600 sequential slots, 1,200 measured
-requests, at least 600 seconds and a peak of at most 131,072 KiB. The initial
-readiness probe is separate. Save the printed audit directory privately. Run
-`sha256sum -c SHA256SUMS` inside it to check the receipt and logs. Binary hashes
-and file identity are compared across the test. These checks do not attest the
-installed service. A log-only check cannot establish physical device acceptance.
+The full run holds the validation lock, checks the exact source and native toolchain,
+builds the workspace with an explicit target, hashes all seven Rust executables,
+checks 16 KiB ELF alignment and runs the JSON and HTML fixtures on the built CLI.
+The same deployment code used by the installer stages five Rust applications and
+the service manager under the private audit directory. The production installation
+and database are untouched. The isolated service uses loopback port 18765 by
+default. Set `HUNTSMAN_SMOKE_PORT` to another free unprivileged port if necessary.
 
-Host regression checks use `bash scripts/test-endurance-log.sh` and
-`node scripts/test-graph-dashboard.mjs`. Node is only used for the host fixture.
-In Android Chrome, select two cases in quick succession, confirm that only the
-last selection appears and compare two consecutive graph downloads with that case.
+The service test verifies process and listener identity, creates a synthetic case,
+imports evidence and rechecks the graph after restart. The subsequent endurance
+test requires the same core binary digest, 600 consecutive one-second slots, 1,200
+measured requests and peak memory at most 131,072 KiB. It uses a separate listener.
+A failure stops acceptance. Inspect the printed `RUN` directory for the failing
+stage. Keep the directory private. Run `sha256sum -c SHA256SUMS` there and inside
+its endurance directory to verify both sets of evidence. The staged binaries
+remain available for inspection. No background job or auto-install is created.
+
+The original build-only mode still accepts a commit ID without `--full`.
+For standalone endurance use `bash scripts/verify-endurance.sh "$EXPECTED_SHA"`.
+The Linux release gate runs `cargo run --locked -p xtask -- gate full`, then
+`bash scripts/test-staged-release.sh` and `node scripts/test-dashboard-chrome.mjs`.
+Chrome and Node are host test tools only. On Android Chrome, select two cases
+quickly, verify the last selection and compare two consecutive exports with that
+case. Production installation and device browser acceptance remain separate.

@@ -8,7 +8,7 @@ trap 'rm -rf -- "$tmp"' EXIT
 release_dir="$tmp/build cache/aarch64-linux-android/release"
 mkdir -p "$tmp/scripts" "$tmp/target/release" "$release_dir"
 cp scripts/huntsman-service.sh "$tmp/scripts/"
-sed -n '/^install_home=/,$p' scripts/install-termux.sh > "$tmp/deploy"
+cat scripts/lib/deploy-release.sh > "$tmp/deploy"
 test -s "$tmp/deploy"
 # Verify the exact source-inspection function without running the installer,
 # contacting GitHub, or building an application.

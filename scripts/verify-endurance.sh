@@ -56,7 +56,7 @@ fi
     echo 'Usage: bash scripts/verify-endurance.sh EXPECTED_COMMIT_SHA' >&2
     exit 2
 }
-audit=$(mktemp -d "$HOME/dingo-endurance-XXXXXXXX")
+audit=$(mktemp -d "${HUNTSMAN_AUDIT_PARENT:-$HOME}/dingo-endurance-XXXXXXXX")
 echo "AUDIT=$audit"
 stage=preflight
 outcome=BLOCKED
@@ -110,12 +110,16 @@ bin="$CARGO_TARGET_DIR/$target/release/huntsman-dingo"
 } | tee "$audit/environment.txt"
 grep -Fxq 'host: aarch64-linux-android' "$audit/environment.txt"
 [[ -z ${CARGO_BUILD_TARGET:-} && -z ${CARGO_TARGET_AARCH64_LINUX_ANDROID_RUNNER:-} ]]
-args=(test --target "$target" --locked --release -p huntsman-dingo --test loopback_http_contract -j 1)
+args=(test --target "$target" --locked --release --workspace --test loopback_http_contract -j 1)
 stage=build
 outcome=FAIL
 cargo "${args[@]}" --no-run 2>&1 | tee "$audit/build.log"
 [[ -f $bin && -x $bin && ! -L $bin ]]
 sha256sum "$bin" > "$audit/candidate.sha256"
+if [[ -n ${HUNTSMAN_EXPECTED_BINARY_SHA256:-} ]]; then
+    [[ ${HUNTSMAN_EXPECTED_BINARY_SHA256} =~ ^[0-9a-f]{64}$ ]]
+    [[ $(cut -d ' ' -f 1 "$audit/candidate.sha256") == "$HUNTSMAN_EXPECTED_BINARY_SHA256" ]]
+fi
 stat -Lc '%d:%i %s' "$bin" > "$audit/before.identity"
 stage=endurance
 trap - ERR

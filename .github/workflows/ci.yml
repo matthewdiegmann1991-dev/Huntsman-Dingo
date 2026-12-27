@@ -43,7 +43,7 @@ jobs:
       - name: Shell syntax and Staywatch exclusion
         run: |
           set -euo pipefail
-          for f in scripts/*.sh; do bash -n "$f"; done
+          for f in scripts/*.sh scripts/lib/*.sh; do bash -n "$f"; done
           ! grep -n 'staywatch' scripts/*.sh
 
       - name: Endurance evidence and dashboard regressions
@@ -94,6 +94,10 @@ jobs:
           test "$status" = '{"name":"huntsman-dingo","version":"0.1.0","status":"ready","mode":"local-only"}'
           printf 'DOCUMENTED_CLI_STATUS_PASS\n'
           test -x target/verification/release/huntsman-dingo
+
+      - name: Stage release and exercise service restart
+        timeout-minutes: 3
+        run: bash scripts/test-staged-release.sh
 
       - name: Verify live dashboard in headless Chrome
         timeout-minutes: 3
