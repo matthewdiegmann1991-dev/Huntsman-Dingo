@@ -87,9 +87,9 @@ impl NoReplaceFile {
 
         #[cfg(any(target_os = "linux", target_os = "android"))]
         {
-            use rustix::fs::{renameat_with, RenameFlags, CWD};
-            renameat_with(CWD, &self.path, CWD, destination, RenameFlags::NOREPLACE)
-                .map_err(|error| {
+            use rustix::fs::{CWD, RenameFlags, renameat_with};
+            renameat_with(CWD, &self.path, CWD, destination, RenameFlags::NOREPLACE).map_err(
+                |error| {
                     let error = io::Error::from_raw_os_error(error.raw_os_error());
                     io::Error::new(
                         error.kind(),
@@ -98,7 +98,8 @@ impl NoReplaceFile {
                             self.path, destination
                         ),
                     )
-                })
+                },
+            )
         }
         #[cfg(not(any(target_os = "linux", target_os = "android")))]
         {
