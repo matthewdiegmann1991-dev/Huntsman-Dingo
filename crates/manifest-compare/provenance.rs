@@ -614,7 +614,9 @@ mod tests {
             .as_nanos();
         let root = env::temp_dir().join(format!("huntsman-history-{}-{nonce}", std::process::id()));
         let repo = root.join("repo");
-        std::fs::create_dir_all(&repo)?;
+        std::fs::create_dir_all(&repo).map_err(|error| {
+            io::Error::new(error.kind(), format!("create test repository {}: {error}", repo.display()))
+        })?;
         let run_git = |args: &[&str]| -> io::Result<()> {
             let status = Command::new("git").args(args).current_dir(&repo).status()?;
             if status.success() {
@@ -686,7 +688,9 @@ mod tests {
         let root = env::temp_dir().join(format!("huntsman-shallow-{}-{nonce}", std::process::id()));
         let source = root.join("source");
         let clone = root.join("clone");
-        std::fs::create_dir_all(&source)?;
+        std::fs::create_dir_all(&source).map_err(|error| {
+            io::Error::new(error.kind(), format!("create test source {}: {error}", source.display()))
+        })?;
         let result = (|| -> io::Result<()> {
             let run = |repo: &Path, args: &[&str]| -> io::Result<()> {
                 let status = Command::new("git").args(args).current_dir(repo).status()?;
@@ -779,7 +783,9 @@ mod tests {
             .as_nanos();
         let root = env::temp_dir().join(format!("huntsman-nonutf8-{}-{nonce}", std::process::id()));
         let repo = root.join("repo");
-        std::fs::create_dir_all(&repo)?;
+        std::fs::create_dir_all(&repo).map_err(|error| {
+            io::Error::new(error.kind(), format!("create test repository {}: {error}", repo.display()))
+        })?;
         let result = (|| -> io::Result<()> {
             for args in [
                 ["init", "-q", ""],
