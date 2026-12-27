@@ -105,7 +105,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
 trap 'echo "Failed at line $LINENO in $stage" >&2' ERR
-for tool in git cargo rustc getprop sha256sum awk tee grep stat flock tail; do command -v "$tool" >/dev/null; done
+for tool in git cargo rustc getprop sha256sum awk tee grep stat flock tail jq realpath; do command -v "$tool" >/dev/null; done
 [[ ${PREFIX:-} == /data/data/com.termux/files/usr && $(uname -m) == aarch64 && $EUID != 0 ]]
 android=$(getprop ro.build.version.release)
 [[ -n $android ]]
@@ -136,24 +136,33 @@ grep -Fxq 'host: aarch64-linux-android' "$audit/environment.txt"
 args=(test --target "$target" --locked --release --workspace --test loopback_http_contract -j 1)
 stage=build
 outcome=FAIL
-cargo "${args[@]}" --no-run 2>&1 | tee "$audit/build.log"
-# Run the exact test executable emitted by the preflight build. Invoking
-# cargo test again can relink the application binary and invalidate its inode pin.
-mapfile -t test_paths < <(
-    sed -n 's@^[[:space:]]*Executable tests/loopback_http_contract.rs (\\(.*\\))$@\\1@p' "$audit/build.log"
-)
-[[ ${#test_paths[@]} == 1 ]] || {
-    echo 'BLOCKED: expected exactly one compiled endurance test executable' >&2
+# Cargo JSON identifies the actual executable independently of human-readable
+# output and of Cargo's internal test-binary layout (deps/ versus build/.../out).
+# Do not invoke Cargo a second time: that could relink the application and
+# invalidate the executable inode pinned below.
+cargo "${args[@]}" --no-run --message-format=json > "$audit/build.jsonl" 2> "$audit/build.log"
+cat "$audit/build.log"
+# Require exactly one compiler artifact for this integration-test source.
+# jq -s rejects malformed JSON; jq -e rejects missing or ambiguous artifacts.
+if ! test_bin=$(jq -er -s --arg src "$work/crates/huntsman-dingo/tests/loopback_http_contract.rs" '
+    [ .[] | select(.reason == "compiler-artifact")
+      | select(.target.name == "loopback_http_contract")
+      | select(.target.src_path == $src)
+      | select(.target.kind | index("test"))
+      | select(.executable != null and (.executable | type == "string"))
+      | .executable
+    ] | unique | if length == 1 then .[0] else error("expected exactly one endurance executable") end
+' "$audit/build.jsonl"); then
+    echo 'BLOCKED: missing or ambiguous Cargo endurance compiler artifact' >&2
     exit 77
-}
-test_bin=${test_paths[0]}
+fi
 [[ -f $test_bin && -x $test_bin && ! -L $test_bin ]] || {
     echo 'BLOCKED: invalid endurance test executable' >&2
     exit 77
 }
 test_bin=$(realpath -- "$test_bin")
 case "$test_bin" in
-    "$CARGO_TARGET_DIR/$target/release/deps/loopback_http_contract-"*) ;;
+    "$CARGO_TARGET_DIR/$target/release/"*) ;;
     *) echo 'BLOCKED: endurance executable outside pinned target directory' >&2; exit 77 ;;
 esac
 sha256sum "$test_bin" > "$audit/test-executable.sha256"
