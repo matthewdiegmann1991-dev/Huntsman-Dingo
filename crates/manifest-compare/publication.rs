@@ -73,8 +73,22 @@ impl NoReplaceFile {
         self.file
             .as_ref()
             .ok_or_else(|| io::Error::other("publication file is unavailable"))?
-            .sync_all()?;
-        fs::hard_link(&self.path, destination)
+            .sync_all()
+            .map_err(|error| {
+                io::Error::new(
+                    error.kind(),
+                    format!("sync publication temporary file {:?}: {error}", self.path),
+                )
+            })?;
+        fs::hard_link(&self.path, destination).map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!(
+                    "hard-link publication {:?} -> {:?}: {error}",
+                    self.path, destination
+                ),
+            )
+        })
     }
 }
 
