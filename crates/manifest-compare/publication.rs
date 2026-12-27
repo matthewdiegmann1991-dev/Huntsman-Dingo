@@ -163,6 +163,27 @@ mod tests {
     }
 
     #[test]
+    fn failed_publication_does_not_replace_destination_or_leak_temporary_file() -> io::Result<()> {
+        let root = fixture_dir("conflict-cleanup")?;
+        let result = (|| -> io::Result<()> {
+            let destination = root.join("evidence.jsonl");
+            fs::write(&destination, b"preserve existing evidence")?;
+            let mut temporary = NoReplaceFile::create(&destination)?;
+            temporary.file_mut()?.write_all(b"new evidence")?;
+            let temporary_path = temporary.path.clone();
+
+            let error = temporary.publish(&destination).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+            assert_eq!(fs::read(&destination)?, b"preserve existing evidence");
+            assert!(!temporary_path.exists());
+            Ok(())
+        })();
+        let cleanup = fs::remove_dir_all(&root);
+        result?;
+        cleanup
+    }
+
+    #[test]
     fn publishes_complete_file_and_cleans_temporary_link() -> io::Result<()> {
         let root = fixture_dir("publish")?;
         let result = (|| -> io::Result<()> {
