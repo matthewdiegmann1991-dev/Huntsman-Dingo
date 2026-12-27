@@ -137,6 +137,27 @@ args=(test --target "$target" --locked --release --workspace --test loopback_htt
 stage=build
 outcome=FAIL
 cargo "${args[@]}" --no-run 2>&1 | tee "$audit/build.log"
+# Run the exact test executable emitted by the preflight build. Invoking
+# cargo test again can relink the application binary and invalidate its inode pin.
+mapfile -t test_paths < <(
+    sed -n 's@^[[:space:]]*Executable tests/loopback_http_contract.rs (\\(.*\\))$@\\1@p' "$audit/build.log"
+)
+[[ ${#test_paths[@]} == 1 ]] || {
+    echo 'BLOCKED: expected exactly one compiled endurance test executable' >&2
+    exit 77
+}
+test_bin=${test_paths[0]}
+[[ -f $test_bin && -x $test_bin && ! -L $test_bin ]] || {
+    echo 'BLOCKED: invalid endurance test executable' >&2
+    exit 77
+}
+test_bin=$(realpath -- "$test_bin")
+case "$test_bin" in
+    "$CARGO_TARGET_DIR/$target/release/deps/loopback_http_contract-"*) ;;
+    *) echo 'BLOCKED: endurance executable outside pinned target directory' >&2; exit 77 ;;
+esac
+sha256sum "$test_bin" > "$audit/test-executable.sha256"
+stat -Lc '%d:%i %s' "$test_bin" > "$audit/test-before.identity"
 [[ -f $bin && -x $bin && ! -L $bin ]]
 sha256sum "$bin" > "$audit/candidate.sha256"
 if [[ -n ${HUNTSMAN_EXPECTED_BINARY_SHA256:-} ]]; then
@@ -149,7 +170,7 @@ export HUNTSMAN_EXPECTED_EXECUTABLE
 stage=endurance
 trap - ERR
 set +e
-cargo "${args[@]}" -- --ignored --exact "$name" --nocapture --test-threads=1 2>&1 |
+"$test_bin" --ignored --exact "$name" --nocapture --test-threads=1 2>&1 |
     tee "$audit/endurance.log" |
     awk '/slot=[0-9]+ requests=/ {if (++n%60==0) {print n "/600"; fflush()}; next} {print; fflush()}'
 codes=("${PIPESTATUS[@]}")
@@ -168,6 +189,9 @@ fi
 stage=verify
 validate "$audit/endurance.log" 600 "$HUNTSMAN_EXPECTED_EXECUTABLE" | tee "$audit/metrics.txt"
 sha256sum -c "$audit/candidate.sha256"
+sha256sum -c "$audit/test-executable.sha256"
+stat -Lc '%d:%i %s' "$test_bin" > "$audit/test-after.identity"
+[[ $(<"$audit/test-before.identity") == "$(<"$audit/test-after.identity")" ]]
 stat -Lc '%d:%i %s' "$bin" > "$audit/after.identity"
 [[ $(<"$audit/before.identity") == "$(<"$audit/after.identity")" ]]
 check_source after
