@@ -6,6 +6,7 @@ umask 077
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 # Exercise candidate pinning and lock resolution through the existing CI gate.
 bash scripts/test-repair-atomic-provenance-lockfile.sh
+bash scripts/test-provenance-publication-race.sh
 tmp="$(mktemp -d)"
 trap 'rm -rf -- "$tmp"' EXIT
 sed -n '/^verify_checkout() {/,/^}/p' scripts/check-termux-candidate.sh > "$tmp/check"

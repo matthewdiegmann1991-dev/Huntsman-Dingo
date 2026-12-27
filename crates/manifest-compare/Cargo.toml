@@ -2,6 +2,7 @@
 name = "manifest-compare"
 version = "0.3.3"
 edition = "2024"
+default-run = "manifest-compare"
 
 [dependencies]
 serde = { workspace = true }

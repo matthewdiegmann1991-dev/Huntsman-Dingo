@@ -26,12 +26,24 @@ set -eu
 printf 'RUNNER %s\n' "$1" >> "$FIXTURE_LOG"
 [[ "${FIXTURE_FAIL:-0}" != 1 ]]
 RUN
+cat > "$tmp/seed/scripts/check-provenance-publication-race.sh" <<'PROBE'
+#!/usr/bin/env bash
+set -eu
+[[ "$1" == "$(git rev-parse HEAD)" ]]
+[[ "$2" == "$CARGO_TARGET_DIR/aarch64-linux-android/release/provenance-audit" ]]
+printf 'PROBE %s\n' "$1" >> "$FIXTURE_LOG"
+[[ "${FIXTURE_PROBE_FAIL:-0}" != 1 ]]
+PROBE
 git -C "$tmp/seed" add -- .
 git -C "$tmp/seed" commit -qm fixture
 sha=$(git -C "$tmp/seed" rev-parse HEAD)
 branch=fix/android-publication-verified-lock-20261227
 git -C "$tmp/seed" push -q "$tmp/remote" "HEAD:refs/heads/$branch" "HEAD:refs/heads/fix/android-atomic-provenance-publication-20261227"
 git clone -q --branch "$branch" "$tmp/remote" "$HOME/Huntsman-Dingo"
+printf '# uncommitted original edit\n' >> "$HOME/Huntsman-Dingo/Cargo.lock"
+printf 'untracked original evidence\n' > "$HOME/Huntsman-Dingo/evidence.txt"
+original_status="$(git -C "$HOME/Huntsman-Dingo" status --porcelain --untracked-files=all)"
+original_hashes="$(sha256sum "$HOME/Huntsman-Dingo/Cargo.lock" "$HOME/Huntsman-Dingo/evidence.txt")"
 cat > "$tmp/bin/cargo" <<'CARGO'
 #!/usr/bin/env bash
 set -eu
@@ -66,6 +78,7 @@ run(){ bash "$script" "$@" > "$tmp/output" 2>&1; }
 : > "$FIXTURE_LOG"
 if ! run; then cat "$tmp/output" >&2; fail 'default must use the current verified candidate'; fi
 grep -Fxq "RUNNER $sha" "$FIXTURE_LOG" || fail 'candidate runner received wrong revision'
+grep -Fxq "PROBE $sha" "$FIXTURE_LOG" || fail 'publication probe received wrong revision'
 grep -Fxq 'CARGO metadata --locked --format-version 1' "$FIXTURE_LOG" || fail 'locked dependency validation missing'
 ! grep -q 'generate-lockfile\|CARGO metadata --format-version 1' "$FIXTURE_LOG" || fail 'strict mode attempted to regenerate lock'
 grep -Fq 'NATIVE_BUILD_GATE_PASS=' "$tmp/output" || fail 'explicit build receipt missing'
@@ -91,10 +104,17 @@ if FIXTURE_FAIL=1 run "$sha" "$branch"; then fail 'runner failure reported as su
 ! grep -Fq 'NATIVE_BUILD_GATE_PASS=' "$tmp/output" || fail 'false successful receipt'
 echo 'PASS runner failure propagated'
 : > "$FIXTURE_LOG"
+if FIXTURE_PROBE_FAIL=1 run "$sha" "$branch"; then fail 'publication probe failure reported as success'; fi
+grep -Fxq "RUNNER $sha" "$FIXTURE_LOG" || fail 'publication probe ran without native build'
+grep -Fxq "PROBE $sha" "$FIXTURE_LOG" || fail 'publication probe was not invoked'
+! grep -Fq 'NATIVE_BUILD_GATE_PASS=' "$tmp/output" || fail 'false successful receipt after probe failure'
+echo 'PASS publication probe failure propagated'
+: > "$FIXTURE_LOG"
 if ! run "$sha" "$branch" --repair-lock; then cat "$tmp/output" >&2; fail 'explicit repair mode failed'; fi
 grep -Fxq 'CARGO metadata --format-version 1' "$FIXTURE_LOG" || fail 'repair resolution not requested'
-! grep -q 'generate-lockfile\|RUNNER ' "$FIXTURE_LOG" || fail 'repair mode used full regeneration or clean candidate runner'
+! grep -q 'generate-lockfile\|RUNNER \|PROBE ' "$FIXTURE_LOG" || fail 'repair mode used full regeneration or clean candidate runner'
 grep -Fq 'REPAIRED_LOCK_UNCOMMITTED' "$tmp/output" || fail 'repair limitation not reported'
 [[ "$(git -C "$HOME/Huntsman-Dingo" rev-parse HEAD)" == "$sha" ]] || fail 'original checkout moved'
-[[ -z "$(git -C "$HOME/Huntsman-Dingo" status --porcelain --untracked-files=all)" ]] || fail 'original checkout modified'
+[[ "$(git -C "$HOME/Huntsman-Dingo" status --porcelain --untracked-files=all)" == "$original_status" ]] || fail 'original checkout status changed'
+[[ "$(sha256sum "$HOME/Huntsman-Dingo/Cargo.lock" "$HOME/Huntsman-Dingo/evidence.txt")" == "$original_hashes" ]] || fail 'original checkout bytes changed'
 echo 'PASS explicitly opted-in repair and original checkout preservation'

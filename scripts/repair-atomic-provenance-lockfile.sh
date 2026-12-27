@@ -78,7 +78,14 @@ else
   cargo metadata --locked --format-version 1 >/dev/null
   verify_checkout
   [[ "$(sha256sum Cargo.lock)" == "$before" ]] || fail 'Locked metadata changed Cargo.lock'
+  # Reproduce the app-private directory where Android rejected hard-link publication.
+  export TMPDIR="$HOME/.cache/huntsman-provenance"
+  mkdir -p -- "$TMPDIR"
+  export CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1
   bash scripts/run-native-candidate.sh "$expected"
+  verify_checkout
+  bash scripts/check-provenance-publication-race.sh "$expected" \
+    "$CARGO_TARGET_DIR/aarch64-linux-android/release/provenance-audit"
   verify_checkout
   [[ "$(sha256sum Cargo.lock)" == "$before" ]] || fail 'Native gate changed Cargo.lock'
   printf 'LOCKFILE_SHA256=%s\n' "$before"
