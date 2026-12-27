@@ -70,10 +70,9 @@ impl NoReplaceFile {
             .ok_or_else(|| io::Error::other("publication file is unavailable"))
     }
 
-    /// Syncs file contents, then atomically creates the destination hard link.
-    /// The hard-link operation fails if the destination already exists.
-    /// Temporary-link cleanup is handled by Drop and cannot turn a successful
-    /// publication into a reported publication failure.
+    /// Syncs file contents and publishes with atomic no-replace semantics.
+    /// Linux renameat2(RENAME_NOREPLACE) does not require hard-link permission.
+    /// Unsupported filesystems fail closed instead of copying non-atomically.
     pub(crate) fn publish(self, destination: &Path) -> io::Result<()> {
         self.file
             .as_ref()
@@ -85,20 +84,30 @@ impl NoReplaceFile {
                     format!("sync publication temporary file {:?}: {error}", self.path),
                 )
             })?;
-        fs::hard_link(&self.path, destination).map_err(|error| {
-            let hint = if error.kind() == io::ErrorKind::PermissionDenied {
-                "; check whether the filesystem or Android sandbox permits hard links"
-            } else {
-                ""
-            };
-            io::Error::new(
-                error.kind(),
-                format!(
-                    "hard-link publication {:?} -> {:?}: {error}{hint}",
-                    self.path, destination
-                ),
-            )
-        })
+
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        {
+            use rustix::fs::{renameat_with, RenameFlags, CWD};
+            renameat_with(CWD, &self.path, CWD, destination, RenameFlags::NOREPLACE)
+                .map_err(|error| {
+                    let error = io::Error::from_raw_os_error(error.raw_os_error());
+                    io::Error::new(
+                        error.kind(),
+                        format!(
+                            "atomic no-replace publication {:?} -> {:?}: {error}",
+                            self.path, destination
+                        ),
+                    )
+                })
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        {
+            let _ = destination;
+            Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "atomic no-replace publication is not implemented for this platform",
+            ))
+        }
     }
 }
 
