@@ -65,6 +65,20 @@ jobs:
           else
             gh issue create --title "$title" --body "$body"
           fi
+      - name: Close resolved verification issue
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          title="Automated daily verification failure"
+          existing="$(gh issue list --state open --search "$title in:title" --json number,title --jq '.[] | select(.title == "Automated daily verification failure") | .number' | head -n 1)"
+          if [ -n "$existing" ]; then
+            gh issue close "$existing" --comment "The daily full gate passed in $RUN_URL. Closing the previous failure; see this run's retained evidence."
+          fi
       - name: Retain evidence
         if: always()
         uses: actions/upload-artifact@v4
