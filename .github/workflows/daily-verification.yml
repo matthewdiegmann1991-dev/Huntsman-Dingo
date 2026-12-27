@@ -5,7 +5,6 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-  issues: write
 concurrency:
   group: daily-verification
   cancel-in-progress: false
@@ -55,8 +54,16 @@ jobs:
           path: verification/
           if-no-files-found: warn
           retention-days: 30
+  issue-reporting:
+    needs: full-gate
+    if: always() && (needs.full-gate.result == 'success' || needs.full-gate.result == 'failure')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      issues: write
+    steps:
       - name: Open or update failure issue
-        if: failure()
+        if: needs.full-gate.result == 'failure'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -74,7 +81,7 @@ jobs:
             gh issue create --title "$title" --body "$body"
           fi
       - name: Close resolved verification issue
-        if: success()
+        if: needs.full-gate.result == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
