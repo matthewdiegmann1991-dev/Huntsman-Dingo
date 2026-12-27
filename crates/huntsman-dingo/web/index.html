@@ -127,7 +127,26 @@
     .tool p { margin: 5px 0 0; }
     .tool-status { float: right; color: var(--muted); font-size: .78rem; }
     .tool-status[data-status="online"], .tool-status[data-status="ready"] { color: var(--accent); }
-    code { overflow-wrap: anywhere; }
+    main, .panel, .tool, .header-actions { min-width: 0; }
+    code, .panel, .tool { overflow-wrap: anywhere; }
+    input, select, button { max-width: 100%; }
+    input, select {
+      padding: 8px;
+      min-height: 44px;
+      font: inherit;
+      color: var(--ink);
+      background: var(--bg);
+      border: 1px solid #40556b;
+      border-radius: 6px;
+    }
+    .panel label { display: block; margin: 8px 0; }
+    .panel label input, .panel select { display: block; width: 100%; margin-top: 4px; }
+    .panel button { margin-block: 4px; min-height: 44px; }
+    .panel ul { padding-inline-start: 20px; }
+    input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); }
+    @media (max-width: 900px) {
+      .layout { grid-template-columns: minmax(0, 1fr); }
+    }
     footer { margin-top: 24px; color: var(--muted); font-size: .8rem; }
     @media (max-width: 760px) {
       header { padding: 10px 14px; }
@@ -148,7 +167,10 @@
       .layout { grid-template-columns: minmax(0, 1fr); }
     }
     @media (max-width: 420px) {
-      header { align-items: flex-start; }
+      header { position: static; flex-wrap: wrap; align-items: center; }
+      aside { top: 0; }
+      .brand { font-size: .85rem; }
+      .header-actions { max-width: 100%; }
       .header-actions { align-items: flex-end; flex-direction: column-reverse; gap: 4px; }
       #connection { font-size: .8rem; }
       .cards { grid-template-columns: minmax(0, 1fr); }
@@ -176,6 +198,7 @@
         <a href="#ip-intelligence">IP intelligence</a>
         <a href="#tools">Local tools</a>
         <a href="#activity">Activity</a>
+        <a href="#incidents">Incidents</a>
       </nav>
     </aside>
     <main>

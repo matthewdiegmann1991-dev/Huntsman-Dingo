@@ -94,3 +94,7 @@ jobs:
           test "$status" = '{"name":"huntsman-dingo","version":"0.1.0","status":"ready","mode":"local-only"}'
           printf 'DOCUMENTED_CLI_STATUS_PASS\n'
           test -x target/verification/release/huntsman-dingo
+
+      - name: Verify live dashboard in headless Chrome
+        timeout-minutes: 3
+        run: node scripts/test-dashboard-chrome.mjs
