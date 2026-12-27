@@ -10,6 +10,11 @@ fail() { printf 'BLOCKED: %s\n' "$*" >&2; exit 77; }
 [[ $# == 0 ]] || fail 'Usage: bash scripts/bootstrap-termux.sh'
 [[ "$(uname -m)" == aarch64 && "${PREFIX:-}" == /data/data/com.termux/files/usr && "$EUID" != 0 ]] ||
   fail 'Unrooted Android AArch64 Termux required'
+# Install missing build prerequisites on a fresh Termux environment.
+# Package installation is deliberately before the executable checks.
+command -v pkg >/dev/null || fail 'Termux package manager unavailable'
+pkg install -y git rust clang pkg-config libsqlite curl coreutils procps util-linux make llvm ||
+  fail 'Unable to install Termux build prerequisites'
 for tool in git bash cargo rustc clang pkg-config curl sha256sum mktemp flock getprop llvm-readelf; do
   command -v "$tool" >/dev/null || fail "Missing prerequisite: $tool"
 done
