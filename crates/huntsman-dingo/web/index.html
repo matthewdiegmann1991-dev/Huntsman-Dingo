@@ -482,7 +482,7 @@
       document.body.append(link);
       link.click();
       link.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
     };
 
     document.getElementById('case-create').onclick = async () => {
