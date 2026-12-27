@@ -173,7 +173,9 @@ mod tests {
             temporary.file_mut()?.write_all(b"new evidence")?;
             let temporary_path = temporary.path.clone();
 
-            let error = temporary.publish(&destination).unwrap_err();
+            let Err(error) = temporary.publish(&destination) else {
+                return Err(io::Error::other("existing evidence was replaced"));
+            };
             assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
             assert_eq!(fs::read(&destination)?, b"preserve existing evidence");
             assert!(!temporary_path.exists());
