@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync} from 'node:fs';
+import {mkdtempSync, mkdirSync, readFileSync, existsSync, rmSync} from 'node:fs';
 import {createServer} from 'node:net';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
@@ -54,13 +54,20 @@ async function test() {
     '--remote-debugging-pipe', 'about:blank'
   ], {stdio:['ignore','ignore','inherit','pipe','pipe']});
   await once(chrome, 'spawn');
-  const pending = new Map();
+  const pending = new Map(), transfers = new Map();
   let buffer = '', sequence = 0;
   chrome.stdio[4].setEncoding('utf8').on('data', chunk => {
     const messages = (buffer + chunk).split('\0');
     buffer = messages.pop();
     for (const raw of messages) {
       const message = JSON.parse(raw);
+      if (message.method === 'Browser.downloadWillBegin') {
+        const {guid, suggestedFilename} = message.params;
+        transfers.set(guid, {suggestedFilename, state:'started'});
+      } else if (message.method === 'Browser.downloadProgress') {
+        const {guid, state} = message.params;
+        if (transfers.has(guid)) transfers.get(guid).state = state;
+      }
       pending.get(message.id)?.(message);
     }
   });
@@ -78,7 +85,7 @@ async function test() {
     });
   }
   console.log((await send('Browser.getVersion')).product);
-  await send('Browser.setDownloadBehavior', {behavior:'allow', downloadPath:downloads});
+  await send('Browser.setDownloadBehavior', {behavior:'allowAndName', downloadPath:downloads, eventsEnabled:true});
   const {targetId} = await send('Target.createTarget', {url:'about:blank'});
   const {sessionId} = await send('Target.attachToTarget', {targetId, flatten:true});
   const page = (method, params) => send(method, params, sessionId);
@@ -134,16 +141,35 @@ async function test() {
     assert.deepEqual(measured, [width,width], 'viewport overflow ' + measured);
   }
   await size(390);
+  // Deliver a distinct input gesture for each export. Chrome stores each file
+  // by GUID, so an identical suggested filename cannot overwrite the first.
+  await js("el('graph-export').scrollIntoView({block:'center',behavior:'instant'})");
   for (const count of [1,2]) {
-    await js("el('graph-export').click()");
-    await waitFor('download ' + count, () => readdirSync(downloads).filter(n=>n.endsWith('.json')).length === count);
+    const point = await js(`(() => {
+      const button = el('graph-export');
+      const r = button.getBoundingClientRect();
+      const x = r.left + r.width/2, y = r.top + r.height/2;
+      if (document.elementFromPoint(x,y) !== button) throw Error('Export button obscured');
+      return {x,y};
+    })()`);
+    for (const type of ['mousePressed', 'mouseReleased']) {
+      await page('Input.dispatchMouseEvent', {type,...point,button:'left',clickCount:1});
+    }
+    await waitFor('download ' + count, () => {
+      const transfer = Array.from(transfers)[count-1];
+      if (!transfer) return false;
+      const [guid, {suggestedFilename, state}] = transfer;
+      assert.match(guid, /^[a-f0-9-]+$/i);
+      assert.equal(suggestedFilename, 'huntsman-graph-case-2.json');
+      assert.notEqual(state, 'canceled');
+      const path = join(downloads,guid);
+      if (state !== 'completed' || !existsSync(path)) return false;
+      assert.deepEqual(JSON.parse(readFileSync(path,'utf8')),expected);
+      return true;
+    });
+    console.log('Verified export',count);
   }
-  const files = readdirSync(downloads);
-  assert.equal(files.length,2);
-  for (const file of files) {
-    assert.match(file,/^huntsman-graph-case-2( \(\d+\))?\.json$/);
-    assert.deepEqual(JSON.parse(readFileSync(join(downloads,file),'utf8')),expected);
-  }
+  assert.equal(transfers.size,2);
   assert.equal(await (await get('/api/service')).text(),String(app.pid));
   await send('Browser.close');
   console.log('CHROME_GRAPH_PASS cases=2 stale_response=discarded verified_downloads=2 widths=320,390,768');
