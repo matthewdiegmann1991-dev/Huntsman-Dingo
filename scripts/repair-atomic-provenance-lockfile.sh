@@ -1,45 +1,86 @@
 #!/usr/bin/env bash
-# Repair and validate the atomic-publication dependency lockfile in an isolated worktree.
+# Verify an exact candidate in an isolated worktree; repair a stale lock only on request.
 set -Eeuo pipefail
+umask 077
+export TZ=Australia/Brisbane GIT_TERMINAL_PROMPT=0
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_NAMESPACE
+fail() { printf 'BLOCKED: %s\n' "$*" >&2; exit 2; }
+usage() { printf 'Usage: bash scripts/repair-atomic-provenance-lockfile.sh [EXPECTED_SHA [BRANCH]] [--repair-lock]\n'; }
+repair=0
+args=()
+for arg in "$@"; do
+  case "$arg" in
+    --repair-lock) (( repair == 0 )) || fail 'Duplicate --repair-lock'; repair=1 ;;
+    -h|--help) usage; exit 0 ;;
+    -*) fail "Unknown option: $arg" ;;
+    *) args+=("$arg") ;;
+  esac
+done
+(( ${#args[@]} <= 2 )) || { usage >&2; exit 2; }
+expected="${args[0]:-}"
+branch="${args[1]:-fix/android-publication-verified-lock-20261227}"
+[[ -z "$expected" || "$expected" =~ ^[0-9a-f]{40}$ ]] || fail 'Expected SHA must be 40 lowercase hexadecimal characters'
+git check-ref-format "refs/heads/$branch" >/dev/null || fail 'Invalid branch'
 repo="${HOME}/Huntsman-Dingo"
-branch="fix/android-atomic-provenance-publication-20261227"
-expected="${1:-8f9c33caa3f47d72b60c4ba8a9d4a6ba4889519b}"
 root="${HOME}/.cache/huntsman-lock-repair"
-work="$root/worktrees/$expected"
-mkdir -p "$root/worktrees"
-cd "$repo"
-git fetch origin "refs/heads/$branch"
-actual="$(git rev-parse FETCH_HEAD^{commit})"
-if [[ "$actual" != "$expected" ]]; then
-  printf 'BLOCKED: remote branch moved: expected=%s actual=%s\n' "$expected" "$actual" >&2
-  exit 2
+cd "$repo" || fail 'Canonical local checkout not found'
+[[ "$(pwd -P)" -ef "$(git rev-parse --show-toplevel)" ]] || fail 'Not at the repository root'
+case "$(git remote get-url origin)" in
+  https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo|https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo.git|git@github.com:matthewdiegmann1991-dev/Huntsman-Dingo.git) ;;
+  *) fail 'Origin does not identify canonical Huntsman-Dingo' ;;
+esac
+# Resolve once, then fetch that exact object without changing FETCH_HEAD or branch refs.
+remote="$(git ls-remote --exit-code origin "refs/heads/$branch")" || fail 'Remote branch unavailable'
+[[ "$remote" != *$'\n'* ]] || fail 'Ambiguous remote branch response'
+IFS=$'\t' read -r actual remote_ref <<< "$remote"
+[[ "$actual" =~ ^[0-9a-f]{40}$ && "$remote_ref" == "refs/heads/$branch" ]] || fail 'Invalid remote branch response'
+if [[ -n "$expected" && "$actual" != "$expected" ]]; then
+  fail "Remote branch moved: expected=$expected actual=$actual"
 fi
-if [[ -e "$work" ]]; then
-  [[ -d "$work" ]] && git -C "$work" rev-parse --is-inside-work-tree >/dev/null || exit 2
-  git worktree list --porcelain | grep -Fxq "worktree $work" || exit 2
-else
-  git worktree add --detach "$work" "$expected"
-fi
+expected="$actual"
+git fetch --no-tags --no-write-fetch-head origin "$expected"
+[[ "$(git rev-parse --verify "$expected^{commit}")" == "$expected" ]] || fail 'Fetched commit identity mismatch'
+mkdir -p -- "$root/worktrees" "$root/targets"
+work="$(mktemp -d "$root/worktrees/$expected.XXXXXXXX")"
+git worktree add --detach "$work" "$expected"
 cd "$work"
-[[ "$(git rev-parse HEAD)" == "$expected" ]] || exit 2
-[[ -z "$(git status --porcelain)" ]] || { echo 'BLOCKED: dirty worktree' >&2; exit 2; }
-export CARGO_TARGET_DIR="$root/target"
-cargo generate-lockfile
-git diff --check
-if ! grep -A 15 '^name = "rustix"$' Cargo.lock | grep -q '^version = '; then
-  echo 'FAIL: rustix missing from generated Cargo.lock' >&2
-  exit 1
+verify_checkout() {
+  [[ "$(git rev-parse --verify HEAD)" == "$expected" ]] || fail 'Worktree HEAD changed'
+  [[ -z "$(git status --porcelain --untracked-files=all)" ]] || fail 'Worktree is not clean'
+}
+verify_checkout
+printf 'CANDIDATE_SHA=%s\nWORKTREE=%s\n' "$expected" "$work"
+printf 'STARTED=%s\n' "$(date -Is)"
+export CARGO_TARGET_DIR="$root/targets/$expected"
+if (( repair )); then
+  # Preserve the existing resolution where possible, rather than rebuilding the entire lock.
+  export CARGO_TARGET_DIR="$root/targets/$expected-repair"
+  cargo metadata --format-version 1 >/dev/null
+  git diff --check
+  status="$(git status --porcelain --untracked-files=all)"
+  [[ -z "$status" || "$status" == ' M Cargo.lock' ]] || fail 'Repair changed files other than Cargo.lock'
+  cargo metadata --locked --format-version 1 >/dev/null
+  cargo run --locked -p xtask -- gate full
+  status="$(git status --porcelain --untracked-files=all)"
+  [[ "$(git rev-parse --verify HEAD)" == "$expected" && ( -z "$status" || "$status" == ' M Cargo.lock' ) ]] ||
+    fail 'Candidate changed beyond the requested repair'
+  git diff -- Cargo.lock
+  sha256sum Cargo.lock
+  if [[ -n "$status" ]]; then
+    printf 'REPAIRED_LOCK_UNCOMMITTED=%s\n' "$work/Cargo.lock"
+  else
+    printf 'LOCK_ALREADY_VALID=%s\n' "$expected"
+  fi
+  printf 'Repair-mode workspace checks passed; clean native candidate and installed runtime acceptance remain separate.\n'
+else
+  # A published candidate must be tested with its committed lock, never silently modified.
+  before="$(sha256sum Cargo.lock)"
+  cargo metadata --locked --format-version 1 >/dev/null
+  verify_checkout
+  [[ "$(sha256sum Cargo.lock)" == "$before" ]] || fail 'Locked metadata changed Cargo.lock'
+  bash scripts/run-native-candidate.sh "$expected"
+  verify_checkout
+  [[ "$(sha256sum Cargo.lock)" == "$before" ]] || fail 'Native gate changed Cargo.lock'
+  printf 'LOCKFILE_SHA256=%s\n' "$before"
+  printf 'NATIVE_BUILD_GATE_PASS=%s (installed runtime and browser acceptance separate)\n' "$expected"
 fi
-cargo fmt --all -- --check
-cargo check --locked -p manifest-compare -j 1
-cargo clippy --locked -p manifest-compare --all-targets -j 1 -- -D warnings
-cargo test --locked -j 1 -p manifest-compare --bin provenance-audit -- --nocapture
-cargo run --locked -p xtask -- gate full
-printf '\nPASS: all gates on isolated worktree HEAD=%s\n' "$expected"
-printf 'LOCKFILE_DIFF_BEGIN\n'
-git diff -- Cargo.lock
-printf 'LOCKFILE_DIFF_END\n'
-printf 'LOCKFILE_SHA256='
-sha256sum Cargo.lock
-printf 'WORKTREE=%s\n' "$work"
-printf 'NOTICE: generated lockfile remains uncommitted; review diff before committing.\n'
