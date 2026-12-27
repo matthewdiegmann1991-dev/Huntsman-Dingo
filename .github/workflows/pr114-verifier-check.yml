@@ -5,6 +5,7 @@ on:
     branches:
       - diagnostic/pr114-termux-verifier-20261227
       - refactor/pr114-verifier-no-regression-20261227
+      - refactor/pr114-verifier-rust-first-20261227
 
 permissions:
   contents: read
@@ -34,16 +35,8 @@ jobs:
           rustc --version --verbose
           cargo --version
           mkdir "$RUNNER_TEMP/pr114-test"
-          python3 - <<'PY'
-          import os, pathlib, re
-          script = pathlib.Path("scripts/pr114-native-verification.sh").read_text()
-          out = pathlib.Path(os.environ["RUNNER_TEMP"]) / "pr114-test"
-          runner = re.search(r"<<'RUST'\n(.*?)\nRUST\n", script, re.S)
-          probe = re.search(r'r##"\n(.*?)\n"##\)\?;', script, re.S)
-          assert runner and probe, "embedded Rust markers missing"
-          (out / "runner.rs").write_text(runner.group(1) + "\n")
-          (out / "publication_probe.rs").write_text(probe.group(1) + "\n")
-          PY
+          rustc --edition=2024 -D warnings scripts/pr114-verifier-ci.rs -o "$RUNNER_TEMP/pr114-ci"
+          "$RUNNER_TEMP/pr114-ci" extract scripts/pr114-native-verification.sh "$RUNNER_TEMP/pr114-test"
           git show 1ad8415f3d5dd059de534302a46eae89b036a707:crates/manifest-compare/publication.rs > "$RUNNER_TEMP/pr114-test/publication.rs"
           cd "$RUNNER_TEMP/pr114-test"
           rustc --edition=2024 -D warnings runner.rs -o runner
@@ -118,7 +111,7 @@ jobs:
           git fetch --no-tags --depth=1 origin "$baseline"
           git show "$baseline:scripts/pr114-native-verification.sh" > "$RUNNER_TEMP/pr114-baseline.sh"
           printf '%s  %s\n' e0ff16593854df7887fddb8d9bbd3d75a0494d3386d29d51c73f5c8fd346233b "$RUNNER_TEMP/pr114-baseline.sh" | sha256sum -c -
-          python3 scripts/test-pr114-verifier-equivalence.py "$RUNNER_TEMP/pr114-baseline.sh" scripts/pr114-native-verification.sh "$RUNNER_TEMP/pr114-pinned"
+          "$RUNNER_TEMP/pr114-ci" equivalence "$RUNNER_TEMP/pr114-baseline.sh" scripts/pr114-native-verification.sh "$RUNNER_TEMP/pr114-pinned" "$RUNNER_TEMP"
       - name: Android AArch64 cross-build and 16 KiB ELF alignment (not native execution)
         shell: bash
         run: |
@@ -139,14 +132,7 @@ jobs:
           rustc --edition=2024 -D warnings --test --target aarch64-linux-android -C "linker=$linker" -C link-arg=-Wl,-z,max-page-size=16384 publication_probe.rs -o publication-probe-android
           for binary in runner-android publication-probe-android; do
             "$readelf" -h "$binary" | tee "$binary.header"
-            grep -Eq 'Machine:[[:space:]]+AArch64' "$binary.header"
             "$readelf" -lW "$binary" | tee "$binary.segments"
-            python3 - "$binary.segments" <<'PY'
-          import pathlib, sys
-          rows = [r.split() for r in pathlib.Path(sys.argv[1]).read_text().splitlines() if r.strip().startswith("LOAD ")]
-          assert rows, "missing ELF LOAD segments"
-          assert all(int(r[-1], 16) >= 16384 for r in rows), rows
-          print("ELF_AARCH64_16K_ALIGNMENT_PASS")
-          PY
+            "$RUNNER_TEMP/pr114-ci" check-elf "$binary.header" "$binary.segments"
           done
           printf 'ANDROID_CROSS_BUILD_PASS_NOT_NATIVE_EXECUTION\n'
