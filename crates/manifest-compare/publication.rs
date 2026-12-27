@@ -49,7 +49,12 @@ impl NoReplaceFile {
                     });
                 }
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
-                Err(error) => return Err(error),
+                Err(error) => {
+                    return Err(io::Error::new(
+                        error.kind(),
+                        format!("create publication temporary file {path:?}: {error}"),
+                    ));
+                }
             }
         }
 
@@ -81,10 +86,15 @@ impl NoReplaceFile {
                 )
             })?;
         fs::hard_link(&self.path, destination).map_err(|error| {
+            let hint = if error.kind() == io::ErrorKind::PermissionDenied {
+                "; check whether the filesystem or Android sandbox permits hard links"
+            } else {
+                ""
+            };
             io::Error::new(
                 error.kind(),
                 format!(
-                    "hard-link publication {:?} -> {:?}: {error}",
+                    "hard-link publication {:?} -> {:?}: {error}{hint}",
                     self.path, destination
                 ),
             )
