@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - diagnostic/pr114-termux-verifier-20261227
+      - refactor/pr114-verifier-no-regression-20261227
 
 permissions:
   contents: read
@@ -19,9 +20,10 @@ jobs:
           set -Eeuo pipefail
           git init -q .
           git remote add origin https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo.git
-          git fetch --no-tags --depth=4 origin "$GITHUB_SHA"
+          git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
           git checkout --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git fetch --no-tags --depth=1 origin 1ad8415f3d5dd059de534302a46eae89b036a707
           git cat-file -e '1ad8415f3d5dd059de534302a46eae89b036a707^{commit}'
           git worktree add --detach "$RUNNER_TEMP/pr114-pinned" 1ad8415f3d5dd059de534302a46eae89b036a707
       - name: Compile exact embedded Rust and publication probes
@@ -108,6 +110,15 @@ jobs:
           test "$rc" -eq 2
           grep -q '2 matching worktrees' "$OUT"/pr114-native-*/results.tsv
           printf 'AUTOMATIC_DISCOVERY_AND_AMBIGUITY_PASS\n'
+      - name: Compare refactor with the immutable verifier baseline
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          baseline=ad67205cbcd9f8ad68855e807140d37f40e683bf
+          git fetch --no-tags --depth=1 origin "$baseline"
+          git show "$baseline:scripts/pr114-native-verification.sh" > "$RUNNER_TEMP/pr114-baseline.sh"
+          printf '%s  %s\n' e0ff16593854df7887fddb8d9bbd3d75a0494d3386d29d51c73f5c8fd346233b "$RUNNER_TEMP/pr114-baseline.sh" | sha256sum -c -
+          python3 scripts/test-pr114-verifier-equivalence.py "$RUNNER_TEMP/pr114-baseline.sh" scripts/pr114-native-verification.sh "$RUNNER_TEMP/pr114-pinned"
       - name: Android AArch64 cross-build and 16 KiB ELF alignment (not native execution)
         shell: bash
         run: |
