@@ -306,9 +306,9 @@ pub fn persisted_incident_graph(
     let mut nodes = BTreeSet::new();
     let mut stmt = db.prepare(
         "SELECT seq,provider,incident,observation FROM hd_incident_v1
-         WHERE investigation=?1 ORDER BY seq DESC LIMIT 256",
+         WHERE investigation=?1 ORDER BY seq DESC LIMIT 257",
     )?;
-    let rows = stmt.query_map([id], |row| {
+    let mut rows = stmt.query_map([id], |row| {
         Ok((
             row.get::<_, i64>(0)?,
             row.get::<_, String>(1)?,
@@ -316,7 +316,8 @@ pub fn persisted_incident_graph(
             row.get::<_, String>(3)?,
         ))
     })?;
-    for item in rows {
+    // One extra row lets the client distinguish a complete graph from a window.
+    for item in rows.by_ref().take(256) {
         let (seq, provider, incident, raw) = item?;
         let parsed: serde_json::Value =
             serde_json::from_str(&raw).map_err(|_| rusqlite::Error::InvalidQuery)?;
@@ -366,7 +367,12 @@ pub fn persisted_incident_graph(
         max_edges,
         include_synthetic: false,
     };
-    Ok(handle_get_graph(&BTreeMap::from([(investigation_id, record)]), query).ok())
+    let more = rows.next().transpose()?.is_some();
+    let mut graph = handle_get_graph(&BTreeMap::from([(investigation_id, record)]), query).ok();
+    if let Some(graph) = &mut graph {
+        graph.truncated |= more;
+    }
+    Ok(graph)
 }
 
 pub fn serve_persisted_graph_response(raw_query: &str) -> (u16, &'static str, String) {
@@ -493,6 +499,36 @@ mod tests {
         assert!(graph.edges.is_empty());
 
         assert!(persisted_incident_graph(&db, 2, None, None)?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn graph_marks_omitted_observations_even_when_nodes_repeat() -> rusqlite::Result<()> {
+        let db = rusqlite::Connection::open_in_memory()?;
+        db.execute_batch(
+            "CREATE TABLE investigations(id INTEGER PRIMARY KEY);
+             INSERT INTO investigations VALUES(1),(2);
+             CREATE TABLE hd_incident_v1(
+                 seq INTEGER PRIMARY KEY, investigation INTEGER,
+                 provider TEXT, incident TEXT, observation TEXT
+             );
+             INSERT INTO hd_incident_v1 VALUES(1,2,'example','other','{}');
+             WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<256)
+             INSERT INTO hd_incident_v1(investigation,provider,incident,observation)
+             SELECT 1,'example','repeat','{}' FROM n;",
+        )?;
+        let read = || {
+            persisted_incident_graph(&db, 1, None, None)?.ok_or(rusqlite::Error::InvalidQuery)
+        };
+        assert!(!read()?.truncated);
+        db.execute(
+            "INSERT INTO hd_incident_v1 VALUES(0,1,'example','older','{}')",
+            [],
+        )?;
+        let graph = read()?;
+        assert!(graph.truncated);
+        assert_eq!(graph.nodes.len(), 1);
+        assert_eq!(graph.nodes[0].label, "repeat");
         Ok(())
     }
 
