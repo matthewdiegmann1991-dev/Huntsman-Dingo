@@ -1,0 +1,56 @@
+name: Daily verification
+on:
+  schedule:
+    - cron: '17 20 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: daily-verification
+  cancel-in-progress: false
+jobs:
+  full-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: daily-${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            daily-${{ runner.os }}-cargo-
+      - name: Run full gate with provenance
+        shell: bash
+        run: |
+          set -uo pipefail
+          mkdir -p verification
+          {
+            printf 'UTC=%s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+            printf 'AEST=%s\n' "$(TZ=Australia/Brisbane date '+%Y-%m-%dT%H:%M:%S%z')"
+            printf 'HEAD=%s\n' "$(git rev-parse HEAD)"
+            rustc -vV | grep '^host:'
+          } | tee verification/provenance.txt
+          set +e
+          cargo run --locked -p xtask -- gate full > verification/gate.log 2>&1
+          rc=$?
+          set -e
+          printf 'GATE_EXIT_CODE=%s\n' "$rc" | tee -a verification/provenance.txt
+          tail -n 100 verification/gate.log
+          exit "$rc"
+      - name: Retain evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: daily-gate-evidence
+          path: verification/
+          if-no-files-found: warn
+          retention-days: 30
