@@ -38,7 +38,22 @@ use std::{
 const HEAD: &str = "1ad8415f3d5dd059de534302a46eae89b036a707";
 const MERGE: &str = "8f33feb42dc2acdbd086ef2bb7f671a3b800a9c9";
 const LOCK_BLOB: &str = "68ad6f35ca47aa64e78da5b145efb28c93ded757";
+const NATIVE_TARGET: &str = "aarch64-linux-android";
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+// The named fields keep source-preservation comparisons explicit.
+#[derive(PartialEq, Eq)]
+struct Snapshot {
+    head: String,
+    status: Vec<u8>,
+    lock: Vec<u8>,
+}
+
+enum DiagnosticOutcome {
+    Complete,
+    Blocked,
+}
+
 fn err(msg: impl Into<String>) -> Box<dyn std::error::Error> {
     io::Error::other(msg.into()).into()
 }
@@ -138,12 +153,12 @@ fn logged(run: &Path, label: &str, cmd: &mut Command) -> Result<()> {
     }
     record(run, "PASS", label, &detail)
 }
-fn snapshot(path: &Path) -> Result<(String, Vec<u8>, Vec<u8>)> {
-    Ok((
-        git_text(path, &["rev-parse", "--verify", "HEAD"])?,
-        git(path, &["status", "--porcelain=v1", "-z", "--untracked-files=all"])?,
-        fs::read(path.join("Cargo.lock"))?,
-    ))
+fn snapshot(path: &Path) -> Result<Snapshot> {
+    Ok(Snapshot {
+        head: git_text(path, &["rev-parse", "--verify", "HEAD"])?,
+        status: git(path, &["status", "--porcelain=v1", "-z", "--untracked-files=all"])?,
+        lock: fs::read(path.join("Cargo.lock"))?,
+    })
 }
 fn rustix_versions(lock: &str) -> Vec<String> {
     lock.split("[[package]]").skip(1).filter_map(|package| {
@@ -256,49 +271,74 @@ fn drop_unpublished_removes_only_temporary_file() -> io::Result<()> {
     logged(run, "PUBLICATION_TESTS", Command::new(&binary).env("TMPDIR", run).arg("--test-threads=1"))?;
     Ok(())
 }
-fn diagnostics(run: &Path, wt: &Path, head: &str, home: &Path, lock: &[u8]) -> Result<bool> {
-    record(run, "PASS", "PINNED_HEAD", head)?;
-    let blob = git_text(wt, &["hash-object", "--no-filters", "Cargo.lock"])?;
-    if blob != LOCK_BLOB { return Err(err(format!("unexpected Cargo.lock blob {blob}"))); }
-    record(run, "PASS", "LOCK_BLOB", &blob)?;
-    cache_evidence(run, home, lock)?;
+fn verify_native_host(run: &Path) -> Result<DiagnosticOutcome> {
     let rustc = String::from_utf8(capture(Command::new("rustc").arg("-vV"))?)?;
     fs::write(run.join("rustc-version.txt"), &rustc)?;
     let arch = String::from_utf8(capture(Command::new("uname").arg("-m"))?)?;
     let host = rustc.lines().find_map(|s| s.strip_prefix("host: ")).unwrap_or("");
-    if host != "aarch64-linux-android" || arch.trim() != "aarch64" {
+    if host != NATIVE_TARGET || arch.trim() != "aarch64" {
         record(run, "BLOCKED", "NATIVE_ANDROID", &format!("host={host}, uname={}", arch.trim()))?;
-        return Ok(false);
+        return Ok(DiagnosticOutcome::Blocked);
     }
     record(run, "PASS", "NATIVE_ANDROID", host)?;
     if let Ok(sdk) = capture(Command::new("getprop").arg("ro.build.version.sdk")) {
         fs::write(run.join("android-sdk.txt"), sdk)?;
     }
-    logged(run, "CARGO_VERSION", Command::new("cargo").arg("--version"))?;
-    publication(run, wt)?;
+    Ok(DiagnosticOutcome::Complete)
+}
+
+fn cargo_gate(run: &Path, wt: &Path, target: &Path, label: &str, args: &[&str]) -> Result<()> {
+    logged(
+        run,
+        label,
+        Command::new("cargo").current_dir(wt).env("CARGO_TARGET_DIR", target).args(args),
+    )
+}
+
+fn workspace_gates(run: &Path, wt: &Path, full: bool) -> Result<()> {
     let target = run.join("target");
-    let mut cargo = Command::new("cargo");
-    cargo.current_dir(wt).env("CARGO_TARGET_DIR", &target)
-        .args(["metadata", "--locked", "--offline", "--format-version", "1", "--filter-platform", "aarch64-linux-android"]);
-    logged(run, "METADATA", &mut cargo)?;
+    cargo_gate(
+        run,
+        wt,
+        &target,
+        "METADATA",
+        &["metadata", "--locked", "--offline", "--format-version", "1", "--filter-platform", NATIVE_TARGET],
+    )?;
     if fs::metadata(run.join("METADATA.stdout"))?.len() == 0 {
         return Err(err("Cargo metadata unexpectedly empty"));
     }
-    if env::var("FULL").as_deref() == Ok("1") {
-        for (label, args) in [
-            ("FMT", &["fmt", "--all", "--", "--check"][..]),
-            ("CHECK", &["check", "--workspace", "--all-targets", "--target", "aarch64-linux-android", "--locked", "--offline"][..]),
-            ("CLIPPY", &["clippy", "--workspace", "--all-targets", "--target", "aarch64-linux-android", "--locked", "--offline", "--", "-D", "warnings"][..]),
-            ("TEST", &["test", "--workspace", "--target", "aarch64-linux-android", "--locked", "--offline"][..]),
-            ("RELEASE", &["build", "--workspace", "--release", "--target", "aarch64-linux-android", "--locked", "--offline"][..]),
-        ] {
-            logged(run, label, Command::new("cargo").current_dir(wt)
-                .env("CARGO_TARGET_DIR", &target).args(args))?;
-        }
-    } else {
-        record(run, "UNKNOWN", "FULL_WORKSPACE_GATES", "Set FULL=1 for full native gates; tests above are publication-only")?;
+    if !full {
+        return record(run, "UNKNOWN", "FULL_WORKSPACE_GATES", "Set FULL=1 for full native gates; tests above are publication-only");
     }
-    Ok(true)
+    for (label, args) in [
+        ("FMT", &["fmt", "--all", "--", "--check"][..]),
+        ("CHECK", &["check", "--workspace", "--all-targets", "--target", NATIVE_TARGET, "--locked", "--offline"][..]),
+        ("CLIPPY", &["clippy", "--workspace", "--all-targets", "--target", NATIVE_TARGET, "--locked", "--offline", "--", "-D", "warnings"][..]),
+        ("TEST", &["test", "--workspace", "--target", NATIVE_TARGET, "--locked", "--offline"][..]),
+        ("RELEASE", &["build", "--workspace", "--release", "--target", NATIVE_TARGET, "--locked", "--offline"][..]),
+    ] {
+        cargo_gate(run, wt, &target, label, args)?;
+    }
+    Ok(())
+}
+
+fn diagnostics(run: &Path, wt: &Path, head: &str, home: &Path, lock: &[u8], full: bool) -> Result<DiagnosticOutcome> {
+    record(run, "PASS", "PINNED_HEAD", head)?;
+    let blob = git_text(wt, &["hash-object", "--no-filters", "Cargo.lock"])?;
+    if blob != LOCK_BLOB {
+        return Err(err(format!("unexpected Cargo.lock blob {blob}")));
+    }
+    record(run, "PASS", "LOCK_BLOB", &blob)?;
+    cache_evidence(run, home, lock)?;
+
+    match verify_native_host(run)? {
+        DiagnosticOutcome::Blocked => return Ok(DiagnosticOutcome::Blocked),
+        DiagnosticOutcome::Complete => {}
+    }
+    logged(run, "CARGO_VERSION", Command::new("cargo").arg("--version"))?;
+    publication(run, wt)?;
+    workspace_gates(run, wt, full)?;
+    Ok(DiagnosticOutcome::Complete)
 }
 fn execute(run: &Path) -> Result<u8> {
     fs::write(run.join("results.tsv"), "timestamp\tstatus\tcheck\tdetail\n")?;
@@ -317,28 +357,28 @@ fn execute(run: &Path) -> Result<u8> {
         return Ok(2);
     }
     let before = snapshot(&wt)?;
-    fs::write(run.join("git-status-before.bin"), &before.1)?;
-    if !before.1.is_empty() {
+    fs::write(run.join("git-status-before.bin"), &before.status)?;
+    if !before.status.is_empty() {
         record(run, "BLOCKED", "WORKTREE_CLEAN", "Existing changes preserved; use a clean pinned checkout")?;
         return Ok(2);
     }
     record(run, "PASS", "WORKTREE_CLEAN", "No tracked or non-ignored untracked changes")?;
-    let result = diagnostics(run, &wt, &head, &home, &before.2);
+    let full = env::var("FULL").as_deref() == Ok("1");
+    let result = diagnostics(run, &wt, &head, &home, &before.lock, full);
     let after = snapshot(&wt)?;
-    fs::write(run.join("git-status-after.bin"), &after.1)?;
+    fs::write(run.join("git-status-after.bin"), &after.status)?;
     if before != after {
         record(run, "FAIL", "SOURCE_PRESERVATION", "HEAD, lockfile bytes or Git status changed; no rollback attempted")?;
         return Ok(1);
     }
     record(run, "PASS", "SOURCE_PRESERVATION", "HEAD, lockfile bytes and Git status unchanged")?;
     match result {
-        Ok(true) => {
-            let full = env::var("FULL").as_deref() == Ok("1");
+        Ok(DiagnosticOutcome::Complete) => {
             record(run, "PASS", if full { "FULL_NATIVE_GATES" } else { "NATIVE_DIAGNOSTICS" },
                 "Only executed gates are accepted")?;
             Ok(0)
         }
-        Ok(false) => Ok(2),
+        Ok(DiagnosticOutcome::Blocked) => Ok(2),
         Err(e) => {
             record(run, "FAIL", "DIAGNOSTIC_STOP", &e.to_string())?;
             Ok(1)
