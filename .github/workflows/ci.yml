@@ -43,6 +43,11 @@ jobs:
           for f in scripts/*.sh; do bash -n "$f"; done
           ! grep -n 'staywatch' scripts/*.sh
 
+      - name: Endurance evidence and dashboard regressions
+        run: |
+          bash scripts/test-endurance-log.sh
+          node scripts/test-graph-dashboard.mjs
+
       - name: Bootstrap source-status regression
         run: bash scripts/test-bootstrap-status.sh
 
@@ -81,11 +86,8 @@ jobs:
       - name: Cargo format, check, clippy, and tests
         run: |
           set -euo pipefail
-          cargo fmt --all -- --check
-          cargo check --workspace --locked
-          cargo clippy --workspace --all-targets --locked -- -D warnings
-          cargo test --workspace --locked
+          cargo run --locked -p xtask -- gate full
           status="$(cargo run --quiet --locked -p huntsman-dingo -- status)"
           test "$status" = '{"name":"huntsman-dingo","version":"0.1.0","status":"ready","mode":"local-only"}'
           printf 'DOCUMENTED_CLI_STATUS_PASS\n'
-          cargo build --release --workspace --locked
+          test -x target/verification/release/huntsman-dingo

@@ -104,12 +104,16 @@ fn live_http_import_and_graph_survive_server_restart() -> Result<(), Box<dyn std
             port,
             "POST",
             "/api/investigations",
-            br#"{\"title\":\"   \"}"#,
+            br#"{"title":"   "}"#,
             None,
         )?;
         assert_eq!(
             status, 400,
             "invalid title should be a client error: {body}"
+        );
+        assert!(
+            !database.exists(),
+            "invalid title must not create the database"
         );
         let (status, body) = request(
             port,
@@ -135,6 +139,19 @@ fn live_http_import_and_graph_survive_server_restart() -> Result<(), Box<dyn std
         )?;
         assert_eq!(status, 200, "{graph}");
         assert!(graph.contains("Example"), "{graph}");
+        for invalid in [
+            "investigation_id",
+            "investigation_id=",
+            "investigation_id=invalid",
+            "investigation_id=0",
+            "investigation_id=9223372036854775808",
+            "investigation_id=1&investigation_id=2",
+        ] {
+            let path = format!("/api/graph?{invalid}");
+            let (status, body) = request(port, "GET", &path, b"", None)?;
+            assert_eq!(status, 400, "{path}: {body}");
+            assert_eq!(body, r#"{"error":"invalid_investigation_id"}"#);
+        }
     }
     {
         let _server = start(binary, &database, port)?;
