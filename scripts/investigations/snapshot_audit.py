@@ -34,6 +34,8 @@ def amount(value):
 
 def parse(path, key, financial):
     # Hash the very bytes parsed, even if the original path is later replaced.
+    if not path.is_file():
+        raise ValueError("expected regular file")
     with path.open("rb") as source:
         raw = source.read(MAX_BYTES + 1)
     if len(raw) > MAX_BYTES:
@@ -135,6 +137,10 @@ def compare(prior, later, cutoff, key=None, financial=False):
         "coverage": "UNKNOWN",
         "validity": [dict(Counter(validity(r, day) for r in data.values()))
                      for data in (before, after)],
+        "retained_expired_ids": sorted(
+            identity for identity in before.keys() & after.keys()
+            if validity(after[identity], day) == "expired"
+        ),
         "added_ids": sorted(after.keys() - before.keys()),
         "missing_ids": sorted(before.keys() - after.keys()),
         "changed_fields": changes,

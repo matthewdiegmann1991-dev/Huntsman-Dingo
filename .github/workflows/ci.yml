@@ -102,6 +102,12 @@ jobs:
           printf 'DOCUMENTED_CLI_STATUS_PASS\n'
           test -x target/verification/release/huntsman-dingo
 
+      - name: Compare Rust release audit reports to host reference and set oracle
+        run: |
+          export HUNTSMAN_AUDIT_BINARY="$CARGO_TARGET_DIR/release/huntsman-dingo"
+          test -x "$HUNTSMAN_AUDIT_BINARY"
+          python3 -B -m unittest discover -s scripts/investigations -p "test_snapshot_audit.py" -v
+
       - name: Stage release and exercise service restart
         timeout-minutes: 3
         run: bash scripts/test-staged-release.sh

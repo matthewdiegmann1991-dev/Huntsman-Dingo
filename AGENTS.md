@@ -48,7 +48,7 @@ Deliver and maintain Huntsman-Dingo as a functional, no-root Android AArch64 Ter
 
 ## Reusable evidence checks
 - When comparing authorised local CSV snapshots with stable IDs, use the offline
-  comparison in docs/snapshot-audit.md. Keep inputs and record-level results
+  Rust snapshot-audit command in docs/snapshot-audit.md. Keep inputs and record-level results
   private. Select financial mode only for applicable balance data.
 - For evidence claims, evaluate origin, observation date, validity period,
   coverage and independent corroboration separately. A missing row alone

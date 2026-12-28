@@ -123,6 +123,10 @@ fn normalize(name: &str, value: &mut String, financial: bool) -> Result<()> {
 
 fn read(path: &str, key: Option<&str>, financial: bool) -> Result<Snapshot> {
     let mut bytes = Vec::new();
+    // Reject named pipes before open, then recheck the actual file handle.
+    if !std::path::Path::new(path).is_file() {
+        return Err("expected regular file");
+    }
     let file = File::open(path).map_err(|_| "cannot open snapshot")?;
     if !file.metadata().is_ok_and(|m| m.is_file()) {
         return Err("expected regular file");
@@ -397,9 +401,7 @@ fn execute(args: &[String]) -> Result<()> {
 }
 
 pub(crate) fn command(args: &[String]) -> std::result::Result<(), String> {
-    execute(args).map_err(|error| {
-        serde_json::json!({"status":"BLOCKED","error":error}).to_string()
-    })
+    execute(args).map_err(|error| serde_json::json!({"status":"BLOCKED","error":error}).to_string())
 }
 
 #[cfg(test)]

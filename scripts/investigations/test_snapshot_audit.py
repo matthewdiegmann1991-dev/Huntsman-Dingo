@@ -1,6 +1,7 @@
 import datetime
 import hashlib
 import json
+import os
 import random
 import subprocess
 import sys
@@ -21,7 +22,26 @@ class ComparisonTests(unittest.TestCase):
         self.b.write_text("id,value\n01,x\n03,z\n")
 
     def compare(self, **options):
-        return audit.compare(self.a, self.b, "2026-06-30", **options)
+        binary = os.environ.get("HUNTSMAN_AUDIT_BINARY")
+        if binary:
+            args = [binary, "snapshot-audit", self.a, self.b, "--cutoff", "2026-06-30"]
+            if options.get("financial"):
+                args.append("--financial")
+            if "key" in options:
+                args.extend(["--id-column", options["key"]])
+            native = subprocess.run(args, capture_output=True, timeout=10, check=False)
+        try:
+            report = audit.compare(self.a, self.b, "2026-06-30", **options)
+        except (ValueError, audit.csv.Error):
+            if binary:
+                self.assertEqual(native.returncode, 1)
+                self.assertFalse(native.stdout)
+                self.assertEqual(json.loads(native.stderr)["status"], "BLOCKED")
+            raise
+        if binary:
+            self.assertEqual(native.returncode, 0, native.stderr)
+            self.assertEqual(json.loads(native.stdout), report)
+        return report
 
     def test_unambiguous_identity_and_missing_coverage(self):
         result = self.compare()
@@ -127,3 +147,45 @@ class ComparisonTests(unittest.TestCase):
                 self.assertEqual(sum(c["reappeared"] for c in cohorts), len(expected & y))
                 absent = {int(i) for c in cohorts for i in c["absent_ids"]}
                 self.assertEqual(absent, expected - y)
+
+    def test_retention_is_independent_of_validity(self):
+        self.a.write_text("record_id,expiry_date\nold,20240101\nnew,20240101\nlost,20240101\n")
+        self.b.write_text("record_id,expiry_date\nold,2024-01-01\nnew,2027-01-01\nadded,20240101\n")
+        report = self.compare()
+        self.assertEqual(report["retained_expired_ids"], ["old"])
+        self.assertEqual(report["changed_fields"], {"new": ["expiry_date"]})
+        self.assertEqual(report["missing_ids"], ["lost"])
+        self.assertEqual(report["cohorts"][0]["absent"], 0)
+
+    def test_multiline_and_escaped_quotes(self):
+        self.a.write_bytes(b'id,description\r\n"001","a,b\r\nc""d"\r\n')
+        self.b.write_bytes(b'description,id\n"a,b\r\nc""d",001')
+        self.assertFalse(self.compare()["changed_fields"])
+
+    def test_rejected_financial_values(self):
+        header = "id,authorised,executed,currency\n"
+        self.b.write_text(header + "01,10,03.0,EUR\n")
+        for invalid in ("NaN", "1e4", "-1", "1.", ".01", "9" * 39, "1." + "0" * 19):
+            self.a.write_text(header + f"01,{invalid},2,EUR\n")
+            with self.subTest(value=invalid), self.assertRaises(ValueError):
+                self.compare(financial=True)
+
+    def test_resource_limits_and_non_regular_files(self):
+        self.b.write_text("id,value\n" + "A,b\n" * (audit.MAX_ROWS + 1))
+        with self.assertRaises(ValueError):
+            self.compare()
+        self.b.write_bytes(b"x" * (audit.MAX_BYTES + 1))
+        with self.assertRaises(ValueError):
+            self.compare()
+        if hasattr(os, "mkfifo"):
+            self.b.unlink()
+            os.mkfifo(self.b)
+            with self.assertRaises(ValueError):
+                self.compare()
+
+    def test_full_size_continuity(self):
+        self.a.write_text("id,value\n" + "".join(f"{i},ok\n" for i in range(20_000)))
+        self.b.write_text("id,value\n" + "".join(f"{i},ok\n" for i in range(20_000) if i % 10))
+        result = self.compare()
+        self.assertEqual(len(result["missing_ids"]), 2000)
+        self.assertEqual(result["cohorts"][0]["reappeared"], 18000)

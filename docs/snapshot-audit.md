@@ -1,7 +1,35 @@
 # Compare local evidence snapshots
 
-Run on a host with Python 3.11+ and two UTF-8 CSV files. The audit makes no
-network calls and adds no Android runtime requirement.
+Use the installed Rust CLI on two regular UTF-8 CSV files. The audit runs
+locally without Python, network access, database changes or a system clock
+dependency. The explicit cutoff makes the analysis reproducible.
+
+```sh
+huntsman-dingo snapshot-audit before.csv after.csv --cutoff 2026-06-30
+huntsman-dingo snapshot-audit a.csv b.csv --cutoff 20260630 --id-column reference --financial
+```
+
+For example, consider two records in the earlier file.
+
+```csv
+id,valid_from,expiry_date
+A,2021-01-01,2025-12-31
+B,2021-01-01,2027-01-01
+```
+
+If the later export contains only A, unchanged, at the June 2026 cutoff,
+`retained_expired_ids` contains A. The missing and eligible absent lists
+contain only B. This distinguishes continued publication from validity.
+Neither the presence of A nor the absence of B establishes operational usage,
+revocation, payment or intent. The audit relies on dates supplied in CSV,
+and does not extract or authenticate credentials or signatures.
+
+### Independent reference
+
+The optional host tool uses Python 3.11+ and a separate CSV parser, calendar
+and decimal implementation. Linux CI compares full JSON reports from the
+release binary against this reference on shared fixtures, including seeded
+comparisons against independently constructed ID sets.
 
 ```sh
 python3 scripts/investigations/snapshot_audit.py before.csv after.csv --cutoff 2026-06-30
@@ -9,7 +37,9 @@ python3 scripts/investigations/snapshot_audit.py a.csv b.csv --cutoff 20260630 -
 python3 -B -m unittest discover -s scripts/investigations -p 'test_snapshot_audit.py' -v
 ```
 
-Use the same columns in either order. Column names are trimmed and case-folded.
+Use the same columns in either order. Column names are trimmed and lowercased
+in Rust. Use ASCII column names for portable matching with Python case folding.
+Data values can be multilingual.
 Provide one stable ID per record, unique across all groups and currencies in
 both snapshots. IDs preserve case and leading zeroes. Automatic selection
 requires exactly one of `id`, `record_id` or `order_id`. If keys are local to
@@ -33,9 +63,15 @@ eligible cohort counts. Each excluded prior ID has a reason. Reappearance is by 
 PASS means a completed comparison. Coverage remains UNKNOWN because the
 inputs cannot establish whether a dataset is complete. Review source receipts
 and changed fields before drawing conclusions. Protect the output as private
-because it contains IDs and file paths. Exit 2 blocks invalid input.
+because it contains IDs and file paths. Invalid snapshots produce a BLOCKED JSON error on
+stderr without a report (Rust exit 1, Python exit 2). Check exit status before
+consuming output.
 Limits per snapshot are 8 MiB, 20,000 data rows, 64 columns and 200,000
-data cells. The CSV parser also enforces its own field limit.
+data cells. The native parser caps names at 128 UTF-8 bytes and fields at
+131,072 bytes. Use doubled quotes within quoted fields, including multiline
+values. Rust rejects stray quotes in unquoted fields. Python counts field
+length in characters and may accept looser quoting. Use the native parser
+for release decisions.
 
 ## Fault tree
 
