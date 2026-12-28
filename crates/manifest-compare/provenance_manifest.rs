@@ -238,6 +238,7 @@ fn inventory_rows(
     declared_removed: &BTreeSet<String>,
     lineage: &RenameLineage,
     head: Option<&HeadInventory>,
+    available_blob_matches: &BTreeMap<String, String>,
 ) -> io::Result<Value> {
     let mut entries = Vec::with_capacity(rows.len());
     let mut counts = BTreeMap::<String, u64>::new();
@@ -272,7 +273,15 @@ fn inventory_rows(
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 if declared_removed.contains(path) {
-                    (path.to_owned(), None, "manifest_declared_removal")
+                    let classification = if head
+                        .and_then(|inventory| inventory.files.get(path))
+                        .is_some_and(|observation| observation["state"] == "present_blob")
+                    {
+                        "manifest_declared_removal_head_present"
+                    } else {
+                        "manifest_declared_removal"
+                    };
+                    (path.to_owned(), None, classification)
                 } else if lineage.deleted.contains(path) {
                     (path.to_owned(), None, "historical_deletion_observed")
                 } else if let Some(candidate) = lineage
@@ -320,6 +329,9 @@ fn inventory_rows(
             "historical_exact_match": lineage.historical.get(&(path.to_owned(), expected.to_ascii_lowercase())),
             "head_observation": head.map(|inventory| {
                 inventory.files.get(path).cloned().unwrap_or_else(|| json!({"state":"absent"}))
+            }),
+            "available_blob_match": available_blob_matches.get(&expected.to_ascii_lowercase()).map(|oid| {
+                json!({"blob_oid":oid,"sha256":expected.to_ascii_lowercase(),"path_proven":false})
             })
         }));
     }
@@ -332,18 +344,82 @@ fn inventory_rows(
 
 /// Compares the original and derived inventories separately. The manifest is
 /// bounded to 16 MiB; file content hashing is streamed in 64 KiB blocks.
-pub fn audit(
+pub(crate) struct ManifestInput {
+    root: Value,
+    pub(crate) requested_digests: BTreeSet<String>,
+}
+impl ManifestInput {
+    pub(crate) fn load(path: &Path) -> io::Result<Self> {
+        const LIMIT: u64 = 16 * 1024 * 1024;
+        if !path.is_file() {
+            return Err(io::Error::other("manifest must be a regular file"));
+        }
+        // Prevent a file-to-FIFO replacement between the preflight and open
+        // from blocking the audit on Linux/Android.
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        let file: File = rustix::fs::open(
+            path,
+            rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::NONBLOCK | rustix::fs::OFlags::CLOEXEC,
+            rustix::fs::Mode::empty(),
+        )
+        .map_err(|error| io::Error::from_raw_os_error(error.raw_os_error()))?
+        .into();
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        let file = File::open(path)?;
+        if !file.metadata()?.is_file() {
+            return Err(io::Error::other("manifest must be a regular file"));
+        }
+        let mut bytes = Vec::new();
+        file.take(LIMIT + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > LIMIT {
+            return Err(io::Error::other("provenance manifest exceeds 16 MiB"));
+        }
+        let root: Value = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+        let original = string_array(root.get("files"), "files")?;
+        let derived = string_array(
+            root.get("derived_workspace")
+                .and_then(|v| v.get("current_file_hashes")),
+            "derived_workspace.current_file_hashes",
+        )?;
+        let requested_digests = original
+            .iter()
+            .chain(derived.iter())
+            .filter_map(|row| row.get("sha256").and_then(Value::as_str))
+            .filter(|hash| hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+            .map(str::to_ascii_lowercase)
+            .collect();
+        Ok(Self {
+            root,
+            requested_digests,
+        })
+    }
+}
+
+#[cfg(test)]
+fn audit(
     repo: &Path,
     manifest: &Path,
     history: &Path,
     pinned_head: Option<&str>,
 ) -> io::Result<Value> {
-    let metadata = manifest.metadata()?;
-    if metadata.len() > 16 * 1024 * 1024 {
-        return Err(io::Error::other("provenance manifest exceeds 16 MiB"));
-    }
-    let bytes = std::fs::read(manifest)?;
-    let root: Value = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+    let input = ManifestInput::load(manifest)?;
+    let matches = if pinned_head.is_some() {
+        super::scan_objects(repo, &input.requested_digests)?.blob_matches
+    } else {
+        BTreeMap::new()
+    };
+    audit_loaded(repo, manifest, &input, history, pinned_head, &matches)
+}
+
+pub(crate) fn audit_loaded(
+    repo: &Path,
+    manifest: &Path,
+    input: &ManifestInput,
+    history: &Path,
+    pinned_head: Option<&str>,
+    available_blob_matches: &BTreeMap<String, String>,
+) -> io::Result<Value> {
+    let root = &input.root;
     let original = string_array(root.get("files"), "files")?;
     let derived = string_array(
         root.get("derived_workspace")
@@ -380,8 +456,22 @@ pub fn audit(
     let head = pinned_head
         .map(|commit| read_head_inventory(repo, commit, &requested))
         .transpose()?;
-    let original_result = inventory_rows(repo, original, &removed, &lineage, head.as_ref())?;
-    let derived_result = inventory_rows(repo, derived, &removed, &lineage, head.as_ref())?;
+    let original_result = inventory_rows(
+        repo,
+        original,
+        &removed,
+        &lineage,
+        head.as_ref(),
+        available_blob_matches,
+    )?;
+    let derived_result = inventory_rows(
+        repo,
+        derived,
+        &removed,
+        &lineage,
+        head.as_ref(),
+        available_blob_matches,
+    )?;
     Ok(json!({
         "manifest": manifest.display().to_string(),
         "original_inventory": original_result,
@@ -390,7 +480,8 @@ pub fn audit(
         "removal_semantics": "manifest_declared_removal_is_explicit_metadata_not_proof_of_intent",
         "loss_semantics": "unexplained_loss_candidate_is_unresolved_until rename lineage and independent source evidence are exhausted",
         "inventories_assessed_independently": true,
-        "manifest_head_commit": head.as_ref().map(|inventory| &inventory.commit)
+        "manifest_head_commit": head.as_ref().map(|inventory| &inventory.commit),
+        "available_blob_match_semantics":"content hash match in available Git object database; not proof of path, reachability or intent"
     }))
 }
 
@@ -398,6 +489,104 @@ pub fn audit(
 mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    // Host fixture; Android app sandboxes may forbid creating a FIFO.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn manifest_input_rejects_fifo() -> io::Result<()> {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(io::Error::other)?
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "huntsman-manifest-fifo-{}-{nonce}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&root)?;
+        let result = (|| -> io::Result<()> {
+            let path = root.join("manifest.fifo");
+            rustix::fs::mknodat(
+                rustix::fs::CWD,
+                &path,
+                rustix::fs::FileType::Fifo,
+                rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
+                0,
+            )
+            .map_err(|error| io::Error::from_raw_os_error(error.raw_os_error()))?;
+            assert!(ManifestInput::load(&path).is_err());
+            Ok(())
+        })();
+        let cleanup = std::fs::remove_dir_all(&root);
+        result?;
+        cleanup
+    }
+
+    #[test]
+    fn available_blob_match_does_not_prove_a_missing_path() -> io::Result<()> {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(io::Error::other)?
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "huntsman-orphan-match-{}-{nonce}",
+            std::process::id()
+        ));
+        let repo = root.join("repo");
+        std::fs::create_dir_all(&repo)?;
+        let result = (|| -> io::Result<()> {
+            let git = |args: &[&str]| -> io::Result<String> {
+                let out = std::process::Command::new("git")
+                    .args(args)
+                    .current_dir(&repo)
+                    .output()?;
+                if !out.status.success() {
+                    return Err(io::Error::other(
+                        String::from_utf8_lossy(&out.stderr).into_owned(),
+                    ));
+                }
+                Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+            };
+            git(&["init", "-q"])?;
+            std::fs::write(repo.join("committed.txt"), b"committed")?;
+            git(&["add", "committed.txt"])?;
+            git(&[
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "commit",
+                "-qm",
+                "initial",
+            ])?;
+            std::fs::write(repo.join("loose.txt"), b"unreachable content")?;
+            let hash = hash_file(&repo.join("loose.txt"))?;
+            let oid = git(&["hash-object", "-w", "loose.txt"])?;
+            std::fs::remove_file(repo.join("loose.txt"))?;
+            let history = root.join("history.jsonl");
+            super::super::history::reconstruct(&repo, &history)?;
+            let manifest = root.join("manifest.json");
+            std::fs::write(
+                &manifest,
+                serde_json::to_vec(&json!({
+                    "files":[{"path":"missing.txt","sha256":hash}],
+                    "derived_workspace":{"current_file_hashes":[]}
+                }))
+                .map_err(io::Error::other)?,
+            )?;
+            let head = git(&["rev-parse", "HEAD"])?;
+            let report = audit(&repo, &manifest, &history, Some(&head))?;
+            let entry = &report["original_inventory"]["entries"][0];
+            assert_eq!(entry["classification"], "unexplained_loss_candidate");
+            assert!(entry["historical_exact_match"].is_null());
+            assert_eq!(entry["head_observation"]["state"], "absent");
+            assert_eq!(entry["available_blob_match"]["blob_oid"], oid);
+            assert_eq!(entry["available_blob_match"]["path_proven"], false);
+            Ok(())
+        })();
+        let cleanup = std::fs::remove_dir_all(&root);
+        result?;
+        cleanup
+    }
 
     #[test]
     fn committed_content_and_worktree_content_are_distinct_observations() -> io::Result<()> {
@@ -456,6 +645,21 @@ mod tests {
             assert_eq!(rows[0]["head_observation"]["sha256"], committed);
             assert_eq!(rows[1]["head_observation"]["state"], "absent");
             assert_eq!(rows[1]["classification"], "match");
+
+            // A local deletion does not establish a committed removal.
+            std::fs::remove_file(repo.join("tracked.txt"))?;
+            std::fs::write(&manifest, serde_json::to_vec(&json!({
+                "files":[{"path":"tracked.txt","sha256":committed}],
+                "derived_workspace":{"current_file_hashes":[],"removed_lockfiles":["tracked.txt"]}
+            })).map_err(io::Error::other)?)?;
+            let report = audit(&repo, &manifest, &history, Some(&pinned))?;
+            let row = &report["original_inventory"]["entries"][0];
+            assert_eq!(
+                row["classification"],
+                "manifest_declared_removal_head_present"
+            );
+            assert_eq!(row["head_observation"]["sha256"], committed);
+            assert!(row["actual_sha256"].is_null());
             Ok(())
         })();
         let cleanup = std::fs::remove_dir_all(&root);
@@ -560,7 +764,7 @@ mod tests {
                 deleted: BTreeSet::new(),
                 historical: BTreeMap::new(),
             };
-            let report = inventory_rows(&root, &rows, &removed, &lineage, None)?;
+            let report = inventory_rows(&root, &rows, &removed, &lineage, None, &BTreeMap::new())?;
             assert_eq!(report["declared_count"], 2);
             for entry in report["entries"]
                 .as_array()
