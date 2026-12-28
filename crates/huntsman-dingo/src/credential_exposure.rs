@@ -91,9 +91,9 @@ fn valid_utc(timestamp: &str) -> bool {
         || b[13] != b':'
         || b[16] != b':'
         || b[19] != b'Z'
-        || b.iter().enumerate().any(|(i, c)| {
-            !matches!(i, 4 | 7 | 10 | 13 | 16 | 19) && !c.is_ascii_digit()
-        })
+        || b.iter()
+            .enumerate()
+            .any(|(i, c)| !matches!(i, 4 | 7 | 10 | 13 | 16 | 19) && !c.is_ascii_digit())
     {
         return false;
     }
@@ -122,9 +122,7 @@ fn valid_utc(timestamp: &str) -> bool {
 
 /// Normalize a reported notice, not a credential or a verified identity.
 /// Receipt authenticity and authorisation are outside this module.
-pub fn normalize(
-    mut record: ExposureRecord,
-) -> Result<NormalizedExposureRecord, ValidationError> {
+pub fn normalize(mut record: ExposureRecord) -> Result<NormalizedExposureRecord, ValidationError> {
     if !valid_utc(&record.observed_at) {
         return Err(ValidationError::InvalidTimestamp);
     }
@@ -241,7 +239,14 @@ mod tests {
     #[test]
     fn rejects_unknown_or_sensitive_fields_without_retaining_them() {
         let input = fixture(ExposureKind::BreachMetadata, EvidenceStatus::Unknown);
-        for field in ["subject", "source_reference", "description", "password", "token", "cookie"] {
+        for field in [
+            "subject",
+            "source_reference",
+            "description",
+            "password",
+            "token",
+            "cookie",
+        ] {
             let mut value = serde_json::to_value(&input).expect("synthetic fixture");
             value[field] = serde_json::json!("synthetic sentinel");
             assert!(serde_json::from_value::<ExposureRecord>(value).is_err());
