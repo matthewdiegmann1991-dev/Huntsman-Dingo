@@ -29,7 +29,7 @@ The audit performs no currency conversions. Include `expiry_date` for an
 expiry filter. The financial profile rejects blank expiry values if present.
 
 The JSON reports all missing, added and changed IDs independently of the
-eligible cohort counts. Reappearance is by ID alone, including changed rows.
+eligible cohort counts. Each excluded prior ID has a reason. Reappearance is by ID alone, including changed rows.
 PASS means a completed comparison. Coverage remains UNKNOWN because the
 inputs cannot establish whether a dataset is complete. Review source receipts
 and changed fields before drawing conclusions. Protect the output as private

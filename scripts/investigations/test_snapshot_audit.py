@@ -1,5 +1,7 @@
+import datetime
 import hashlib
 import json
+import random
 import subprocess
 import sys
 import tempfile
@@ -40,6 +42,7 @@ class ComparisonTests(unittest.TestCase):
         result = self.compare()
         self.assertEqual(result["cohorts"][0]["eligible"], 1)
         self.assertEqual(result["cohorts"][0]["absent"], 0)
+        self.assertEqual(result["excluded_from_prior_cohorts"], {"x": "expired", "z": "unknown"})
         self.assertFalse(result["changed_fields"])
         self.assertEqual(result["validity"][0], {"expired": 1, "within_expiry": 1, "unknown": 1})
 
@@ -95,3 +98,32 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual(p.returncode, 2)
         self.assertFalse(p.stdout)
         self.assertEqual(json.loads(p.stderr)["status"], "BLOCKED")
+
+    def test_generated_continuity_against_set_oracle(self):
+        rng = random.Random(246)
+
+        def write(path, ids):
+            rows = ["id,group,expiry_date,currency,authorised,executed"]
+            for i in sorted(ids):
+                expiry = datetime.date(2026, 6, 30) + datetime.timedelta(days=i % 3 - 1)
+                code = ("AUD", "EUR", "USD")[i % 3]
+                stamp = expiry.strftime(rng.choice(["%Y-%m-%d", "%Y%m%d"]))
+                row = f"{i},{i % 5},{stamp},{code},100,{100 - i % 2}"
+                rows.extend([row] * rng.randint(1, 2))
+            path.write_text("\n".join(rows), encoding="utf-8")
+
+        for case in range(250):
+            with self.subTest(case=case):
+                x, y = [set(rng.sample(range(100), rng.randint(1, 100))) for _ in range(2)]
+                write(self.a, x)
+                write(self.b, y)
+                result = self.compare(financial=True)
+                self.assertEqual(set(map(int, result["added_ids"])), y - x)
+                self.assertEqual(set(map(int, result["missing_ids"])), x - y)
+                self.assertFalse(result["changed_fields"])
+                expected = {i for i in x if i % 2 == 1 and i % 3 != 0}
+                cohorts = result["cohorts"]
+                self.assertEqual(sum(c["eligible"] for c in cohorts), len(expected))
+                self.assertEqual(sum(c["reappeared"] for c in cohorts), len(expected & y))
+                absent = {int(i) for c in cohorts for i in c["absent_ids"]}
+                self.assertEqual(absent, expected - y)

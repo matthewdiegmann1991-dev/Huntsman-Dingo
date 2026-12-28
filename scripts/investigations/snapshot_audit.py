@@ -106,6 +106,7 @@ def compare(prior, later, cutoff, key=None, financial=False):
         raise ValueError("snapshot schemas differ")
     cohorts = {}
     changes = {}
+    exclusion = {}
     for identity, row in sorted(before.items()):
         current = after.get(identity)
         cohort = (row.get("group"), row.get("currency"))
@@ -115,11 +116,11 @@ def compare(prior, later, cutoff, key=None, financial=False):
         if current is not None and row != current:
             changes[identity] = sorted(k for k in fields if row[k] != current[k])
         state = validity(row, day)
-        if state in {"not_yet_valid", "expired"}:
-            continue
-        if "expiry_date" in fields and state == "unknown":
+        if state in {"not_yet_valid", "expired"} or ("expiry_date" in fields and state == "unknown"):
+            exclusion[identity] = state
             continue
         if financial and row["authorised"] <= row["executed"]:
+            exclusion[identity] = "no_positive_balance"
             continue
         stats["eligible"] += 1
         if current is None:
@@ -137,6 +138,7 @@ def compare(prior, later, cutoff, key=None, financial=False):
         "added_ids": sorted(after.keys() - before.keys()),
         "missing_ids": sorted(before.keys() - after.keys()),
         "changed_fields": changes,
+        "excluded_from_prior_cohorts": exclusion,
         "cohorts": [{"group": g, "currency": c, **stats}
                     for (g, c), stats in sorted(cohorts.items())],
     }
