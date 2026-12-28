@@ -291,24 +291,46 @@ fn import_sqlite(db:&Connection,hash:&str,path:&Path)->Result<Stats>{
         let raw_bssid=field(&r,&["bssid","mac"])?;let b=normalize_bssid(raw_bssid).unwrap_or_else(||raw_bssid.to_ascii_lowercase());Some((b,r))
     }).collect::<BTreeMap<_,_>>()}else{BTreeMap::new()};
     let mut st=Stats::default();
-    for table in names{
-        let data=read_table(&source,&table)?;let cols=data.columns;let rows=data.rows;
-        db.execute("INSERT OR REPLACE INTO source_tables(source_sha256,table_name,columns_json,row_count) VALUES(?1,?2,?3,?4)",
-            params![hash,table,serde_json::to_string(&cols)?,rows.len()as i64])?;
-        st.tables+=1;
-        for(i,rawrow)in rows.iter().enumerate(){
-            let n=(i+1)as u64;st.rows+=1;
-            let raw=serde_json::to_string(rawrow)?;
-            if insert_raw(db,hash,&table,n,&raw)?{st.inserted+=1;}
-            if table=="route"{if insert_route(db,hash,n,rawrow)?{st.routes+=1;}continue;}
-            let mut merged=rawrow.clone();
-            if table=="location"{
-                if let Some(raw_bssid)=field(rawrow,&["bssid"]){let b=normalize_bssid(raw_bssid).unwrap_or_else(||raw_bssid.to_ascii_lowercase());
-                    if let Some(net)=network.get(&b){for(k,v)in net{if !v.is_empty(){merged.entry(k.clone()).or_insert_with(||v.clone());}}}
+    for table in names {
+        let escaped = table.replace('"', "\"\"");
+        let mut stmt = source.prepare(&format!("SELECT * FROM \"{escaped}\""))?;
+        let cols: Vec<String> = stmt.column_names().iter().map(|s| s.to_ascii_lowercase()).collect();
+        let mut cursor = stmt.query([])?;
+        let mut count: u64 = 0;
+        while let Some(record) = cursor.next()? {
+            count += 1;
+            st.rows += 1;
+            let mut rawrow = BTreeMap::new();
+            for (index, name) in cols.iter().enumerate() {
+                rawrow.insert(name.clone(), val(record.get_ref(index)?));
+            }
+            let raw = serde_json::to_string(&rawrow)?;
+            if insert_raw(db, hash, &table, count, &raw)? { st.inserted += 1; }
+            if table == "route" {
+                if insert_route(db, hash, count, &rawrow)? { st.routes += 1; }
+                continue;
+            }
+            let mut merged = rawrow.clone();
+            if table == "location" {
+                if let Some(raw_bssid) = field(&rawrow, &["bssid"]) {
+                    let b = normalize_bssid(raw_bssid).unwrap_or_else(|| raw_bssid.to_ascii_lowercase());
+                    if let Some(net) = network.get(&b) {
+                        for (key, value) in net {
+                            if !value.is_empty() {
+                                merged.entry(key.clone()).or_insert_with(|| value.clone());
+                            }
+                        }
+                    }
                 }
             }
-            let _ = insert_observation(db,hash,&table,n,&merged)?;
+            let _ = insert_observation(db, hash, &table, count, &merged)?;
         }
+        drop(cursor);
+        db.execute(
+            "INSERT OR REPLACE INTO source_tables(source_sha256,table_name,columns_json,row_count) VALUES(?1,?2,?3,?4)",
+            params![hash, table, serde_json::to_string(&cols)?, count as i64],
+        )?;
+        st.tables += 1;
     }Ok(st)
 }
 
