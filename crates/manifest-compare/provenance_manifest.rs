@@ -69,12 +69,18 @@ fn string_array<'a>(value: Option<&'a Value>, label: &str) -> io::Result<&'a [Va
 struct RenameLineage {
     current: BTreeMap<String, String>,
     deleted: BTreeSet<String>,
+    historical: BTreeMap<(String, String), Value>,
 }
 
-fn read_rename_lineage(history: &Path, paths: &[String]) -> io::Result<RenameLineage> {
+fn read_rename_lineage(
+    history: &Path,
+    paths: &[String],
+    requested: &BTreeMap<String, BTreeSet<String>>,
+) -> io::Result<RenameLineage> {
     let mut current = BTreeMap::<String, String>::new();
     let mut reverse = BTreeMap::<String, Vec<String>>::new();
     let mut deleted = BTreeSet::new();
+    let mut historical = BTreeMap::new();
     for path in paths {
         current.entry(path.clone()).or_insert_with(|| path.clone());
         reverse.entry(path.clone()).or_default().push(path.clone());
@@ -86,6 +92,38 @@ fn read_rename_lineage(history: &Path, paths: &[String]) -> io::Result<RenameLin
             continue;
         }
         let event: Value = serde_json::from_str(&line).map_err(io::Error::other)?;
+        // Match only requested path/digest pairs in actual history events.
+        // A matching digest attached to a different path is not evidence here.
+        for (side, path_key, hash_key, oid_key) in [
+            ("old", "old_path_utf8", "old_blob_sha256", "old_blob_oid"),
+            ("new", "new_path_utf8", "new_blob_sha256", "new_blob_oid"),
+        ] {
+            let (Some(path), Some(hash), Some(commit), Some(oid)) = (
+                event.get(path_key).and_then(Value::as_str),
+                event.get(hash_key).and_then(Value::as_str),
+                event.get("commit").and_then(Value::as_str),
+                event.get(oid_key).and_then(Value::as_str),
+            ) else {
+                continue;
+            };
+            let valid_oid = |value: &str| {
+                matches!(value.len(), 40 | 64)
+                    && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+                    && value.bytes().any(|byte| byte != b'0')
+            };
+            if !valid_oid(commit) || !valid_oid(oid) {
+                continue;
+            }
+            if requested
+                .get(path)
+                .is_some_and(|digests| digests.contains(hash))
+            {
+                historical.entry((path.to_owned(), hash.to_owned())).or_insert_with(|| {
+                    json!({"commit":commit,"blob_oid":oid,"path":path,"sha256":hash,"event_side":side})
+                });
+            }
+        }
+
         match event.get("classification").and_then(Value::as_str) {
             Some("rename") => {
                 let Some(old) = event.get("old_path_utf8").and_then(Value::as_str) else {
@@ -112,7 +150,86 @@ fn read_rename_lineage(history: &Path, paths: &[String]) -> io::Result<RenameLin
             _ => {}
         }
     }
-    Ok(RenameLineage { current, deleted })
+    Ok(RenameLineage {
+        current,
+        deleted,
+        historical,
+    })
+}
+
+struct HeadInventory {
+    commit: String,
+    files: BTreeMap<String, Value>,
+}
+
+/// Read only the requested paths from the pinned commit, independently of
+/// working-tree contents, using the existing streaming Git blob hasher.
+fn read_head_inventory(
+    repo: &Path,
+    commit: &str,
+    requested: &BTreeMap<String, BTreeSet<String>>,
+) -> io::Result<HeadInventory> {
+    use std::process::{Command, Stdio};
+    if !matches!(commit.len(), 40 | 64) || !commit.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(io::Error::other("invalid pinned commit object ID"));
+    }
+    let child = Command::new("git")
+        .args(["ls-tree", "-r", "-z", commit])
+        .current_dir(repo)
+        .env("GIT_NO_REPLACE_OBJECTS", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let mut child = super::ChildGuard::new(child);
+    let stdout = child
+        .child
+        .stdout
+        .take()
+        .ok_or_else(|| io::Error::other("missing tree output"))?;
+    let mut stream = BufReader::new(stdout);
+    let mut blobs = super::CatFileBatch::spawn(repo)?;
+    let mut files = BTreeMap::new();
+    let mut entry = Vec::new();
+    loop {
+        entry.clear();
+        if stream.read_until(0, &mut entry)? == 0 {
+            break;
+        }
+        if entry.pop() != Some(0) {
+            return Err(io::Error::other("truncated tree entry"));
+        }
+        let tab = entry
+            .iter()
+            .position(|&byte| byte == b'\t')
+            .ok_or_else(|| io::Error::other("malformed tree entry"))?;
+        let Ok(path) = std::str::from_utf8(&entry[tab + 1..]) else {
+            continue;
+        };
+        if !requested.contains_key(path) {
+            continue;
+        }
+        let header = std::str::from_utf8(&entry[..tab]).map_err(io::Error::other)?;
+        let mut parts = header.split_ascii_whitespace();
+        let (Some(mode), Some(kind), Some(oid), None) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+        else {
+            return Err(io::Error::other("malformed tree header"));
+        };
+        let observation = if kind == "blob" {
+            json!({"state":"present_blob","mode":mode,"blob_oid":oid,"sha256":hex(&blobs.hash_blob(oid)?)})
+        } else {
+            json!({"state":"non_blob","mode":mode,"object_oid":oid,"object_type":kind})
+        };
+        files.insert(path.to_owned(), observation);
+    }
+    drop(stream);
+    child.wait_success("git ls-tree")?;
+    blobs.finish()?;
+    Ok(HeadInventory {
+        commit: commit.to_owned(),
+        files,
+    })
 }
 
 fn inventory_rows(
@@ -120,6 +237,7 @@ fn inventory_rows(
     rows: &[Value],
     declared_removed: &BTreeSet<String>,
     lineage: &RenameLineage,
+    head: Option<&HeadInventory>,
 ) -> io::Result<Value> {
     let mut entries = Vec::with_capacity(rows.len());
     let mut counts = BTreeMap::<String, u64>::new();
@@ -198,7 +316,11 @@ fn inventory_rows(
             "resolved_current_path": actual_path,
             "expected_sha256": expected.to_ascii_lowercase(),
             "actual_sha256": actual_hash,
-            "classification": classification
+            "classification": classification,
+            "historical_exact_match": lineage.historical.get(&(path.to_owned(), expected.to_ascii_lowercase())),
+            "head_observation": head.map(|inventory| {
+                inventory.files.get(path).cloned().unwrap_or_else(|| json!({"state":"absent"}))
+            })
         }));
     }
     Ok(json!({
@@ -210,7 +332,12 @@ fn inventory_rows(
 
 /// Compares the original and derived inventories separately. The manifest is
 /// bounded to 16 MiB; file content hashing is streamed in 64 KiB blocks.
-pub fn audit(repo: &Path, manifest: &Path, history: &Path) -> io::Result<Value> {
+pub fn audit(
+    repo: &Path,
+    manifest: &Path,
+    history: &Path,
+    pinned_head: Option<&str>,
+) -> io::Result<Value> {
     let metadata = manifest.metadata()?;
     if metadata.len() > 16 * 1024 * 1024 {
         return Err(io::Error::other("provenance manifest exceeds 16 MiB"));
@@ -235,14 +362,26 @@ pub fn audit(repo: &Path, manifest: &Path, history: &Path) -> io::Result<Value> 
         None => BTreeSet::new(),
     };
     let mut paths = Vec::new();
+    let mut requested = BTreeMap::<String, BTreeSet<String>>::new();
     for row in original.iter().chain(derived.iter()) {
         if let Some(path) = row.get("path").and_then(Value::as_str) {
             paths.push(path.to_owned());
+            if let Some(hash) = row.get("sha256").and_then(Value::as_str).filter(|hash| {
+                hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
+            }) {
+                requested
+                    .entry(path.to_owned())
+                    .or_default()
+                    .insert(hash.to_ascii_lowercase());
+            }
         }
     }
-    let lineage = read_rename_lineage(history, &paths)?;
-    let original_result = inventory_rows(repo, original, &removed, &lineage)?;
-    let derived_result = inventory_rows(repo, derived, &removed, &lineage)?;
+    let lineage = read_rename_lineage(history, &paths, &requested)?;
+    let head = pinned_head
+        .map(|commit| read_head_inventory(repo, commit, &requested))
+        .transpose()?;
+    let original_result = inventory_rows(repo, original, &removed, &lineage, head.as_ref())?;
+    let derived_result = inventory_rows(repo, derived, &removed, &lineage, head.as_ref())?;
     Ok(json!({
         "manifest": manifest.display().to_string(),
         "original_inventory": original_result,
@@ -250,7 +389,8 @@ pub fn audit(repo: &Path, manifest: &Path, history: &Path) -> io::Result<Value> 
         "declared_removed_lockfiles": removed,
         "removal_semantics": "manifest_declared_removal_is_explicit_metadata_not_proof_of_intent",
         "loss_semantics": "unexplained_loss_candidate_is_unresolved_until rename lineage and independent source evidence are exhausted",
-        "inventories_assessed_independently": true
+        "inventories_assessed_independently": true,
+        "manifest_head_commit": head.as_ref().map(|inventory| &inventory.commit)
     }))
 }
 
@@ -258,6 +398,142 @@ pub fn audit(repo: &Path, manifest: &Path, history: &Path) -> io::Result<Value> 
 mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn committed_content_and_worktree_content_are_distinct_observations() -> io::Result<()> {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(io::Error::other)?
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "huntsman-head-worktree-{}-{nonce}",
+            std::process::id()
+        ));
+        let repo = root.join("repo");
+        std::fs::create_dir_all(&repo)?;
+        let result = (|| -> io::Result<()> {
+            let git = |args: &[&str]| -> io::Result<()> {
+                let out = std::process::Command::new("git")
+                    .args(args)
+                    .current_dir(&repo)
+                    .output()?;
+                if !out.status.success() {
+                    return Err(io::Error::other(
+                        String::from_utf8_lossy(&out.stderr).into_owned(),
+                    ));
+                }
+                Ok(())
+            };
+            git(&["init", "-q"])?;
+            std::fs::write(repo.join("tracked.txt"), b"committed")?;
+            let committed = hash_file(&repo.join("tracked.txt"))?;
+            git(&["add", "tracked.txt"])?;
+            git(&[
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "commit",
+                "-qm",
+                "initial",
+            ])?;
+            std::fs::write(repo.join("tracked.txt"), b"modified")?;
+            let modified = hash_file(&repo.join("tracked.txt"))?;
+            std::fs::write(repo.join("untracked.txt"), b"committed")?;
+            let history = root.join("history.jsonl");
+            super::super::history::reconstruct(&repo, &history)?;
+            let manifest = root.join("manifest.json");
+            std::fs::write(&manifest, serde_json::to_vec(&json!({
+                "files":[{"path":"tracked.txt","sha256":committed},{"path":"untracked.txt","sha256":committed}],
+                "derived_workspace":{"current_file_hashes":[]}
+            })).map_err(io::Error::other)?)?;
+            let pinned = super::super::git_output(&repo, &["rev-parse", "HEAD"])?;
+            let report = audit(&repo, &manifest, &history, Some(&pinned))?;
+            let rows = &report["original_inventory"]["entries"];
+            assert_eq!(rows[0]["actual_sha256"], modified);
+            assert_eq!(rows[0]["classification"], "content_changed");
+            assert_eq!(rows[0]["head_observation"]["state"], "present_blob");
+            assert_eq!(rows[0]["head_observation"]["sha256"], committed);
+            assert_eq!(rows[1]["head_observation"]["state"], "absent");
+            assert_eq!(rows[1]["classification"], "match");
+            Ok(())
+        })();
+        let cleanup = std::fs::remove_dir_all(&root);
+        result?;
+        cleanup
+    }
+
+    #[test]
+    fn exact_historical_hash_requires_the_same_path() -> io::Result<()> {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(io::Error::other)?
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "huntsman-historical-match-{}-{nonce}",
+            std::process::id()
+        ));
+        let repo = root.join("repo");
+        std::fs::create_dir_all(&repo)?;
+        let result = (|| -> io::Result<()> {
+            let git = |args: &[&str]| -> io::Result<()> {
+                let out = std::process::Command::new("git")
+                    .args(args)
+                    .current_dir(&repo)
+                    .output()?;
+                if !out.status.success() {
+                    return Err(io::Error::other(
+                        String::from_utf8_lossy(&out.stderr).into_owned(),
+                    ));
+                }
+                Ok(())
+            };
+            git(&["init", "-q"])?;
+            std::fs::write(repo.join("deleted.txt"), b"historical bytes")?;
+            let hash = hash_file(&repo.join("deleted.txt"))?;
+            git(&["add", "deleted.txt"])?;
+            git(&[
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "commit",
+                "-qm",
+                "add",
+            ])?;
+            git(&["rm", "-q", "deleted.txt"])?;
+            git(&[
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "commit",
+                "-qm",
+                "delete",
+            ])?;
+            let history = root.join("history.jsonl");
+            super::super::history::reconstruct(&repo, &history)?;
+            let manifest = root.join("manifest.json");
+            std::fs::write(&manifest, serde_json::to_vec(&json!({
+                "files":[{"path":"deleted.txt","sha256":hash},{"path":"unproven.txt","sha256":hash}],
+                "derived_workspace":{"current_file_hashes":[]}
+            })).map_err(io::Error::other)?)?;
+            let report = audit(&repo, &manifest, &history, None)?;
+            let rows = &report["original_inventory"]["entries"];
+            assert_eq!(rows[0]["historical_exact_match"]["sha256"], hash);
+            assert!(
+                rows[0]["historical_exact_match"]["commit"]
+                    .as_str()
+                    .is_some()
+            );
+            assert!(rows[1]["historical_exact_match"].is_null());
+            assert_eq!(rows[1]["classification"], "unexplained_loss_candidate");
+            Ok(())
+        })();
+        let cleanup = std::fs::remove_dir_all(&root);
+        result?;
+        cleanup
+    }
 
     #[test]
     fn declared_removal_with_present_worktree_file_is_not_silently_matched() -> io::Result<()> {
@@ -282,8 +558,9 @@ mod tests {
             let lineage = RenameLineage {
                 current: BTreeMap::new(),
                 deleted: BTreeSet::new(),
+                historical: BTreeMap::new(),
             };
-            let report = inventory_rows(&root, &rows, &removed, &lineage)?;
+            let report = inventory_rows(&root, &rows, &removed, &lineage, None)?;
             assert_eq!(report["declared_count"], 2);
             for entry in report["entries"]
                 .as_array()
@@ -342,7 +619,7 @@ mod tests {
                 &history,
                 b"{\"classification\":\"rename\",\"old_path_utf8\":\"historical.txt\",\"new_path_utf8\":\"renamed.txt\"}\n{\"classification\":\"historical_deletion\",\"old_path_utf8\":\"renamed.txt\"}\n",
             )?;
-            let report = audit(&repo, &manifest, &history)?;
+            let report = audit(&repo, &manifest, &history, None)?;
             assert!(
                 report["inventories_assessed_independently"]
                     .as_bool()
