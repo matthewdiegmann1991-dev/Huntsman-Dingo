@@ -3,6 +3,8 @@
 //! live collection, or persistence. An input digest is not verified evidence.
 use serde::{Deserialize, Serialize};
 
+pub const MAX_NOTICE_BYTES: usize = 1024;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EvidenceStatus {
@@ -74,6 +76,8 @@ impl NormalizedExposureRecord {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ValidationError {
+    InputTooLarge,
+    InvalidJson,
     InvalidDigest,
     InvalidTimestamp,
     ScopeSourceMismatch,
@@ -151,6 +155,16 @@ pub fn normalize(mut record: ExposureRecord) -> Result<NormalizedExposureRecord,
         record,
         assurance: ReceiptAssurance::ReportedUnverified,
     })
+}
+
+/// Bounded entry point for a single caller-provided notice envelope.
+/// Parse errors are intentionally redacted, including unknown-field names.
+pub fn normalize_json(input: &[u8]) -> Result<NormalizedExposureRecord, ValidationError> {
+    if input.len() > MAX_NOTICE_BYTES {
+        return Err(ValidationError::InputTooLarge);
+    }
+    let record = serde_json::from_slice(input).map_err(|_| ValidationError::InvalidJson)?;
+    normalize(record)
 }
 
 /// Notice-only correlation key; does not identify an account or prove validity.
@@ -251,6 +265,20 @@ mod tests {
             value[field] = serde_json::json!("synthetic sentinel");
             assert!(serde_json::from_value::<ExposureRecord>(value).is_err());
         }
+    }
+
+    #[test]
+    fn bounded_json_entry_point_rejects_malformed_and_unapproved_input() {
+        assert_eq!(
+            normalize_json(&[b' '; MAX_NOTICE_BYTES + 1]),
+            Err(ValidationError::InputTooLarge)
+        );
+        assert_eq!(normalize_json(b"{"), Err(ValidationError::InvalidJson));
+        let input = fixture(ExposureKind::BreachMetadata, EvidenceStatus::Unknown);
+        let mut value = serde_json::to_value(input).expect("synthetic fixture");
+        value["source"] = serde_json::json!("unapproved_source");
+        let encoded = serde_json::to_vec(&value).expect("synthetic fixture");
+        assert_eq!(normalize_json(&encoded), Err(ValidationError::InvalidJson));
     }
 
     #[test]
