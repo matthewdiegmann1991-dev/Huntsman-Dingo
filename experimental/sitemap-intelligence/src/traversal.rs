@@ -9,13 +9,14 @@ pub struct Planner {
     visited: BTreeSet<String>,
     queued: BTreeSet<String>,
     pending: VecDeque<String>,
+    in_flight: BTreeSet<String>,
     max_documents: usize,
     max_queued: usize,
 }
 impl Planner {
     pub fn new(max_documents: usize, max_queued: usize) -> Self {
         Self { visited: BTreeSet::new(), queued: BTreeSet::new(),
-            pending: VecDeque::new(), max_documents, max_queued }
+            pending: VecDeque::new(), in_flight: BTreeSet::new(), max_documents, max_queued }
     }
     /// Adds a trusted initial sitemap URL. Never initiates a request.
     pub fn seed(&mut self, url: String) -> Result<bool, Error> {
@@ -26,13 +27,15 @@ impl Planner {
         Ok(true)
     }
     pub fn next(&mut self) -> Option<String> {
-        self.pending.pop_front()
+        let url = self.pending.pop_front()?;
+        self.in_flight.insert(url.clone());
+        Some(url)
     }
     /// Registers a successfully parsed sitemap and queues its child sitemaps.
     /// Fails atomically if the declared document or queue limits would be exceeded.
     /// The caller must supply the exact URL previously returned by next().
     pub fn complete(&mut self, parent: &str, inventory: &Inventory) -> Result<usize, Error> {
-        if !self.queued.contains(parent) || self.visited.contains(parent) {
+        if !self.in_flight.contains(parent) || self.visited.contains(parent) {
             return Err(Error::InvalidParent);
         }
         if self.visited.len() >= self.max_documents { return Err(Error::TooManyDocuments); }
@@ -52,9 +55,17 @@ impl Planner {
             self.queued.insert(url.clone());
             self.pending.push_back(url);
         }
+        self.in_flight.remove(parent);
         self.visited.insert(parent.to_owned());
         Ok(count)
     }
+    /// Return a failed lease to the queue without losing the advertised URL.
+    pub fn retry(&mut self, url: &str) -> Result<(), Error> {
+        if !self.in_flight.remove(url) { return Err(Error::InvalidParent); }
+        self.pending.push_back(url.to_owned());
+        Ok(())
+    }
+    pub fn in_flight(&self) -> usize { self.in_flight.len() }
     pub fn completed(&self) -> usize { self.visited.len() }
     pub fn queued_total(&self) -> usize { self.queued.len() }
     pub fn pending(&self) -> usize { self.pending.len() }
@@ -82,16 +93,39 @@ mod tests {
     fn queue_overflow_is_atomic() {
         let mut p = Planner::new(4, 2);
         assert_eq!(p.seed("https://example.org/root.xml".into()), Ok(true));
+        assert_eq!(p.next().as_deref(), Some("https://example.org/root.xml"));
         assert_eq!(p.complete("https://example.org/root.xml",
             &inventory(&["https://example.org/a.xml","https://example.org/b.xml"])), Err(Error::TooManyQueued));
         assert_eq!(p.queued_total(), 1);
         assert_eq!(p.completed(), 0);
     }
     #[test]
+    fn failed_fetch_can_be_retried() {
+        let mut p = Planner::new(2, 2);
+        let parent = "https://example.org/root.xml";
+        assert_eq!(p.seed(parent.into()), Ok(true));
+        assert_eq!(p.next().as_deref(), Some(parent));
+        assert_eq!(p.in_flight(), 1);
+        assert_eq!(p.retry(parent), Ok(()));
+        assert_eq!(p.in_flight(), 0);
+        assert_eq!(p.next().as_deref(), Some(parent));
+        assert_eq!(p.complete(parent, &inventory(&[])), Ok(0));
+        assert_eq!(p.completed(), 1);
+    }
+    #[test]
+    fn cannot_complete_unleased_parent() {
+        let mut p = Planner::new(2, 2);
+        let parent = "https://example.org/root.xml";
+        assert_eq!(p.seed(parent.into()), Ok(true));
+        assert_eq!(p.complete(parent, &inventory(&[])), Err(Error::InvalidParent));
+        assert_eq!(p.pending(), 1);
+    }
+    #[test]
     fn duplicate_parent_completion_rejected() {
         let mut p = Planner::new(1, 1);
         let parent = "https://example.org/root.xml";
         assert_eq!(p.seed(parent.into()), Ok(true));
+        assert_eq!(p.next().as_deref(), Some(parent));
         assert_eq!(p.complete(parent, &inventory(&[])), Ok(0));
         assert_eq!(p.complete(parent, &inventory(&[])), Err(Error::InvalidParent));
     }
