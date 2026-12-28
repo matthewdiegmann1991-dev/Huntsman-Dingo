@@ -89,14 +89,25 @@ fn preserve_original(input: &Path, vault: &Path, bytes: &[u8], hash: &str) -> Re
     let ext = input.extension().and_then(|s| s.to_str())
         .filter(|s| !s.is_empty() && s.len() <= 12 && s.bytes().all(|b| b.is_ascii_alphanumeric())).unwrap_or("bin");
     let target = vault.join(format!("{hash}.{ext}"));
+    reject_symlink_components(&target)?;
     match OpenOptions::new().write(true).create_new(true).open(&target) {
-        Ok(mut file) => { file.write_all(bytes)?; file.sync_all()?; }
+        Ok(mut file) => {
+            file.write_all(bytes)?;
+            file.sync_all()?;
+            // Apply read-only permissions only to the object created by this import.
+            set_mode(&target, 0o400)?;
+        }
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            // Existing objects must not be chmodded or followed through symlinks.
+            reject_symlink_components(&target)?;
+            if !fs::symlink_metadata(&target)?.file_type().is_file() {
+                return Err("vault object is not a regular file".into());
+            }
             if sha256(&fs::read(&target)?) != hash { return Err("vault collision or modified original".into()); }
         }
         Err(e) => return Err(e.into()),
     }
-    set_mode(&target, 0o400)?;
+    reject_symlink_components(&target)?;
     if sha256(&fs::read(&target)?) != hash { return Err("vault copy failed SHA-256 verification".into()); }
     Ok(target)
 }
@@ -473,6 +484,28 @@ mod tests{
         assert!(reject_symlink_components(&linked.join("vault")).is_err());
         assert!(reject_symlink_components(&linked.join("derived.sqlite3")).is_err());
         fs::remove_dir_all(&root).expect("cleanup fixture");
+    }
+    #[cfg(unix)]
+    #[test]
+    fn existing_vault_symlink_is_rejected_without_chmodding_target() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let root = std::env::temp_dir().join(format!(
+            "wigle-vault-link-{}-{}", std::process::id(), now_unix()
+        ));
+        fs::create_dir_all(&root).expect("fixture");
+        let input = root.join("source.csv");
+        let vault = root.join("vault");
+        fs::create_dir(&vault).expect("vault");
+        let bytes = b"fixture";
+        let hash = sha256(bytes);
+        let external = root.join("external");
+        fs::write(&external, bytes).expect("external");
+        let before = fs::metadata(&external).expect("metadata").permissions().mode();
+        symlink(&external, vault.join(format!("{hash}.csv"))).expect("symlink");
+        assert!(preserve_original(&input, &vault, bytes, &hash).is_err());
+        let after = fs::metadata(&external).expect("metadata").permissions().mode();
+        assert_eq!(before, after);
+        fs::remove_dir_all(&root).expect("cleanup");
     }
     #[test]fn invalid_coordinates_not_normalised(){let mut m=BTreeMap::new();m.insert("latitude".into(),"91".into());assert!(!number(&m,&["latitude"]).is_some_and(|v|(-90.0..=90.0).contains(&v)));}
     #[test]fn xml_attrs_and_entities(){assert_eq!(decode_xml("A&amp;B &lt;x&gt;"),"A&B <x>");let a=attrs("<trkpt lat=\"-27.4\" lon='153.0'>");assert_eq!(a.get("lat").map(String::as_str),Some("-27.4"));}
