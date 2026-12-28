@@ -79,7 +79,7 @@ step cargo test --locked --workspace "${cargo_target[@]}"
 step cargo build --locked --workspace --release "${cargo_target[@]}"
 # Bind the receipt to the explicit target and every installed Rust executable,
 # plus the workspace verification tool. These hashes do not establish runtime acceptance.
-for binary in huntsman-dingo manifest-compare hse-node doctor dingo_ui xtask; do
+for binary in huntsman-dingo manifest-compare provenance-audit hse-node doctor dingo_ui xtask; do
   file="$target_dir/$native_target/release/$binary"
   [[ -f "$file" && -x "$file" && ! -L "$file" ]] || fail "Missing regular release executable: $file"
   step sha256sum "$file"

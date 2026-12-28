@@ -1,0 +1,189 @@
+// Linux host only. Chrome uses a private pipe and disposable profile.
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
+import {mkdtempSync, mkdirSync, readFileSync, existsSync, rmSync} from 'node:fs';
+import {createServer} from 'node:net';
+import {tmpdir} from 'node:os';
+import {join, resolve} from 'node:path';
+import {setTimeout as sleep} from 'node:timers/promises';
+
+const root = mkdtempSync(join(tmpdir(), 'dingo-chrome-'));
+const downloads = join(root, 'downloads');
+const binary = resolve(process.argv[2] || 'target/verification/release/huntsman-dingo');
+const children = [];
+function launch(file, args, options) {
+  const child = spawn(file, args, options);
+  children.push(child);
+  child.on('error', error => { child.failure = error; });
+  return child;
+}
+async function waitFor(label, probe) {
+  const deadline = Date.now() + 15000;
+  while (Date.now() < deadline) {
+    for (const child of children) {
+      if (child.failure) throw child.failure;
+      assert(child.exitCode === null && !child.signalCode, 'child stopped during ' + label);
+    }
+    const result = await probe();
+    if (result) return result;
+    await sleep(100);
+  }
+  throw Error('Timeout waiting for ' + label);
+}
+
+async function test() {
+  mkdirSync(downloads);
+  const reservation = createServer().listen(0, '127.0.0.1');
+  await once(reservation, 'listening');
+  const port = reservation.address().port;
+  const origin = 'http://127.0.0.1:' + port;
+  await new Promise(done => reservation.close(done));
+  const app = launch(binary, ['serve', String(port)], {
+    stdio: ['ignore','ignore','inherit'],
+    env: {...process.env, HUNTSMAN_STATE_DIR:root, HUNTSMAN_INVESTIGATIONS_DB:join(root,'cases.sqlite3')}
+  });
+  const get = path => fetch(origin + path, {signal:AbortSignal.timeout(5000)});
+  await waitFor('owned server', async () => {
+    const r = await get('/api/service').catch(() => null);
+    return r?.ok && (await r.text()) === String(app.pid);
+  });
+  const chrome = launch(process.env.CHROME_BIN || 'google-chrome', [
+    '--headless=new', '--no-first-run', '--disable-background-networking',
+    '--disable-dev-shm-usage', '--user-data-dir=' + join(root,'profile'),
+    '--remote-debugging-pipe', 'about:blank'
+  ], {stdio:['ignore','ignore','inherit','pipe','pipe']});
+  await once(chrome, 'spawn');
+  const pending = new Map(), transfers = new Map();
+  let buffer = '', sequence = 0;
+  chrome.stdio[4].setEncoding('utf8').on('data', chunk => {
+    const messages = (buffer + chunk).split('\0');
+    buffer = messages.pop();
+    for (const raw of messages) {
+      const message = JSON.parse(raw);
+      if (message.method === 'Browser.downloadWillBegin') {
+        const {guid, suggestedFilename} = message.params;
+        transfers.set(guid, {suggestedFilename, state:'started'});
+      } else if (message.method === 'Browser.downloadProgress') {
+        const {guid, state} = message.params;
+        if (transfers.has(guid)) transfers.get(guid).state = state;
+      }
+      pending.get(message.id)?.(message);
+    }
+  });
+  function send(method, params = {}, sessionId) {
+    const id = ++sequence;
+    return new Promise((accept, reject) => {
+      const timer = setTimeout(() => reject(Error('Chrome timeout ' + method)), 20000);
+      pending.set(id, reply => {
+        clearTimeout(timer);
+        pending.delete(id);
+        if (reply.error) reject(Error(JSON.stringify(reply.error)));
+        else accept(reply.result);
+      });
+      chrome.stdio[3].write(JSON.stringify({id, method, params, sessionId}) + '\0');
+    });
+  }
+  console.log((await send('Browser.getVersion')).product);
+  await send('Browser.setDownloadBehavior', {behavior:'allowAndName', downloadPath:downloads, eventsEnabled:true});
+  const {targetId} = await send('Target.createTarget', {url:'about:blank'});
+  const {sessionId} = await send('Target.attachToTarget', {targetId, flatten:true});
+  const page = (method, params) => send(method, params, sessionId);
+  async function js(expression) {
+    const reply = await page('Runtime.evaluate', {expression, returnByValue:true, awaitPromise:true, userGesture:true});
+    if (reply.exceptionDetails) throw Error(reply.exceptionDetails.exception?.description || reply.exceptionDetails.text);
+    return reply.result.value;
+  }
+  const size = width => page('Emulation.setDeviceMetricsOverride', {width,height:844,deviceScaleFactor:1,mobile:true});
+  await size(390);
+  await page('Page.navigate', {url:origin + '/'});
+  await waitFor('dashboard', () => js("document.querySelector('#engine')?.textContent === 'Ready'"));
+  await js("window.el = id => document.getElementById(id); true");
+  for (const id of [1,2]) {
+    await js("el('case-title').value='Case " + id + "'; el('case-create').click()");
+    await waitFor('case ' + id, () => js("!el('case-create').disabled && el('graph-case').value === '" + id + "'"));
+    const inserted = await js("(async () => {const r=await fetch('/api/incidents/hibp',{method:'POST',headers:{'Content-Type':'application/json','X-Huntsman-Case':'" + id + "'},body:JSON.stringify({Name:'Example" + id + "',BreachDate:'2024-02-29',IsVerified:true,DataClasses:['Names']})}); return (await r.json()).inserted})()");
+    assert.equal(inserted, 1);
+  }
+  const expected = await (await get('/api/graph?investigation_id=2')).json();
+  assert.equal(expected.investigation_id, 2);
+  assert(expected.nodes.some(n => n.label === 'Example2'));
+  // Delay delivery of a real case 1 response until case 2 has finished.
+  await js(`(async () => {
+    const original = window.fetch.bind(window);
+    let unblock;
+    const hold = new Promise(resolve => {unblock=resolve});
+    window.fetch = async (url, options) => {
+      const response = await original(url, options);
+      if (url === '/api/graph?investigation_id=1') await hold;
+      return response;
+    };
+    function select(id) {
+      el('graph-case').value = id;
+      el('graph-case').dispatchEvent(new Event('change'));
+      if (!el('graph-export').disabled) throw Error('Old export active');
+    }
+    select('1');
+    const slow = refreshGraph();
+    select('2');
+    await refreshGraph();
+    unblock();
+    await slow;
+    window.fetch = original;
+  })()`);
+  const labels = await js("el('graph-nodes').textContent");
+  assert(labels.includes('Example2') && !labels.includes('Example1'), labels);
+  assert.equal(await js("el('graph-export').disabled"), false);
+  await js("document.querySelector('#incidents details').open=true");
+  for (const width of [320,390,768]) {
+    await size(width);
+    const measured = await js("new Promise(done=>requestAnimationFrame(()=>done([innerWidth,document.documentElement.scrollWidth])))");
+    assert.deepEqual(measured, [width,width], 'viewport overflow ' + measured);
+  }
+  await size(390);
+  // Deliver a distinct input gesture for each export. Chrome stores each file
+  // by GUID, so an identical suggested filename cannot overwrite the first.
+  await js("el('graph-export').scrollIntoView({block:'center',behavior:'instant'})");
+  for (const count of [1,2]) {
+    const point = await js(`(() => {
+      const button = el('graph-export');
+      const r = button.getBoundingClientRect();
+      const x = r.left + r.width/2, y = r.top + r.height/2;
+      if (document.elementFromPoint(x,y) !== button) throw Error('Export button obscured');
+      return {x,y};
+    })()`);
+    for (const type of ['mousePressed', 'mouseReleased']) {
+      await page('Input.dispatchMouseEvent', {type,...point,button:'left',clickCount:1});
+    }
+    await waitFor('download ' + count, () => {
+      const transfer = Array.from(transfers)[count-1];
+      if (!transfer) return false;
+      const [guid, {suggestedFilename, state}] = transfer;
+      assert.match(guid, /^[a-f0-9-]+$/i);
+      assert.equal(suggestedFilename, 'huntsman-graph-case-2.json');
+      assert.notEqual(state, 'canceled');
+      const path = join(downloads,guid);
+      if (state !== 'completed' || !existsSync(path)) return false;
+      assert.deepEqual(JSON.parse(readFileSync(path,'utf8')),expected);
+      return true;
+    });
+    console.log('Verified export',count);
+  }
+  assert.equal(transfers.size,2);
+  assert.equal(await (await get('/api/service')).text(),String(app.pid));
+  await send('Browser.close');
+  console.log('CHROME_GRAPH_PASS cases=2 stale_response=discarded verified_downloads=2 widths=320,390,768');
+}
+try {
+  await test();
+} finally {
+  for (const child of children.reverse()) {
+    if (child.pid && child.exitCode === null && !child.signalCode) {
+      const exited = once(child,'exit');
+      child.kill('SIGTERM');
+      await Promise.race([exited,sleep(1500,undefined,{ref:false})]);
+      if (child.exitCode === null && !child.signalCode) child.kill('SIGKILL');
+    }
+  }
+  rmSync(root,{recursive:true,force:true,maxRetries:3});
+}

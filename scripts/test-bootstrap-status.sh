@@ -66,7 +66,7 @@ echo 'BOOTSTRAP_LOCK_FIXTURE_PASS'
 
 # Exercise the production prerequisite block without touching Termux or Git state.
 # A package-manager failure must stop before toolchain checks or repository operations.
-prereq_block="$(sed -n '/^command -v pkg >\/dev\/null /,/^  fail '\''Unable to install Termux build prerequisites'\''/p' "$bootstrap")"
+prereq_block="$(sed -n '/^prerequisites_ready() {$/,/^fi$/p' "$bootstrap")"
 [[ "$prereq_block" == *'pkg install -y '* && "$prereq_block" == *'Unable to install Termux build prerequisites'* ]] ||
   { echo 'FAIL: prerequisite block missing'; exit 1; }
 prereq_log="$tmp/prereq.log"
@@ -74,10 +74,20 @@ run_prereqs() {
   local mode="$1"
   PREREQ_LOG="$prereq_log" PREREQ_MODE="$mode" bash -Eeuo pipefail -c '
     fail() { printf "BLOCKED: %s\\n" "$*" >&2; exit 77; }
-    pkg() { printf "%s\\n" "$*" >> "$PREREQ_LOG"; [[ "$PREREQ_MODE" == success ]]; }
+    pkg() { printf "%s\\n" "$*" >> "$PREREQ_LOG"; [[ "$PREREQ_MODE" != failure ]]; }
+    command() {
+      case "$PREREQ_MODE" in
+        ready|sqlite) return 0 ;;
+        missing_cmp) [[ "$2" != cmp ]] ;;
+        *) [[ "$2" == pkg ]] ;;
+      esac
+    }
+    pkg-config() { [[ "$PREREQ_MODE" != sqlite ]]; }
     eval "$1"
   ' fixture "$prereq_block"
 }
+run_prereqs ready
+[[ ! -e "$prereq_log" ]] || exit 1
 rc=0
 run_prereqs failure >"$tmp/prereq.out" 2>&1 || rc=$?
 [[ "$rc" == 77 ]] || { echo 'FAIL: package-manager failure did not fail closed'; exit 1; }
@@ -89,4 +99,13 @@ grep -Fq 'Unable to install Termux build prerequisites' "$tmp/prereq.out" ||
 run_prereqs success
 [[ "$(wc -l < "$prereq_log")" -eq 1 ]] ||
   { echo 'FAIL: successful prerequisite setup not invoked exactly once'; exit 1; }
+for mode in missing_cmp sqlite; do
+  : > "$prereq_log"
+  run_prereqs "$mode"
+  [[ "$(wc -l < "$prereq_log")" -eq 1 ]]
+  grep -Eq '(^| )diffutils( |$)' "$prereq_log"
+  grep -Eq '(^| )libsqlite( |$)' "$prereq_log"
+done
+first="$(dirname "$bootstrap")/first-install-termux.sh"
+[[ "$(sed -n 's/^ *pkg install -y //p' "$bootstrap")" == "$(sed -n 's/^ *pkg install -y //p' "$first")" ]]
 echo 'BOOTSTRAP_PREREQUISITE_FIXTURE_PASS'

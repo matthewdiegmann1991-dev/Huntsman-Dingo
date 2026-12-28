@@ -4,11 +4,12 @@
 mod history;
 #[path = "provenance_manifest.rs"]
 mod manifest;
+#[path = "publication.rs"]
+mod publication;
 
 use std::{
     collections::BTreeMap,
     env,
-    fs::OpenOptions,
     io::{self, BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
@@ -443,43 +444,10 @@ fn run() -> io::Result<()> {
         "available_object_database_scan_complete": true,
         "full_historical_reconstruction_complete": false
     });
-    let parent = output
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    if !parent.is_dir() {
-        return Err(io::Error::other("report parent directory does not exist"));
-    }
-    let file_name = output
-        .file_name()
-        .ok_or_else(|| io::Error::other("report path has no filename"))?;
-    let nonce = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(io::Error::other)?
-        .as_nanos();
-    let temp_name = format!(
-        ".{}.{}.{}.tmp",
-        file_name.to_string_lossy(),
-        std::process::id(),
-        nonce
-    );
-    let temp_path = parent.join(temp_name);
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temp_path)?;
-    let write_result = (|| -> io::Result<()> {
-        serde_json::to_writer_pretty(&mut file, &report).map_err(io::Error::other)?;
-        file.write_all(b"\n")?;
-        file.sync_all()?;
-        std::fs::hard_link(&temp_path, &output)?;
-        std::fs::remove_file(&temp_path)?;
-        Ok(())
-    })();
-    if write_result.is_err() {
-        let _ = std::fs::remove_file(&temp_path);
-    }
-    write_result?;
+    let mut atomic_output = publication::NoReplaceFile::create(&output)?;
+    serde_json::to_writer_pretty(atomic_output.file_mut()?, &report).map_err(io::Error::other)?;
+    atomic_output.file_mut()?.write_all(b"\n")?;
+    atomic_output.publish(&output)?;
     println!(
         "{}",
         serde_json::to_string(&serde_json::json!({
@@ -646,7 +614,12 @@ mod tests {
             .as_nanos();
         let root = env::temp_dir().join(format!("huntsman-history-{}-{nonce}", std::process::id()));
         let repo = root.join("repo");
-        std::fs::create_dir_all(&repo)?;
+        std::fs::create_dir_all(&repo).map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!("create test repository {}: {error}", repo.display()),
+            )
+        })?;
         let run_git = |args: &[&str]| -> io::Result<()> {
             let status = Command::new("git").args(args).current_dir(&repo).status()?;
             if status.success() {
@@ -718,7 +691,12 @@ mod tests {
         let root = env::temp_dir().join(format!("huntsman-shallow-{}-{nonce}", std::process::id()));
         let source = root.join("source");
         let clone = root.join("clone");
-        std::fs::create_dir_all(&source)?;
+        std::fs::create_dir_all(&source).map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!("create test source {}: {error}", source.display()),
+            )
+        })?;
         let result = (|| -> io::Result<()> {
             let run = |repo: &Path, args: &[&str]| -> io::Result<()> {
                 let status = Command::new("git").args(args).current_dir(repo).status()?;
@@ -811,7 +789,12 @@ mod tests {
             .as_nanos();
         let root = env::temp_dir().join(format!("huntsman-nonutf8-{}-{nonce}", std::process::id()));
         let repo = root.join("repo");
-        std::fs::create_dir_all(&repo)?;
+        std::fs::create_dir_all(&repo).map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!("create test repository {}: {error}", repo.display()),
+            )
+        })?;
         let result = (|| -> io::Result<()> {
             for args in [
                 ["init", "-q", ""],
