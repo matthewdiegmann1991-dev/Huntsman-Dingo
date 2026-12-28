@@ -10,12 +10,20 @@ fail() { printf 'BLOCKED: %s\n' "$*" >&2; exit 77; }
 [[ $# == 0 ]] || fail 'Usage: bash scripts/bootstrap-termux.sh'
 [[ "$(uname -m)" == aarch64 && "${PREFIX:-}" == /data/data/com.termux/files/usr && "$EUID" != 0 ]] ||
   fail 'Unrooted Android AArch64 Termux required'
-# Install missing build prerequisites on a fresh Termux environment.
-# Package installation is deliberately before the executable checks.
-command -v pkg >/dev/null || fail 'Termux package manager unavailable'
-pkg install -y git rust clang pkg-config libsqlite curl coreutils procps util-linux make llvm ||
-  fail 'Unable to install Termux build prerequisites'
-for tool in git bash cargo rustc clang pkg-config curl sha256sum mktemp flock getprop llvm-readelf; do
+# Skip package operations on configured devices, including offline retries.
+prerequisites_ready() {
+  local tool
+  for tool in git cargo rustc clang pkg-config curl sha256sum mktemp flock llvm-readelf make ps setsid nohup install cmp awk grep sed; do
+    command -v "$tool" >/dev/null || return 1
+  done
+  pkg-config --exists sqlite3
+}
+if ! prerequisites_ready; then
+  command -v pkg >/dev/null || fail 'Termux package manager unavailable'
+  pkg install -y git rust clang pkg-config libsqlite curl coreutils procps util-linux make llvm diffutils gawk grep sed ||
+    fail 'Unable to install Termux build prerequisites'
+fi
+for tool in git bash cargo rustc clang pkg-config curl sha256sum mktemp flock getprop llvm-readelf make ps setsid nohup install cmp awk grep sed; do
   command -v "$tool" >/dev/null || fail "Missing prerequisite: $tool"
 done
 pkg-config --exists sqlite3 || fail 'SQLite development files unavailable; install libsqlite'

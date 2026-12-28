@@ -64,4 +64,14 @@ git() {
 if verify_install_binding; then echo 'BINDING_FAIL inspection failure accepted'; exit 1; fi
 unset -f git
 verify_install_binding
-printf 'INSTALL_BINDING_FIXTURE_PASS=9 (synthetic; not native acceptance)\n'
+git -C "$root" remote set-url origin "${repo%.git}"
+verify_install_binding
+git -C "$root" remote set-url origin git@github.com:matthewdiegmann1991-dev/Huntsman-Dingo.git
+verify_install_binding
+git -C "$root" remote set-url origin https://example.invalid/other
+if verify_install_binding; then echo 'BINDING_FAIL unrelated origin accepted'; exit 1; fi
+git -C "$root" remote set-url origin "$repo"
+mv "$HOME/.local/bin/doctor" "$tmp/doctor"
+ln -s "$tmp/doctor" "$HOME/.local/bin/doctor"
+if verify_install_binding; then echo 'BINDING_FAIL symlink accepted'; exit 1; fi
+printf 'INSTALL_BINDING_FIXTURE_PASS=13 (synthetic; not native acceptance)\n'

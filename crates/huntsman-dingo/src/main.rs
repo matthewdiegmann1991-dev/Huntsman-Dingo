@@ -483,6 +483,7 @@ fn handle(mut s: TcpStream, port: u16) -> std::io::Result<()> {
             let (code, typ, body) = graph_api::serve_persisted_graph_response(raw);
             let status = match code {
                 200 => "200 OK",
+                400 => "400 Bad Request",
                 403 => "403 Forbidden",
                 503 => "503 Service Unavailable",
                 _ => "404 Not Found",
