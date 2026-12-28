@@ -63,3 +63,30 @@ run_lock
 [[ -f "$fixture_state/.bootstrap.lock" && ! -s "$fixture_state/.bootstrap.lock" ]] ||
   { echo 'FAIL: absent lock not created safely'; exit 1; }
 echo 'BOOTSTRAP_LOCK_FIXTURE_PASS'
+
+# Exercise the production prerequisite block without touching Termux or Git state.
+# A package-manager failure must stop before toolchain checks or repository operations.
+prereq_block="$(sed -n '/^command -v pkg >\/dev\/null /,/^  fail '\''Unable to install Termux build prerequisites'\''/p' "$bootstrap")"
+[[ "$prereq_block" == *'pkg install -y '* && "$prereq_block" == *'Unable to install Termux build prerequisites'* ]] ||
+  { echo 'FAIL: prerequisite block missing'; exit 1; }
+prereq_log="$tmp/prereq.log"
+run_prereqs() {
+  local mode="$1"
+  PREREQ_LOG="$prereq_log" PREREQ_MODE="$mode" bash -Eeuo pipefail -c '
+    fail() { printf "BLOCKED: %s\\n" "$*" >&2; exit 77; }
+    pkg() { printf "%s\\n" "$*" >> "$PREREQ_LOG"; [[ "$PREREQ_MODE" == success ]]; }
+    eval "$1"
+  ' fixture "$prereq_block"
+}
+rc=0
+run_prereqs failure >"$tmp/prereq.out" 2>&1 || rc=$?
+[[ "$rc" == 77 ]] || { echo 'FAIL: package-manager failure did not fail closed'; exit 1; }
+grep -Fq 'Unable to install Termux build prerequisites' "$tmp/prereq.out" ||
+  { echo 'FAIL: package-manager failure diagnostic missing'; exit 1; }
+[[ "$(wc -l < "$prereq_log")" -eq 1 ]] ||
+  { echo 'FAIL: expected one package-manager attempt'; exit 1; }
+: > "$prereq_log"
+run_prereqs success
+[[ "$(wc -l < "$prereq_log")" -eq 1 ]] ||
+  { echo 'FAIL: successful prerequisite setup not invoked exactly once'; exit 1; }
+echo 'BOOTSTRAP_PREREQUISITE_FIXTURE_PASS'
