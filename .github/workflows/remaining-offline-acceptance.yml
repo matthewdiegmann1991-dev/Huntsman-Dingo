@@ -1,0 +1,70 @@
+name: Remaining offline acceptance
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'experimental/openpgp-inventory/**'
+      - 'experimental/public-key-inventory/**'
+      - 'scripts/**'
+      - 'docs/completion/**'
+      - '.github/workflows/remaining-offline-acceptance.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'experimental/openpgp-inventory/**'
+      - 'experimental/public-key-inventory/**'
+      - 'scripts/**'
+      - 'docs/completion/**'
+      - '.github/workflows/remaining-offline-acceptance.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inventory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        crate: [openpgp-inventory, public-key-inventory]
+    defaults:
+      run:
+        working-directory: experimental/${{ matrix.crate }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Formatting
+        run: cargo fmt --all -- --check
+      - name: Compile
+        if: always()
+        run: cargo check --offline --all-targets
+      - name: Clippy
+        if: always()
+        run: cargo clippy --offline --all-targets -- -D warnings
+      - name: Tests
+        if: always()
+        run: cargo test --offline --all-targets
+      - name: Library documentation tests
+        if: always() && matrix.crate == 'openpgp-inventory'
+        run: cargo test --offline --doc
+      - name: Binary documentation build
+        if: always() && matrix.crate == 'public-key-inventory'
+        run: cargo doc --offline --no-deps
+  python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Python syntax
+        run: python3 -m compileall -q scripts
+      - name: Completion records
+        run: python3 scripts/validate-completion.py
