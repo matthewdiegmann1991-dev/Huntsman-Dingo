@@ -66,6 +66,7 @@ fn main() -> io::Result<()> {
     for html in [false, true] {
         let mut cmd = Command::new(&cargo);
         cmd.env("CARGO_TARGET_DIR", &target);
+        // The package also contains provenance-audit; always select the fixture binary.
         cmd.args([
             "run",
             "--locked",
