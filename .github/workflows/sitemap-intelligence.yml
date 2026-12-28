@@ -38,6 +38,7 @@ jobs:
         id: formatting
         continue-on-error: true
         run: cargo fmt --all -- --check
+      # The committed isolated lockfile matches this crate's current manifest.
       - name: Compile all targets
         run: cargo check --locked --all-targets
       - name: Clippy strict
