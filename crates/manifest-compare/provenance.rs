@@ -8,7 +8,7 @@ mod manifest;
 mod publication;
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     env,
     io::{self, BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
@@ -176,9 +176,10 @@ struct ObjectInventory {
     object_fingerprint: String,
     blob_fingerprint: String,
     type_counts: BTreeMap<String, u64>,
+    blob_matches: BTreeMap<String, String>,
 }
 
-fn scan_objects(repo: &Path) -> io::Result<ObjectInventory> {
+fn scan_objects(repo: &Path, requested: &BTreeSet<String>) -> io::Result<ObjectInventory> {
     let inventory = Command::new("git")
         .args([
             "cat-file",
@@ -204,6 +205,7 @@ fn scan_objects(repo: &Path) -> io::Result<ObjectInventory> {
     let mut object_inventory_hasher = Sha256::new();
     let mut blob_inventory_hasher = Sha256::new();
     let mut object_type_counts = BTreeMap::<String, u64>::new();
+    let mut blob_matches = BTreeMap::new();
     let mut line = Vec::new();
 
     loop {
@@ -240,6 +242,12 @@ fn scan_objects(repo: &Path) -> io::Result<ObjectInventory> {
                 .checked_add(1)
                 .ok_or_else(|| io::Error::other("Git blob count overflow"))?;
             let digest = batch.hash_blob(oid)?;
+            if !requested.is_empty() {
+                let hash = hex(&digest);
+                if requested.contains(&hash) {
+                    blob_matches.entry(hash).or_insert_with(|| oid.to_owned());
+                }
+            }
             blob_inventory_hasher.update(oid.as_bytes());
             blob_inventory_hasher.update(&[0]);
             blob_inventory_hasher.update(&digest);
@@ -255,6 +263,7 @@ fn scan_objects(repo: &Path) -> io::Result<ObjectInventory> {
         object_fingerprint: hex(&object_inventory_hasher.finalize()),
         blob_fingerprint: hex(&blob_inventory_hasher.finalize()),
         type_counts: object_type_counts,
+        blob_matches,
     })
 }
 
@@ -389,7 +398,13 @@ fn run() -> io::Result<()> {
     };
     let shallow = git_output(&repo, &["rev-parse", "--is-shallow-repository"])? == "true";
     let object_format = git_output(&repo, &["rev-parse", "--show-object-format"])?;
-    let inventory = scan_objects(&repo)?;
+    let manifest_path = if manifest_path.is_absolute() {
+        manifest_path
+    } else {
+        repo.join(manifest_path)
+    };
+    let manifest_input = manifest::ManifestInput::load(&manifest_path)?;
+    let inventory = scan_objects(&repo, &manifest_input.requested_digests)?;
     let reachable_objects = count_reachable_objects(&repo)?;
     if reachable_objects > inventory.objects {
         return Err(io::Error::other(format!(
@@ -401,12 +416,14 @@ fn run() -> io::Result<()> {
     let (historical_commits_scanned, historical_path_events) =
         history::reconstruct(&repo, &history_output)?;
 
-    let manifest_path = if manifest_path.is_absolute() {
-        manifest_path
-    } else {
-        repo.join(manifest_path)
-    };
-    let manifest_assessment = manifest::audit(&repo, &manifest_path, &history_output, Some(&head))?;
+    let manifest_assessment = manifest::audit_loaded(
+        &repo,
+        &manifest_path,
+        &manifest_input,
+        &history_output,
+        Some(&head),
+        &inventory.blob_matches,
+    )?;
 
     let generated_unix_time = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -576,7 +593,7 @@ mod tests {
             if !orphan.success() {
                 return Err(io::Error::other("git hash-object failed in fixture"));
             }
-            let inventory = scan_objects(&repo)?;
+            let inventory = scan_objects(&repo, &BTreeSet::new())?;
             let reachable = count_reachable_objects(&repo)?;
             assert!(
                 inventory.objects >= 4,
