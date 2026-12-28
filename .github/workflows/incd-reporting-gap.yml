@@ -1,0 +1,26 @@
+name: INCD reporting-gap audit checks
+on:
+  push:
+    branches:
+      - forensic/incd-reporting-gap-20261228
+    paths:
+      - 'scripts/investigations/**'
+      - '.github/workflows/incd-reporting-gap.yml'
+  pull_request:
+    paths:
+      - 'scripts/investigations/**'
+      - '.github/workflows/incd-reporting-gap.yml'
+permissions:
+  contents: read
+jobs:
+  synthetic-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Python version
+        run: python3 --version
+      - name: Compile source
+        run: python3 -m py_compile scripts/investigations/incd_reporting_gap.py scripts/investigations/test_incd_reporting_gap.py
+      - name: Execute synthetic acceptance and negative controls
+        run: python3 -m unittest discover -s scripts/investigations -p 'test_incd_reporting_gap.py' -v
