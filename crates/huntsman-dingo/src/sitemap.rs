@@ -84,12 +84,16 @@ fn scalar(node: Node<'_, '_>) -> Result<String> {
 }
 
 fn location(value: &str) -> Result<()> {
-    if value.len() > 2048
+    if value.chars().count() >= 2048
         || value.contains(['#', '\\'])
         || value.chars().any(|c| c.is_whitespace() || c.is_control())
         || !(value.starts_with("https://") || value.starts_with("http://"))
     {
         return Err("invalid location");
+    }
+    let authority = value.split_once("://").ok_or("invalid location")?.1;
+    if authority.starts_with('/') {
+        return Err("empty URL authority");
     }
     let url = url::Url::parse(value).map_err(|_| "invalid absolute URL")?;
     if !url.has_host() || !url.username().is_empty() || url.password().is_some() {
@@ -167,7 +171,7 @@ fn parse(xml: &str, as_of: NaiveDate, sha256: String) -> Result<Inventory> {
             }
             Stamp::Instant(t) => {
                 q.timestamp += 1;
-                q.future += usize::from(t.date_naive() > as_of);
+                q.future += usize::from(t.naive_utc().date() > as_of);
             }
             Stamp::Invalid => q.invalid += 1,
             Stamp::Conflict => q.conflicting += 1,
@@ -182,6 +186,7 @@ fn parse(xml: &str, as_of: NaiveDate, sha256: String) -> Result<Inventory> {
 
 #[derive(Default, Serialize)]
 struct Changes {
+    input_relation: &'static str,
     shared: usize,
     added: usize,
     omitted: usize,
@@ -229,6 +234,15 @@ fn compare(a: &Inventory, b: &Inventory) -> Result<Changes> {
         }
     }
     changes.added = b.records.len() - changes.shared;
+    changes.input_relation = if a.quality.sha256 == b.quality.sha256 {
+        "identical_bytes"
+    } else if changes.shared == 0 {
+        "disjoint_locations"
+    } else if changes.uncertain == 0 && a.records == b.records {
+        "equivalent_metadata"
+    } else {
+        "overlapping_locations"
+    };
     Ok(changes)
 }
 
@@ -278,4 +292,63 @@ fn execute(args: &[String]) -> Result<()> {
 
 pub(crate) fn command(args: &[String]) -> std::result::Result<(), String> {
     execute(args).map_err(|error| serde_json::json!({"status":"BLOCKED","error":error}).to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture(entries: &str) -> Result<Inventory> {
+        let xml = format!("<urlset xmlns='{NS}'>{entries}</urlset>");
+        let date = day("2024-02-29").ok_or("invalid fixture")?;
+        parse(&xml, date, String::new())
+    }
+
+    fn row(date: &str) -> String {
+        format!("<url><loc>https://site.invalid/a</loc><lastmod>{date}</lastmod></url>")
+    }
+
+    #[test]
+    fn order_independent_equivalent_offsets() -> Result<()> {
+        let a = row("2024-03-01T01:00:00+02:00");
+        let b = row("2024-02-29T23:00:00Z");
+        for xml in [format!("{a}{b}"), format!("{b}{a}")] {
+            let q = fixture(&xml)?.quality;
+            assert_eq!(q.future, 0);
+            assert_eq!(q.duplicates, 1);
+            assert_eq!(q.timestamp, 1);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn conflicting_duplicates_never_vote() -> Result<()> {
+        let a = row("2024-02-29");
+        let b = row("2024-01-01");
+        let old = fixture(&a)?;
+        for xml in [format!("{a}{b}{a}"), format!("{b}{a}{a}")] {
+            let new = fixture(&xml)?;
+            assert_eq!(new.quality.conflicting, 1);
+            let change = compare(&old, &new)?;
+            assert_eq!(change.uncertain, 1);
+            assert_eq!(change.regressed + change.advanced + change.equal, 0);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn precision_is_not_chronology() -> Result<()> {
+        let a = fixture(&row("2024-02-29"))?;
+        let b = fixture(&row("2024-02-29T00:00:00Z"))?;
+        assert_eq!(compare(&a, &b)?.precision_changed, 1);
+        for invalid in [
+            "2023-02-29",
+            "2024-01-01T00:00:00",
+            "2024-01-01T00:00:00.1234567899Z",
+            "2024-01-01T00:00:00-00:00",
+        ] {
+            assert_eq!(fixture(&row(invalid))?.quality.invalid, 1);
+        }
+        Ok(())
+    }
 }
