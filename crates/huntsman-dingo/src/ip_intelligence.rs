@@ -13,6 +13,7 @@ pub fn inspect(raw: &str) -> Result<String, String> {
         "family": family,
         "scope": scope,
         "globally_routable_candidate": routable,
+        "reachability_verified": false,
         "source": "local-iana-special-purpose-classification",
         "geolocation": null,
         "external_lookup_performed": false
@@ -75,8 +76,23 @@ fn classify_v6(ip: Ipv6Addr) -> (&'static str, bool) {
     if a[0] == 0xfe && a[1] & 0xc0 == 0x80 {
         return ("link_local", false);
     }
-    if a[0] == 0x20 && a[1] == 0x01 && a[2] == 0x0d && a[3] == 0xb8 {
+    let [first, second, third, ..] = ip.segments();
+    // IANA/RFC 3849 and RFC 9637 documentation ranges.
+    if (first == 0x2001 && second == 0x0db8) || (first == 0x3fff && second & 0xf000 == 0) {
         return ("documentation", false);
+    }
+    if first == 0x2001 && second == 2 && third == 0 {
+        return ("benchmarking", false);
+    }
+    // IETF protocol assignments and SRv6 SIDs are not ordinary unicast
+    // candidates. Some specific assignments can be globally reachable;
+    // this deliberately conservative offline label is not a routing test.
+    if (first == 0x2001 && second < 0x0200) || first == 0x5f00 {
+        return ("special_purpose", false);
+    }
+    // IANA's 6to4 reachability entry is conditional, rather than true.
+    if first == 0x2002 {
+        return ("transition", false);
     }
     if ip.to_ipv4_mapped().is_some() {
         return ("ipv4_mapped", false);
@@ -109,6 +125,30 @@ mod tests {
             assert_eq!(parsed["external_lookup_performed"], false);
         }
     }
+    #[test]
+    fn additional_special_purpose_ranges_are_not_public_candidates() {
+        for (ip, scope) in [
+            ("2001:2::1", "benchmarking"),
+            ("2001:2:0:ffff::1", "benchmarking"),
+            ("2001:10::1", "special_purpose"),
+            ("2001:2:1::1", "special_purpose"),
+            ("2002::1", "transition"),
+            ("3fff::1", "documentation"),
+            ("3fff:fff:ffff:ffff:ffff:ffff:ffff:ffff", "documentation"),
+            ("5f00::1", "special_purpose"),
+        ] {
+            let value: serde_json::Value = serde_json::from_str(&inspect(ip).unwrap()).unwrap();
+            assert_eq!(value["scope"], scope, "{ip}");
+            assert_eq!(value["globally_routable_candidate"], false, "{ip}");
+            assert_eq!(value["external_lookup_performed"], false);
+            assert_eq!(value["reachability_verified"], false);
+        }
+        for ip in ["2001:200::1", "3fff:1000::1"] {
+            let value: serde_json::Value = serde_json::from_str(&inspect(ip).unwrap()).unwrap();
+            assert_eq!(value["scope"], "public_candidate", "{ip}");
+        }
+    }
+
     #[test]
     fn rejects_non_ip_targets() {
         for input in ["", "example.com", "127.0.0.1/path", " 8.8.8.8", "999.1.1.1"] {
