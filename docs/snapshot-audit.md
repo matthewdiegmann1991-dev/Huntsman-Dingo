@@ -6,7 +6,7 @@ network calls and adds no Android runtime requirement.
 ```sh
 python3 scripts/investigations/snapshot_audit.py before.csv after.csv --cutoff 2026-06-30
 python3 scripts/investigations/snapshot_audit.py a.csv b.csv --cutoff 20260630 --id-column reference --financial
-python3 -m unittest discover -s scripts/investigations -p 'test_snapshot_audit.py' -v
+python3 -B -m unittest discover -s scripts/investigations -p 'test_snapshot_audit.py' -v
 ```
 
 Use the same columns in either order. Column names are trimmed and case-folded.

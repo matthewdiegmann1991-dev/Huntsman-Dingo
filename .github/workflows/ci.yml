@@ -47,7 +47,10 @@ jobs:
           ! grep -n 'staywatch' scripts/*.sh
 
       - name: Portable snapshot audit regressions
-        run: python3 -m unittest discover -s scripts/investigations -p "test_snapshot_audit.py" -v
+        run: |
+          python3 -B -m unittest discover -s scripts/investigations -p "test_snapshot_audit.py" -v
+          status=$(git status --porcelain --untracked-files=all)
+          [[ -z "$status" ]] || { echo "Audit tests changed the checkout" >&2; exit 1; }
 
       - name: Endurance evidence and dashboard regressions
         run: |
