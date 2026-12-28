@@ -39,7 +39,7 @@ pub fn ingest(
 mod tests {
     use super::*;
     fn evidence() -> EvidenceRef {
-        EvidenceRef { source_sha256: "a".repeat(64), observed_at: "2026-12-28T10:44:29Z".into(), source_kind: "dns".into() }
+        EvidenceRef { source_sha256: "a".repeat(64), observed_at: "2026-12-28T10:44:29Z".into(), source_kind: "dns".into(), observation_sha256: None }
     }
     #[test]
     fn dns_and_tls_edges_are_typed() {
