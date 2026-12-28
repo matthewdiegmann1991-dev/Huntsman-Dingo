@@ -9,9 +9,12 @@ rust-version = "1.87"
 android-cross-sqlite = ["rusqlite/bundled"]
 
 [dependencies]
+base64 = "0.22"
+ring = "0.17.14"
 rusqlite = "0.32"
 serde = { workspace = true }
 serde_json = { workspace = true, features = ["raw_value"] }
+ureq = { version = "2.10", default-features = false, features = ["tls", "json"] }
 
 [lints]
 workspace = true
