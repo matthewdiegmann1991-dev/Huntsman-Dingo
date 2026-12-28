@@ -426,7 +426,14 @@ fn attrs(open:&str)->BTreeMap<String,String>{
         while i<b.len()&&b[i]!=q{i+=1;}if i<=b.len(){out.insert(key,decode_xml(&open[v..i]));}i=i.saturating_add(1);
     }out
 }
-fn decode_xml(s:&str)->String{s.replace("&amp;","&").replace("&lt;","<").replace("&gt;",">").replace("&quot;","\"").replace("&apos;","'")}
+fn decode_xml(s: &str) -> String {
+    // Decode each predefined entity once, not recursively.
+    s.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&")
+}
 fn tag_text(body:&str,tag:&str)->Option<String>{
     let open=format!("<{tag}");let p=body.find(&open)?;let gt=body[p..].find('>')?+p+1;let close=format!("</{tag}>");let end=body[gt..].find(&close)?+gt;
     let v=body[gt..end].trim();if v.is_empty(){None}else{Some(decode_xml(v))}
@@ -512,6 +519,12 @@ fn import_path(input:&Path,vault:&Path,db_path:&Path)->Result<Value>{
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn xml_entities_are_not_recursively_decoded() {
+        assert_eq!(decode_xml("&amp;lt;"), "&lt;");
+        assert_eq!(decode_xml("&amp;amp;"), "&amp;");
+        assert_eq!(decode_xml("&lt;&gt;&amp;"), "<>&");
+    }
     #[test]fn csv_quotes_crlf_and_metadata(){
         let b=b"WigleWifi-1.6,model=fixture,release=15\r\nMAC,SSID,FirstSeen,RSSI,CurrentLatitude,CurrentLongitude\r\nAA:BB:CC:DD:EE:FF,\"Cafe, \"\"North\"\"\",2026-12-26 01:02:03,-61,-27.4,153.0\r\n";
         let doc=csv_records(b).expect("csv");assert_eq!(doc.headers[1],"ssid");assert_eq!(doc.rows[0][1],"Cafe, \"North\"");
