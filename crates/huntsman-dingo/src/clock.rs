@@ -66,14 +66,17 @@ mod tests {
 
     #[test]
     fn the_readings_agree_on_one_clock() {
-        // Taken in order, so each later reading is at most a few seconds after the one before.
         // Bound the conversions by readings on either side, rather than
         // assuming the test completes within an arbitrary five-second window.
-        let before = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+        let before = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default();
         let secs = unix_now();
         let millis = unix_now_millis();
         let nanos = unix_now_nanos();
-        let after = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+        let after = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default();
         assert!(secs >= before.as_secs() && secs <= after.as_secs());
         assert!(u128::from(millis) >= before.as_millis());
         assert!(u128::from(millis) <= after.as_millis());
