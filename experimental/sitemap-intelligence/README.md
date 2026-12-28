@@ -38,3 +38,15 @@ No network fetches, crawling, financial attribution or claims of website ownersh
 **Design trade-off:** The module uses ordered in-memory collections for deterministic output and simplicity; its `max_edges` cap is a count bound, not a strict RSS limit. Source hashes and timestamps are supplied by upstream acquisition and are validated only syntactically here. No source ownership or signature verification is inferred.
 
 **Acceptance:** Five unit tests cover idempotency, independent observations, relation typing, capacity limits and fingerprint relation rejection. Tests have been authored but not executed. Workspace integration, memory profiling, CI and Android Termux verification remain pending.
+
+## 2026-12-28 provenance and infrastructure improvements
+
+**Originating evidence:** The live DNS/TLS register at `evidence/online-dns-tls-2026-12-28.md` contains separate A, MX and certificate observations, while the sitemap parser yields document-hashed URL advertisements.
+
+**Failure mode addressed:** An inventory whose per-observation source hashes disagree with its parent inventory hash must not be ingested as if provenance were coherent. `ingest_sitemap` now returns `InconsistentSourceHash` before mutating the graph.
+
+**Reusable application:** `infrastructure::ingest` atomically adds typed address, mail-exchanger and certificate-fingerprint observations using upstream-supplied `EvidenceRef`. Invalid subjects and graph-capacity overflow fail without partial updates.
+
+**Operational limits:** Neither adapter performs live collection or authenticates upstream hashes; the caller must capture and verify original evidence bytes. Graph cloning provides transactional behaviour but can temporarily duplicate memory and is not yet suitable for the project's 128 MiB RSS target at high edge counts. Domain syntax validation is deliberately minimal. The source URL parser still uses a bounded XML DOM, not a streaming XML parser.
+
+**Acceptance:** Four additional tests cover inconsistent source hashes, typed infrastructure observations, malformed IP rollback and capacity rollback. Tests are authored, not executed. No application workspace membership or runtime interface was modified.
