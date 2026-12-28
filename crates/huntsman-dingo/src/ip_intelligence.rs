@@ -110,6 +110,29 @@ mod tests {
         }
     }
     #[test]
+    fn additional_special_purpose_ranges_are_not_public_candidates() {
+        for (ip, scope) in [
+            ("2001:2::1", "benchmarking"),
+            ("2001:2:0:ffff::1", "benchmarking"),
+            ("2001:10::1", "special_purpose"),
+            ("2001:2:1::1", "special_purpose"),
+            ("2002::1", "transition"),
+            ("3fff::1", "documentation"),
+            ("3fff:fff:ffff:ffff:ffff:ffff:ffff:ffff", "documentation"),
+            ("5f00::1", "special_purpose"),
+        ] {
+            let value: serde_json::Value = serde_json::from_str(&inspect(ip).unwrap()).unwrap();
+            assert_eq!(value["scope"], scope, "{ip}");
+            assert_eq!(value["globally_routable_candidate"], false, "{ip}");
+            assert_eq!(value["external_lookup_performed"], false);
+        }
+        for ip in ["2001:200::1", "3fff:1000::1"] {
+            let value: serde_json::Value = serde_json::from_str(&inspect(ip).unwrap()).unwrap();
+            assert_eq!(value["scope"], "public_candidate", "{ip}");
+        }
+    }
+
+    #[test]
     fn rejects_non_ip_targets() {
         for input in ["", "example.com", "127.0.0.1/path", " 8.8.8.8", "999.1.1.1"] {
             assert!(inspect(input).is_err(), "{input}");
