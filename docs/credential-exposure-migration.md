@@ -1,54 +1,19 @@
-# Credential exposure normalization (initial migration)
+# Credential exposure notice normalization (defensive migration)
 
-## Scope
-
-This is a **partial, offline defensive migration** of Cr3dOv3r concepts, not a port of its credential-testing engine.
-
-Upstream reference: D4Vinci/Cr3dOv3r at commit
-`49bbdbef44d6e339615cb38d45fe3b0b0e747503`.
-Historical Cr3dOv3r heuristics (missing login form, missing failure words) cannot
-reliably establish authenticated sessions. The legacy HIBP v2 and GhostProject
-integration is not copied.
+This draft implements an offline, **notice-metadata-only** boundary. It is not a credential-testing engine. No account lookups, breach dumps, authentication attempts, network adapters, credential collection, or password/token processing are included.
 
 ## Rust contract
 
-`huntsman_dingo::credential_exposure::{ExposureRecord, ExposureKind, EvidenceStatus, normalize, evidence_key}`
+`huntsman_dingo::credential_exposure` distinguishes caller-reported status from evidence assurance. Only fixed scope/source/kind/status enums, a canonical UTC timestamp and a SHA-256 digest of an approved notice are accepted. There are no free-text descriptions, source URLs, subject/account identifiers or secret fields. JSON rejects unknown fields. The normalizer rejects affirmative authentication claims and does not treat negative observations as proof. All normalized receipts retain `reported_unverified` assurance.
 
-- Accept caller-provided metadata only; make no HTTP requests.
-- Require nonempty subject, source, source reference, observation time, description.
-- Require a 64-digit hexadecimal evidence digest supplied by the vault.
-- Reject explicitly labelled credential strings in the subject or description.
-- Reject positive authentication claims; downgrade other authentication observations to UNKNOWN.
-- Preserve PASS/FAIL for breach metadata only as **source-evidence statuses**, not proof of live account compromise.
+The supplied digest is format-checked and canonicalised only. It must refer to approved notice/report bytes, never a password, token, leaked record, account identifier or credential dump. Source authority, consent, timestamp authenticity and digest-to-document verification are not established by this API. The correlation key contains only the typed source and notice digest, not an account or identity.
 
-## Security boundaries and limitations
-
-The string check is a basic guard, **not a comprehensive secret detector**.
-Do not pass raw passwords, authentication tokens, cookies or breach dumps into this API.
-The SHA-256 value is format-checked but **not independently recalculated** here.
-The source reference and timestamp are caller claims until verified by the evidence vault.
-The `evidence_key` tuple is a correlation key, not a cryptographic signature.
-No API keys, credentials or account login operations are required.
+This is an intentionally narrowed schema in an unmerged draft: the earlier free-text record shape is not accepted. It is not a migration of existing production data.
 
 ## Verification
 
-Run from the repository root:
+Run formatting, locked workspace check, strict Clippy, workspace tests and release build; verify exact CI evidence. Test-only fixtures are synthetic. Native Android acceptance remains a distinct gate and must not be inferred from hosted or cross-compiled checks.
 
-```sh
-cargo fmt --all -- --check
-cargo check --workspace --locked
-cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --locked
-cargo build --workspace --release --locked
-```
+## Exclusions
 
-These commands have **not yet been executed** for this branch. GitHub commit success
-does not establish compilation or physical Android AArch64 acceptance.
-
-## Next stages
-
-1. Run Rust CI and repair compilation/lint/test failures.
-2. Introduce structured source receipts with hash verification and privacy-preserving subject identifiers.
-3. Add consent-gated, documented breach metadata adapters with explicit HTTP error and rate-limit classification.
-4. Add disk-backed deduplication, evidence-vault integration and deterministic offline fixtures.
-5. Run native Termux acceptance on an AArch64 Android device, then review integration without automatic merge.
+Do not implement credential testing, third-party account authentication, scraped breach dumps, account-level password exposure checks, or remote collection in this module. Any future defensive metadata interoperability must use separately reviewed, personally nonidentifying and authorised inputs, with independent receipt provenance and bounded local behavior.
