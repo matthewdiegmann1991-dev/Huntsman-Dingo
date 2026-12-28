@@ -75,3 +75,29 @@ mv "$HOME/.local/bin/doctor" "$tmp/doctor"
 ln -s "$tmp/doctor" "$HOME/.local/bin/doctor"
 if verify_install_binding; then echo 'BINDING_FAIL symlink accepted'; exit 1; fi
 printf 'INSTALL_BINDING_FIXTURE_PASS=13 (synthetic; not native acceptance)\n'
+
+# Offline verification must use an explicit pin, never a remote lookup.
+sed -n '/^resolve_expected_revision() {/,/^}/p' scripts/verify-termux.sh > "$tmp/revision"
+[[ -s "$tmp/revision" ]] || { echo 'FAIL: offline revision resolver missing'; exit 1; }
+source "$tmp/revision"
+git() {
+  if [[ "$1" == ls-remote ]]; then
+    printf 'network\n' >> "$tmp/network"
+    printf '%s\trefs/heads/main\n' "$remote"
+  else
+    command git "$@"
+  fi
+}
+unset HUNTSMAN_EXPECTED_SHA
+if resolve_expected_revision offline; then echo 'FAIL: absent offline pin accepted'; exit 1; fi
+export HUNTSMAN_EXPECTED_SHA=invalid
+if resolve_expected_revision offline; then echo 'FAIL: malformed offline pin accepted'; exit 1; fi
+export HUNTSMAN_EXPECTED_SHA="$remote"
+[[ "$(resolve_expected_revision offline)" == "$remote" ]]
+[[ ! -e "$tmp/network" ]] || { echo 'FAIL: offline lookup contacted remote'; exit 1; }
+[[ "$(resolve_expected_revision online)" == "$remote" ]]
+[[ "$(wc -l < "$tmp/network")" == 1 ]]
+if resolve_expected_revision invalid; then echo 'FAIL: unsupported mode accepted'; exit 1; fi
+unset -f git
+unset HUNTSMAN_EXPECTED_SHA
+echo 'OFFLINE_REVISION_FIXTURE_PASS (synthetic transport; no native claim)'

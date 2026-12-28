@@ -19,8 +19,25 @@ else
   exit 3
 fi
 root="$(git rev-parse --show-toplevel)"
-remote="$(git ls-remote "$repo" refs/heads/main | cut -f1)"
-[[ "$remote" =~ ^[0-9a-f]{40}$ ]] || { echo 'Could not resolve canonical main' >&2; exit 4; }
+mode="${HUNTSMAN_VERIFY_MODE:-online}"
+resolve_expected_revision() {
+  local mode="$1" revision
+  case "$mode" in
+    online)
+      revision="$(git ls-remote --exit-code "$repo" refs/heads/main | cut -f1)" || return 1
+      ;;
+    offline)
+      revision="${HUNTSMAN_EXPECTED_SHA:-}"
+      ;;
+    *) return 1 ;;
+  esac
+  [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || return 1
+  printf '%s\n' "$revision"
+}
+remote="$(resolve_expected_revision "$mode")" || {
+  echo 'BLOCKED: online main resolution failed or offline mode needs an exact HUNTSMAN_EXPECTED_SHA' >&2
+  exit 4
+}
 binary="$HOME/.local/bin/huntsman-dingo"
 service="$HOME/.local/bin/huntsman-service"
 receipt="$HOME/.local/state/huntsman-dingo/installed-receipt"
@@ -61,5 +78,14 @@ printf 'DEVICE_PAGE_SIZE_BYTES=%s\n' "$(getconf PAGE_SIZE 2>/dev/null || printf 
 port="${1:-8080}"
 bash "$root/scripts/lib/smoke-dashboard.sh" "$port"
 verify_install_binding || { echo 'FAIL: source or installed files changed during smoke' >&2; exit 5; }
-printf 'SOURCE_AND_INSTALLED_BINDING_PASS github=%s\n' "$remote"
-printf 'HTTP_SMOKE_PASS Android=%s arch=%s github=%s port=%s; Chrome interaction and sustained load not tested\n' "$(getprop ro.build.version.release)" "$(uname -m)" "$remote" "$port"
+if [[ "$mode" == online ]]; then
+  [[ "$(resolve_expected_revision online)" == "$remote" ]] || {
+    echo 'BLOCKED: canonical main changed or could not be rechecked during smoke' >&2
+    exit 4
+  }
+  printf 'SOURCE_AND_INSTALLED_BINDING_PASS github=%s\n' "$remote"
+  printf 'HTTP_SMOKE_PASS Android=%s arch=%s github=%s port=%s; Chrome interaction and sustained load not tested\n' "$(getprop ro.build.version.release)" "$(uname -m)" "$remote" "$port"
+else
+  printf 'LOCAL_SOURCE_AND_INSTALLED_BINDING_PASS revision=%s github_current=UNKNOWN\n' "$remote"
+  printf 'HTTP_SMOKE_PASS Android=%s arch=%s revision=%s verification_mode=offline github_current=UNKNOWN port=%s; Chrome interaction and sustained load not tested\n' "$(getprop ro.build.version.release)" "$(uname -m)" "$remote" "$port"
+fi
