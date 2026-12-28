@@ -396,3 +396,90 @@ fn rejects_incomplete_or_reordered_import_history() -> TestResult<()> {
     assert_eq!(sha256(&good)?, digest);
     Ok(())
 }
+
+fn runner_directory(output: &[u8], scratch: &Scratch) -> TestResult<PathBuf> {
+    let text = String::from_utf8(output.to_vec())?;
+    let directory = text
+        .lines()
+        .find_map(|line| line.strip_prefix("DIRECTORY="))
+        .ok_or_else(|| io::Error::other("runner omitted evidence directory"))?;
+    let directory = PathBuf::from(directory).canonicalize()?;
+    let expected_parent = scratch.0.canonicalize()?;
+    assert_eq!(directory.parent(), Some(expected_parent.as_path()));
+    checked(
+        Command::new("sha256sum")
+            .current_dir(&directory)
+            .args(["-c", "EVIDENCE.sha256"]),
+    )?;
+    Ok(directory)
+}
+
+#[test]
+fn native_runner_preserves_receipts_and_rejects_bad_source_pin() -> TestResult<()> {
+    let scratch = Scratch::new()?;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let runner = root.join("scripts/knowledge-checkpoint-native.sh");
+    let output = Command::new("bash")
+        .arg(&runner)
+        .arg("--local")
+        .arg(&root)
+        .env("HUNTSMAN_ACCEPTANCE_PARENT", &scratch.0)
+        .output()?;
+    assert!(
+        output.status.success(),
+        "runner failed: {}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("CHECKPOINT_ACCEPTANCE=PASS"));
+    assert!(stdout.contains("EVIDENCE_MANIFEST=PASS"));
+    let directory = runner_directory(&output.stdout, &scratch)?;
+    let results = fs::read_to_string(directory.join("RESULT.tsv"))?;
+    for gate in [
+        "input_integrity",
+        "unit_tests",
+        "compile_release",
+        "self_test",
+        "valid_history",
+        "final_parent_integrity",
+        "final_input_integrity",
+    ] {
+        assert!(results.contains(&format!("{gate}\tPASS\t0\t")));
+    }
+    for gate in ["orphan", "duplicate_only", "reordered", "gap", "negative"] {
+        assert!(results.contains(&format!("{gate}\tPASS\t1\t")));
+    }
+    assert!(fs::read_to_string(directory.join("ACCEPTANCE.txt"))?.starts_with("status=PASS\n"));
+
+    let bad_root = scratch.0.join("bad-source");
+    let scripts = bad_root.join("scripts");
+    let fixtures = bad_root.join("crates/huntsman-dingo/tests/fixtures");
+    fs::create_dir_all(&scripts)?;
+    fs::create_dir_all(&fixtures)?;
+    fs::write(
+        scripts.join("knowledge-checkpoint.rs"),
+        b"synthetic invalid source",
+    )?;
+    fs::copy(
+        root.join("crates/huntsman-dingo/tests/fixtures/knowledge_checkpoint.sql"),
+        fixtures.join("knowledge_checkpoint.sql"),
+    )?;
+    let rejected = Command::new("bash")
+        .arg(&runner)
+        .arg("--local")
+        .arg(&bad_root)
+        .env("HUNTSMAN_ACCEPTANCE_PARENT", &scratch.0)
+        .output()?;
+    assert_eq!(rejected.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&rejected.stdout);
+    assert!(stdout.contains("CHECKPOINT_ACCEPTANCE=FAIL"));
+    assert!(stdout.contains("EVIDENCE_MANIFEST=PASS"));
+    let directory = runner_directory(&rejected.stdout, &scratch)?;
+    let results = fs::read_to_string(directory.join("RESULT.tsv"))?;
+    assert!(results.contains("input_integrity\tFAIL\t1\t"));
+    assert!(!results.contains("compile_tests"));
+    assert!(!directory.join("tests").exists());
+    assert!(fs::read_to_string(directory.join("ACCEPTANCE.txt"))?.starts_with("status=FAIL\n"));
+    Ok(())
+}
