@@ -57,7 +57,14 @@ if [[ $1 == build ]]; then
  if [[ $FAULT == missing ]]; then rm "$dir/provenance-audit"; fi
 elif [[ $* == *--no-run* ]]; then
  if [[ $FAULT == changed ]]; then echo bad >> "$dir/huntsman-dingo"; fi
-elif [[ $* == *--ignored* ]]; then
+ [[ " $* " == *" --message-format=json "* ]] || exit 64
+ test_bin="$dir/build/fixture/out/loopback_http_contract"
+ mkdir -p "$(dirname "$test_bin")"
+ cat > "$test_bin" <<'TEST'
+#!/bin/bash
+set -eu
+[[ "$*" == "--ignored --exact endurance::native_candidate_endurance_600s --nocapture --test-threads=1" ]] || exit 64
+dir="$CARGO_TARGET_DIR/aarch64-linux-android/release"
  if [[ $FAULT == fail ]]; then exit 101; fi
  if [[ $FAULT == short ]]; then exit 0; fi
  identity=$(stat -Lc '%d:%i' "$dir/huntsman-dingo")
@@ -69,10 +76,29 @@ elif [[ $* == *--ignored* ]]; then
  if [[ $FAULT != orphan ]]; then echo 'CHILD_REAPED pid=100 signal=9 listener=refused'; fi
  echo 'CANDIDATE_LOOPBACK_PASS slots=600 requests=1200 failures=0 missed_slots=0 elapsed_ms=600000 peak_hwm_kib=5010'
  echo 'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 600.01s'
+TEST
+ chmod 700 "$test_bin"
+ src="$PWD/crates/huntsman-dingo/tests/loopback_http_contract.rs"
+ artifact() {
+   jq -nc --arg src "$src" --arg bin "$1" '{
+     reason:"compiler-artifact", target:{name:"loopback_http_contract",src_path:$src,kind:["test"]},
+     executable:$bin
+   }'
+ }
+ case $FAULT in
+   no_artifact) ;;
+   ambiguous) artifact "$test_bin"; artifact "$dir/other";;
+   wrong_source) src="$PWD/other.rs"; artifact "$test_bin";;
+   outside) cp "$test_bin" "$HOME/outside"; artifact "$HOME/outside";;
+   *) artifact "$test_bin";;
+ esac
+ echo '{"reason":"build-finished","success":true}'
+elif [[ $* == *--ignored* ]]; then
+ exit 64  # The verifier must run the pinned executable directly.
 fi
 SH
 chmod +x "$base/bin"/*
-for spec in valid:0 missing:2 elf:1 smoke:8 mutate:1 dirty:1 changed:1 short:1 mismatch:1 orphan:1 fail:101; do
+for spec in valid:0 no_artifact:77 ambiguous:77 wrong_source:77 outside:77 missing:2 elf:1 smoke:8 mutate:1 dirty:1 changed:1 short:1 mismatch:1 orphan:1 fail:101; do
  FAULT=${spec%:*}
  expected=${spec#*:}
  export FAULT
@@ -80,6 +106,10 @@ for spec in valid:0 missing:2 elf:1 smoke:8 mutate:1 dirty:1 changed:1 short:1 m
  bash scripts/run-native-candidate.sh --full "$sha" >"$base/output" 2>&1 || rc=$?
  echo "SYNTHETIC case=$FAULT exit=$rc expected=$expected"
  [[ $rc == "$expected" ]] || { tail -20 "$base/output"; exit 1; }
+ case $FAULT in
+   no_artifact|ambiguous|wrong_source) grep -Fxq 'BLOCKED: missing or ambiguous Cargo endurance compiler artifact' "$base/output";;
+   outside) grep -Fxq 'BLOCKED: endurance executable outside pinned target directory' "$base/output";;
+ esac
  if [[ $FAULT == valid ]]; then
    grep -Fxq "NATIVE_STAGED_ACCEPTANCE_PASS=$sha" "$base/output"
  else
