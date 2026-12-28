@@ -67,13 +67,17 @@ mod tests {
     #[test]
     fn the_readings_agree_on_one_clock() {
         // Taken in order, so each later reading is at most a few seconds after the one before.
+        // Bound the conversions by readings on either side, rather than
+        // assuming the test completes within an arbitrary five-second window.
+        let before = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
         let secs = unix_now();
         let millis = unix_now_millis();
         let nanos = unix_now_nanos();
-        assert!(secs > 1_577_836_800, "{secs} is before 2020-01-01");
-        assert!((secs * 1_000..=secs * 1_000 + 5_000).contains(&millis));
-        let secs_in_nanos = u128::from(secs) * 1_000_000_000;
-        assert!((secs_in_nanos..=secs_in_nanos + 5_000_000_000).contains(&nanos));
+        let after = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+        assert!(secs >= before.as_secs() && secs <= after.as_secs());
+        assert!(u128::from(millis) >= before.as_millis());
+        assert!(u128::from(millis) <= after.as_millis());
+        assert!(nanos >= before.as_nanos() && nanos <= after.as_nanos());
     }
 
     #[test]
