@@ -3,7 +3,7 @@
 set -euo pipefail
 umask 077
 
-PIN=8cd5d18495cb991437d3f62b4e486cd2908e0a29
+PIN=0fa231ffc260abfb3a634e61476d29b9a42464c4
 BASE="https://raw.githubusercontent.com/matthewdiegmann1991-dev/Huntsman-Dingo/$PIN"
 MODE=download
 ROOT=
@@ -18,7 +18,7 @@ case "${1:-}" in
   *) echo "usage: $0 [--download | --local REPOSITORY_ROOT]" >&2; exit 2 ;;
 esac
 
-WORK="$(mktemp -d "${HUNTSMAN_ACCEPTANCE_PARENT:-$HOME}/huntsman-checkpoint-v4.XXXXXXXX")"
+WORK="$(mktemp -d "${HUNTSMAN_ACCEPTANCE_PARENT:-$HOME}/huntsman-checkpoint-v5.XXXXXXXX")"
 cd "$WORK"
 mkdir logs
 printf 'gate\tstatus\texit_code\telapsed_seconds\n' > RESULT.tsv
@@ -102,7 +102,7 @@ else
   gate fixture_download curl -fsS --location --proto '=https' --proto-redir '=https' --max-time 60 "$BASE/crates/huntsman-dingo/tests/fixtures/knowledge_checkpoint.sql" -o fixture.sql
 fi
 cat > INPUTS.sha256 <<'SHA'
-be98a5b41c4bdc4e24135499fb0a31841408e8c8c5b0843f84bb4417541b2ec9  checkpoint.rs
+a641ba902226bbf8f9ed4e194e8eeb3350913716f92124c246592b99d1b6dc09  checkpoint.rs
 486b8c0958bfb35ce49cd31534538483b2a1fcb5d30353873ae671444edce243  fixture.sql
 SHA
 gate input_integrity sha256sum -c INPUTS.sha256

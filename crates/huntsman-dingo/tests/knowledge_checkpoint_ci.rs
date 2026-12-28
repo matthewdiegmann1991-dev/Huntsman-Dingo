@@ -58,7 +58,7 @@ fn exact_source() -> TestResult<PathBuf> {
     let source = root.join("../../scripts/knowledge-checkpoint.rs");
     assert_eq!(
         sha256(&source)?,
-        "be98a5b41c4bdc4e24135499fb0a31841408e8c8c5b0843f84bb4417541b2ec9"
+        "a641ba902226bbf8f9ed4e194e8eeb3350913716f92124c246592b99d1b6dc09"
     );
     checked(Command::new("sqlite3").arg("--version"))?;
     Ok(source)
@@ -95,6 +95,7 @@ fn rejected(command: &mut Command, diagnostic: &str) -> TestResult<()> {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(!stdout.contains("PINNED_AUDIT=PASS"));
     assert!(!stdout.contains("INGEST=PASS"));
+    assert!(!stdout.contains("TRANSITION=PASS"));
     Ok(())
 }
 
@@ -436,6 +437,8 @@ fn native_runner_preserves_receipts_and_rejects_bad_source_pin() -> TestResult<(
     assert!(stdout.contains("EVIDENCE_MANIFEST=PASS"));
     let directory = runner_directory(&output.stdout, &scratch)?;
     let results = fs::read_to_string(directory.join("RESULT.tsv"))?;
+    let self_test_log = fs::read_to_string(directory.join("logs/self_test.log"))?;
+    assert_eq!(self_test_log.matches("TRANSITION=PASS").count(), 2);
     for gate in [
         "input_integrity",
         "unit_tests",
@@ -481,5 +484,131 @@ fn native_runner_preserves_receipts_and_rejects_bad_source_pin() -> TestResult<(
     assert!(!results.contains("compile_tests"));
     assert!(!directory.join("tests").exists());
     assert!(fs::read_to_string(directory.join("ACCEPTANCE.txt"))?.starts_with("status=FAIL\n"));
+    Ok(())
+}
+
+fn transition_command(
+    binary: &Path,
+    parent: &Path,
+    parent_digest: &str,
+    successor: &Path,
+    successor_digest: &str,
+) -> Command {
+    let mut cmd = Command::new(binary);
+    cmd.arg("verify-transition")
+        .arg(parent)
+        .arg(parent_digest)
+        .arg(successor)
+        .arg(successor_digest);
+    cmd
+}
+
+#[test]
+fn verifies_pinned_transitions_and_rejects_rehashed_changes() -> TestResult<()> {
+    let scratch = Scratch::new()?;
+    let binary = build_release(&scratch, &exact_source()?)?;
+    let parent = scratch.0.join("transition-parent.sqlite");
+    fixture(&parent)?;
+    {
+        let db = rusqlite::Connection::open(&parent)?;
+        db.execute_batch(
+            "CREATE TABLE synthetic_extra(label TEXT COLLATE NOCASE, value BLOB);
+             INSERT INTO synthetic_extra VALUES('Alpha',X'61'),('Alpha',X'61'),('other',X'62');",
+        )?;
+    }
+    let original = sha256(&parent)?;
+    let artifact = scratch.0.join("object.bin");
+    fs::write(&artifact, b"synthetic transition")?;
+    let object = sha256(&artifact)?;
+    let first = scratch.0.join("transition-first.sqlite");
+    let second = scratch.0.join("transition-second.sqlite");
+    checked(&mut ingest_command(
+        &binary,
+        &parent,
+        &original,
+        &artifact,
+        &object,
+        &first,
+    ))?;
+    let first_digest = sha256(&first)?;
+    checked(&mut ingest_command(
+        &binary,
+        &first,
+        &first_digest,
+        &artifact,
+        &object,
+        &second,
+    ))?;
+    let second_digest = sha256(&second)?;
+    checked(&mut transition_command(
+        &binary,
+        &parent,
+        &original,
+        &first,
+        &first_digest,
+    ))?;
+    checked(&mut transition_command(
+        &binary,
+        &first,
+        &first_digest,
+        &second,
+        &second_digest,
+    ))?;
+    rejected(
+        &mut transition_command(&binary, &parent, &original, &second, &second_digest),
+        "transition requires exactly one appended import receipt",
+    )?;
+
+    let mutations = [
+        (
+            "case-change",
+            "UPDATE synthetic_extra SET label='alpha' WHERE label='Alpha';",
+            "transition changed previously preserved rows",
+        ),
+        (
+            "multiplicity",
+            "DELETE FROM synthetic_extra WHERE rowid=1;",
+            "transition changed previously preserved rows",
+        ),
+        (
+            "schema",
+            "CREATE TABLE extra_table(x INTEGER);",
+            "transition changed database schema",
+        ),
+        (
+            "metadata",
+            "PRAGMA user_version=29;",
+            "transition changed database metadata",
+        ),
+        (
+            "parent-link",
+            "UPDATE snapshot_import_receipt SET parent_sha256=printf('%064d',0) WHERE sequence=2;",
+            "transition receipt does not bind the pinned predecessor",
+        ),
+        (
+            "history",
+            "UPDATE snapshot_import_receipt SET recorded_utc='2001-01-01T00:00:00Z' WHERE sequence=1;",
+            "transition changed previously preserved rows",
+        ),
+    ];
+    for (name, sql, diagnostic) in mutations {
+        let altered = scratch.0.join(format!("{name}.sqlite"));
+        fs::copy(&second, &altered)?;
+        {
+            let db = rusqlite::Connection::open(&altered)?;
+            db.execute_batch(sql)?;
+        }
+        let digest = sha256(&altered)?;
+        // Each alteration is individually self-consistent under the V4 audit.
+        checked(Command::new(&binary).arg("audit").arg(&altered).arg(&digest))?;
+        rejected(
+            &mut transition_command(&binary, &first, &first_digest, &altered, &digest),
+            diagnostic,
+        )?;
+        assert_eq!(sha256(&altered)?, digest);
+    }
+    assert_eq!(sha256(&parent)?, original);
+    assert_eq!(sha256(&first)?, first_digest);
+    assert_eq!(sha256(&second)?, second_digest);
     Ok(())
 }
