@@ -6,7 +6,8 @@ use std::collections::{BTreeSet, VecDeque};
 pub enum Error {
     TooManyDocuments,
     TooManyQueued,
-    InvalidParent,}
+    InvalidParent,
+}
 #[derive(Debug, Clone)]
 pub struct Planner {
     visited: BTreeSet<String>,
@@ -262,5 +263,4 @@ mod tests {
             }
         }
     }
-
 }
