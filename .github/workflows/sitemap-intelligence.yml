@@ -44,6 +44,15 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: Unit and doc tests
         run: cargo test --all-targets
+      - name: Test documentation examples
+        run: cargo test --doc
+      - name: Preserve generated lockfile for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: isolated-sitemap-lockfile
+          path: experimental/sitemap-intelligence/Cargo.lock
+          if-no-files-found: error
+          retention-days: 7
       - name: Enforce formatting gate after independent checks
         if: always()
         run: test "${{ steps.formatting.outcome }}" = success
