@@ -191,4 +191,66 @@ mod tests {
             Err(Error::InvalidParent)
         );
     }
+    /// Deterministic state-machine exploration over 1,024 distinct starting seeds.
+    /// Every operation checks accounting invariants and never performs network I/O.
+    #[test]
+    fn seeded_state_machine_regression() {
+        for seed in 0_u64..1024 {
+            let mut state = seed ^ 0x9e3779b97f4a7c15;
+            let mut draw = || {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                state
+            };
+            let capacity = (draw() % 9 + 1) as usize;
+            let max_documents = (draw() % 9 + 1) as usize;
+            let mut planner = Planner::new(max_documents, capacity);
+            let mut leased = BTreeSet::new();
+            let mut completed = BTreeSet::new();
+            for _ in 0..128 {
+                let action = draw() % 5;
+                let url = format!("https://example.org/{}.xml", draw() % 16);
+                match action {
+                    0 => {
+                        let _ = planner.seed(url);
+                    }
+                    1 => {
+                        if let Some(url) = planner.lease_next() {
+                            assert!(leased.insert(url), "duplicate lease, seed={seed}");
+                        }
+                    }
+                    2 => {
+                        if let Some(url) = leased.iter().next().cloned() {
+                            let children = [
+                                format!("https://example.org/{}.xml", draw() % 16),
+                                format!("https://example.org/{}.xml", draw() % 16),
+                            ];
+                            let refs: Vec<&str> = children.iter().map(String::as_str).collect();
+                            if planner.complete(&url, &inventory(&refs)).is_ok() {
+                                leased.remove(&url);
+                                assert!(completed.insert(url), "duplicate completion, seed={seed}");
+                            }
+                        }
+                    }
+                    3 => {
+                        if let Some(url) = leased.iter().next().cloned() {
+                            assert_eq!(planner.retry(&url), Ok(()), "seed={seed}");
+                            leased.remove(&url);
+                        }
+                    }
+                    _ => {
+                        assert_eq!(planner.retry(&url), Err(Error::InvalidParent), "seed={seed}");
+                    }
+                }
+                assert_eq!(planner.in_flight(), leased.len(), "seed={seed}");
+                assert_eq!(planner.completed(), completed.len(), "seed={seed}");
+                assert!(planner.completed() <= max_documents, "seed={seed}");
+                assert!(planner.queued_total() <= capacity, "seed={seed}");
+                assert!(planner.pending() + planner.in_flight() + planner.completed()
+                    == planner.queued_total(), "accounting mismatch, seed={seed}");
+            }
+        }
+    }
+
 }
