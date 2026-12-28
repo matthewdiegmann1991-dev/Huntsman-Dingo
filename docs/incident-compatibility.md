@@ -80,9 +80,25 @@ Open the dashboard at the IPv4 loopback address. Under Incident observations cho
 huntsman-dingo incident-import-page "${CASE_ID:?existing investigation required}"
 ```
 
-The profile requires a nonempty objects array, rejects unknown envelope keys and uses content instead of extensions. The dashboard sends one same-origin POST with an explicit case header. No remote TAXII requests occur. More pages must be supplied individually. The opaque next token is discarded. Bundle ID is returned in the receipt only. Source objects are normalised by the existing STIX parser and share deduplication with JSONL. No original document or digest is stored.
+The profile requires a nonempty objects array, rejects unknown envelope keys and uses content instead of extensions. The dashboard sends one same-origin POST with an explicit case header. No remote TAXII requests occur. More pages must be supplied individually. The opaque next token is discarded. Bundle ID is returned in the receipt only. Source objects are normalised by the existing STIX parser and share deduplication with JSONL. No original document is stored. Bounded uploads now record the exact submitted bytes' SHA-256, byte count and parser-schema receipt.
 
 Malformed framing or a database error rolls back the page. Unsupported objects count as rejections and accepted siblings commit together. Check the counts even after a successful HTTP response. CLI exits unsuccessfully on partial acceptance. Replaying a page is safe after an interrupted response. Test with cargo test --locked -p huntsman-dingo envelope_replay_and_isolation.
+
+## Bounded upload source receipts
+
+The existing 256 KiB upload limit and 64 KiB record limit are unchanged. Each
+bounded metadata upload records a case-scoped receipt with mode, schema,
+SHA-256, byte count, accepted/rejected counts and acquisition time. Receipt
+creation and links to accepted normalised observations use the same SQLite
+transaction; failures roll back together. Exact replay in the same case
+deduplicates the receipt. The local recent-incidents API returns at most eight
+receipt references for each observation, scoped to its case. No input body,
+credential or unsupported raw field is retained. A digest establishes byte
+identity, not source authenticity or independent corroboration.
+
+This is not a bulk-file importer. Existing streaming CLI modes retain their
+original memory behaviour, and only bounded upload/page inputs receive these
+receipts. Native Android runtime acceptance remains separate.
 
 ## Maintenance
 
