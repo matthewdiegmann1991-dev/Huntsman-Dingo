@@ -46,6 +46,9 @@ jobs:
           for f in scripts/*.sh scripts/lib/*.sh; do bash -n "$f"; done
           ! grep -n 'staywatch' scripts/*.sh
 
+      - name: Portable snapshot audit regressions
+        run: python3 -m unittest discover -s scripts/investigations -p "test_snapshot_audit.py" -v
+
       - name: Endurance evidence and dashboard regressions
         run: |
           bash scripts/test-endurance-log.sh
