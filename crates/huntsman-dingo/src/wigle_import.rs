@@ -26,7 +26,6 @@ impl Kind {
 #[derive(Default)]
 struct Stats { rows: u64, inserted: u64, tables: u64, routes: u64 }
 struct CsvDocument { headers: Vec<String>, rows: Vec<Vec<String>>, metadata: BTreeMap<String,String> }
-struct SqliteTableData { columns: Vec<String>, rows: Vec<BTreeMap<String,String>> }
 
 pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
     let args: Vec<OsString> = args.collect();
@@ -272,14 +271,6 @@ fn val(v:ValueRef<'_>)->String{
     match v{ValueRef::Null=>String::new(),ValueRef::Integer(x)=>x.to_string(),ValueRef::Real(x)=>x.to_string(),
         ValueRef::Text(x)=>String::from_utf8_lossy(x).into_owned(),ValueRef::Blob(x)=>format!("hex:{}",x.iter().map(|b|format!("{b:02x}")).collect::<String>())}
 }
-fn read_table(source:&Connection,table:&str)->Result<SqliteTableData>{
-    let esc=table.replace('"',"\"\"");
-    let mut stmt=source.prepare(&format!("SELECT * FROM \"{esc}\""))?;
-    let names:Vec<String>=stmt.column_names().iter().map(|s|s.to_ascii_lowercase()).collect();
-    let mut rows=Vec::new();let mut cursor=stmt.query([])?;
-    while let Some(r)=cursor.next()?{let mut map=BTreeMap::new();for(i,n)in names.iter().enumerate(){map.insert(n.clone(),val(r.get_ref(i)?));}rows.push(map);}
-    Ok(SqliteTableData { columns: names, rows })
-}
 fn import_sqlite(db:&Connection,hash:&str,path:&Path)->Result<Stats>{
     let source=Connection::open_with_flags(path,OpenFlags::SQLITE_OPEN_READ_ONLY|OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
     source.pragma_update(None,"query_only","ON")?;
@@ -287,7 +278,9 @@ fn import_sqlite(db:&Connection,hash:&str,path:&Path)->Result<Stats>{
     if check!="ok"{return Err(format!("source SQLite quick_check failed: {check}").into());}
     let mut s=source.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")?;
     let names=s.query_map([],|r|r.get::<_,String>(0))?.collect::<std::result::Result<Vec<_>,_>>()?;drop(s);
-    // Index enrichment on disk rather than retaining every network row in RAM.
+    // Force SQLite temporary storage to files before creating the enrichment index.
+    // TEMP tables otherwise depend on the connection build/default configuration.
+    db.pragma_update(None, "temp_store", "FILE")?;
     db.execute_batch("CREATE TEMP TABLE IF NOT EXISTS wigle_network_enrichment (bssid TEXT PRIMARY KEY, row_json TEXT NOT NULL); DELETE FROM wigle_network_enrichment;")?;
     if names.iter().any(|name| name == "network") {
         let mut network_stmt = source.prepare("SELECT * FROM network")?;
