@@ -25,20 +25,15 @@ pub fn ingest(
         return Err(Error::InvalidHostname);
     }
     let host = Subject::Host(hostname.to_ascii_lowercase());
-    let mut candidate = graph.clone();
-    let mut added = 0usize;
-    for record in records {
+    let edges = records.iter().map(|record| {
         let (relation, target) = match record {
             Record::Address(ip) => (Relation::ResolvesTo, Subject::Ip(ip.clone())),
             Record::MailExchanger(mx) => (Relation::RoutesMailTo, Subject::MailExchanger(mx.to_ascii_lowercase())),
             Record::CertificateSha256(sha) => (Relation::PresentsCertificate, Subject::CertificateSha256(sha.to_ascii_lowercase())),
         };
-        if candidate.insert(Edge { from: host.clone(), relation, to: target, evidence: evidence.clone() })? {
-            added += 1;
-        }
-    }
-    *graph = candidate;
-    Ok(added)
+        Edge { from: host.clone(), relation, to: target, evidence: evidence.clone() }
+    });
+    graph.insert_batch_atomic(edges).map_err(Error::from)
 }
 #[cfg(test)]
 mod tests {
