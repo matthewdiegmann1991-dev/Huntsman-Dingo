@@ -52,7 +52,7 @@ The workspace verification command is `cargo run --locked -p xtask -- gate full`
 
 ## Android Termux (unrooted)
 
-Install the build and runtime prerequisites using `pkg install git rust clang pkg-config libsqlite curl coreutils procps util-linux make llvm diffutils gawk grep sed` if absent. No root access is required. The installer checks the compiler, SQLite development metadata, HTTP client, and service-manager utilities before building. After the GitHub `main` branch has been published and verified:
+Install the build and runtime prerequisites using `pkg install git rust clang pkg-config libsqlite sqlite curl coreutils procps util-linux make llvm diffutils gawk grep sed` if absent. No root access is required. The installer checks the compiler, SQLite development metadata and the separate SQLite CLI required by checkpoint acceptance tests, HTTP client, and service-manager utilities before building. After the GitHub `main` branch has been published and verified:
 
 ```sh
 git clone https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo.git

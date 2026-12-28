@@ -30,12 +30,13 @@ git remote add origin https://github.com/matthewdiegmann1991-dev/Huntsman-Dingo.
 git add .
 git -c user.name=fixture -c user.email=test@example.invalid commit -qm mock
 sha=$(git rev-parse HEAD)
-for name in uname getprop rustc llvm-readelf clang; do
+for name in uname getprop rustc llvm-readelf clang sqlite3; do
 cat > "$base/bin/$name" <<'SH'
 #!/bin/bash
 case ${0##*/} in
 uname) echo aarch64;;
 getprop) echo 15;;
+sqlite3) exit 99;; # prerequisite presence only; synthetic Cargo never invokes it
 rustc) printf 'rustc\nhost: aarch64-linux-android\nrelease: fixture\n';;
 llvm-readelf)
 if [[ $1 == -h ]]; then printf 'Class: ELF64\nMachine: AArch64\n'
