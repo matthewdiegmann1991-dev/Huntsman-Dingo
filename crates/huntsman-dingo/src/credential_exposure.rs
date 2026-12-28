@@ -1,8 +1,9 @@
-//! Offline, defensive normalization of credential-exposure evidence.
-//! No credential collection, plaintext password storage, or remote authentication.
+//! Strictly offline normalization of caller-provided defensive notice metadata.
+//! No account identifiers, credentials, arbitrary text, remote authentication,
+//! live collection, or persistence. An input digest is not verified evidence.
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EvidenceStatus {
     Pass,
@@ -11,7 +12,7 @@ pub enum EvidenceStatus {
     Blocked,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ExposureKind {
     BreachMetadata,
@@ -19,108 +20,170 @@ pub enum ExposureKind {
     AuthenticationObservation,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ExposureRecord {
-    pub subject: String,
-    pub source: String,
-    pub source_reference: String,
-    pub observed_at: String,
-    pub kind: ExposureKind,
-    pub status: EvidenceStatus,
-    pub evidence_digest_sha256: String,
-    pub description: String,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExposureScope {
+    OwnAccount,
+    ManagedOrganisation,
+    SyntheticFixture,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExposureSource {
+    OwnerProvidedNotice,
+    ApprovedInternalReport,
+    SyntheticFixture,
+}
+
+/// Caller-reported metadata only. The digest refers to an approved notice,
+/// never to a password, token, account identifier or credential dump.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExposureRecord {
+    pub scope: ExposureScope,
+    pub source: ExposureSource,
+    pub observed_at: String,
+    pub kind: ExposureKind,
+    pub reported_status: EvidenceStatus,
+    pub notice_digest_sha256: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReceiptAssurance {
+    ReportedUnverified,
+}
+
+/// Cannot be deserialized from a caller assertion of verified authenticity.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct NormalizedExposureRecord {
+    record: ExposureRecord,
+    assurance: ReceiptAssurance,
+}
+
+impl NormalizedExposureRecord {
+    pub fn record(&self) -> &ExposureRecord {
+        &self.record
+    }
+
+    pub fn assurance(&self) -> ReceiptAssurance {
+        self.assurance
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ValidationError {
-    EmptyField(&'static str),
     InvalidDigest,
-    SensitiveDescription,
+    InvalidTimestamp,
+    ScopeSourceMismatch,
     UnsupportedAuthenticationClaim,
 }
 
-fn has_sensitive_material(s: &str) -> bool {
-    let lowered = s.to_ascii_lowercase();
-    [
-        "password=",
-        "passwd=",
-        "pwd=",
-        "authorization:",
-        "bearer ",
-        "cookie:",
-    ]
-    .iter()
-    .any(|pattern| lowered.contains(pattern))
+fn valid_utc(timestamp: &str) -> bool {
+    if timestamp.len() != 20 || !timestamp.is_ascii() {
+        return false;
+    }
+    let b = timestamp.as_bytes();
+    if b[4] != b'-'
+        || b[7] != b'-'
+        || b[10] != b'T'
+        || b[13] != b':'
+        || b[16] != b':'
+        || b[19] != b'Z'
+        || b.iter().enumerate().any(|(i, c)| {
+            !matches!(i, 4 | 7 | 10 | 13 | 16 | 19) && !c.is_ascii_digit()
+        })
+    {
+        return false;
+    }
+
+    let number = |start, end| timestamp.get(start..end)?.parse::<u32>().ok();
+    let (Some(year), Some(month), Some(day), Some(hour), Some(minute), Some(second)) = (
+        number(0, 4),
+        number(5, 7),
+        number(8, 10),
+        number(11, 13),
+        number(14, 16),
+        number(17, 19),
+    ) else {
+        return false;
+    };
+    let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+    let days = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return false,
+    };
+    year > 0 && day > 0 && day <= days && hour < 24 && minute < 60 && second < 60
 }
 
-/// Validate externally supplied evidence without making network requests.
-/// A reported login result is never accepted as a verified authentication fact.
-pub fn normalize(mut record: ExposureRecord) -> Result<ExposureRecord, ValidationError> {
-    for (name, value) in [
-        ("subject", record.subject.as_str()),
-        ("source", record.source.as_str()),
-        ("source_reference", record.source_reference.as_str()),
-        ("observed_at", record.observed_at.as_str()),
-        ("description", record.description.as_str()),
-    ] {
-        if value.trim().is_empty() {
-            return Err(ValidationError::EmptyField(name));
-        }
+/// Normalize a reported notice, not a credential or a verified identity.
+/// Receipt authenticity and authorisation are outside this module.
+pub fn normalize(
+    mut record: ExposureRecord,
+) -> Result<NormalizedExposureRecord, ValidationError> {
+    if !valid_utc(&record.observed_at) {
+        return Err(ValidationError::InvalidTimestamp);
     }
-    if record.evidence_digest_sha256.len() != 64
+    if record.notice_digest_sha256.len() != 64
         || !record
-            .evidence_digest_sha256
+            .notice_digest_sha256
             .bytes()
             .all(|b| b.is_ascii_hexdigit())
     {
         return Err(ValidationError::InvalidDigest);
     }
-    if has_sensitive_material(&record.description) || has_sensitive_material(&record.subject) {
-        return Err(ValidationError::SensitiveDescription);
+    if (record.scope == ExposureScope::SyntheticFixture)
+        != (record.source == ExposureSource::SyntheticFixture)
+    {
+        return Err(ValidationError::ScopeSourceMismatch);
     }
     if record.kind == ExposureKind::AuthenticationObservation {
-        // Legacy Cr3dOv3r heuristics cannot establish authenticated sessions.
-        if record.status == EvidenceStatus::Pass {
-            return Err(ValidationError::UnsupportedAuthenticationClaim);
+        match record.reported_status {
+            EvidenceStatus::Pass => return Err(ValidationError::UnsupportedAuthenticationClaim),
+            EvidenceStatus::Fail => record.reported_status = EvidenceStatus::Unknown,
+            EvidenceStatus::Unknown | EvidenceStatus::Blocked => {}
         }
-        record.status = EvidenceStatus::Unknown;
     }
-    record.subject = record.subject.trim().to_owned();
-    record.source = record.source.trim().to_owned();
-    record.evidence_digest_sha256.make_ascii_lowercase();
-    Ok(record)
+    record.notice_digest_sha256.make_ascii_lowercase();
+    Ok(NormalizedExposureRecord {
+        record,
+        assurance: ReceiptAssurance::ReportedUnverified,
+    })
 }
 
-/// Stable evidence identity. SHA-256 is supplied by the evidence-vault layer,
-/// not calculated from sensitive plaintext by this module.
-pub fn evidence_key(record: &ExposureRecord) -> (&str, &str, &str) {
-    (
-        &record.source,
-        &record.source_reference,
-        &record.evidence_digest_sha256,
-    )
+/// Notice-only correlation key; does not identify an account or prove validity.
+pub fn evidence_key(record: &NormalizedExposureRecord) -> (ExposureSource, &str) {
+    (record.record.source, &record.record.notice_digest_sha256)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn fixture(kind: ExposureKind, status: EvidenceStatus) -> ExposureRecord {
+
+    fn fixture(kind: ExposureKind, reported_status: EvidenceStatus) -> ExposureRecord {
         ExposureRecord {
-            subject: "test@example.invalid".into(),
-            source: "offline-fixture".into(),
-            source_reference: "fixture:1".into(),
+            scope: ExposureScope::SyntheticFixture,
+            source: ExposureSource::SyntheticFixture,
             observed_at: "2026-12-29T00:00:00Z".into(),
             kind,
-            status,
-            evidence_digest_sha256: "a".repeat(64),
-            description: "synthetic breach metadata".into(),
+            reported_status,
+            notice_digest_sha256: "A".repeat(64),
         }
     }
+
     #[test]
-    fn breach_metadata_is_preserved() {
+    fn notice_status_remains_unverified_and_digest_is_canonical() {
         let input = fixture(ExposureKind::BreachMetadata, EvidenceStatus::Pass);
-        assert_eq!(normalize(input.clone()), Ok(input));
+        let output = normalize(input).expect("synthetic notice");
+        assert_eq!(output.record().reported_status, EvidenceStatus::Pass);
+        assert_eq!(output.assurance(), ReceiptAssurance::ReportedUnverified);
+        assert_eq!(evidence_key(&output).1, "a".repeat(64));
     }
+
     #[test]
     fn authentication_success_cannot_be_inferred() {
         assert_eq!(
@@ -131,28 +194,69 @@ mod tests {
             Err(ValidationError::UnsupportedAuthenticationClaim)
         );
     }
+
     #[test]
     fn authentication_failure_is_not_proof_either() {
         let record = normalize(fixture(
             ExposureKind::AuthenticationObservation,
             EvidenceStatus::Fail,
-        ));
-        assert_eq!(record.map(|r| r.status), Ok(EvidenceStatus::Unknown));
+        ))
+        .expect("synthetic notice");
+        assert_eq!(record.record().reported_status, EvidenceStatus::Unknown);
     }
+
+    #[test]
+    fn blocked_authentication_observation_stays_blocked() {
+        let record = normalize(fixture(
+            ExposureKind::AuthenticationObservation,
+            EvidenceStatus::Blocked,
+        ))
+        .expect("synthetic notice");
+        assert_eq!(record.record().reported_status, EvidenceStatus::Blocked);
+    }
+
     #[test]
     fn invalid_digest_is_rejected() {
         let mut input = fixture(ExposureKind::BreachMetadata, EvidenceStatus::Pass);
-        input.evidence_digest_sha256 = "invalid".into();
+        input.notice_digest_sha256 = "invalid".into();
         assert_eq!(normalize(input), Err(ValidationError::InvalidDigest));
     }
+
     #[test]
-    fn credential_strings_are_rejected() {
-        let mut input = fixture(ExposureKind::BreachMetadata, EvidenceStatus::Pass);
-        input.description = "password=secret".into();
-        assert_eq!(normalize(input), Err(ValidationError::SensitiveDescription));
+    fn strict_timestamp_rejects_invalid_calendar_and_free_text() {
+        for timestamp in [
+            "2026-02-29T00:00:00Z",
+            "2026-01-01T24:00:00Z",
+            "2026-01-01T00:60:00Z",
+            "2026-00-01T00:00:00Z",
+            "not a timestamp",
+        ] {
+            let mut input = fixture(ExposureKind::BreachMetadata, EvidenceStatus::Unknown);
+            input.observed_at = timestamp.into();
+            assert_eq!(normalize(input), Err(ValidationError::InvalidTimestamp));
+        }
+        assert!(valid_utc("2024-02-29T23:59:59Z"));
     }
+
     #[test]
-    fn serde_round_trip() {
+    fn rejects_unknown_or_sensitive_fields_without_retaining_them() {
+        let input = fixture(ExposureKind::BreachMetadata, EvidenceStatus::Unknown);
+        for field in ["subject", "source_reference", "description", "password", "token", "cookie"] {
+            let mut value = serde_json::to_value(&input).expect("synthetic fixture");
+            value[field] = serde_json::json!("synthetic sentinel");
+            assert!(serde_json::from_value::<ExposureRecord>(value).is_err());
+        }
+    }
+
+    #[test]
+    fn synthetic_scope_must_match_synthetic_source() {
+        let mut input = fixture(ExposureKind::BreachMetadata, EvidenceStatus::Unknown);
+        input.source = ExposureSource::ApprovedInternalReport;
+        assert_eq!(normalize(input), Err(ValidationError::ScopeSourceMismatch));
+    }
+
+    #[test]
+    fn input_round_trip_never_promotes_notice_to_verified() {
         let input = fixture(
             ExposureKind::PasswordExposureIndicator,
             EvidenceStatus::Unknown,
@@ -160,5 +264,8 @@ mod tests {
         let encoded = serde_json::to_string(&input).expect("fixture serialization");
         let decoded: ExposureRecord = serde_json::from_str(&encoded).expect("fixture parsing");
         assert_eq!(input, decoded);
+        let normalized = normalize(decoded).expect("synthetic notice");
+        let result = serde_json::to_value(normalized).expect("serialize normalized");
+        assert_eq!(result["assurance"], "reported_unverified");
     }
 }
