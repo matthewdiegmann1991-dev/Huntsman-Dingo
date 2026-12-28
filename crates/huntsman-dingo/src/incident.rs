@@ -868,8 +868,19 @@ fn catalogue(
     Ok(())
 }
 
+#[derive(Serialize)]
+struct SourceReceipt {
+    sha256: String,
+    bytes: usize,
+    parser_schema: &'static str,
+}
+
 #[derive(Default, Serialize)]
 struct Stats {
+    #[serde(skip)]
+    observation_ids: std::collections::BTreeSet<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source_receipt: Option<SourceReceipt>,
     more: bool,
     bundle: Option<String>,
     inserted: usize,
@@ -891,8 +902,20 @@ fn ingest<A: Adapter>(
 fn stream<A: Adapter>(
     db: &Connection,
     case_id: i64,
+    input: impl BufRead,
+    array: bool,
+) -> rusqlite::Result<Stats> {
+    stream_with_lineage::<A>(db, case_id, input, array, false)
+}
+
+// Only the already bounded upload path requests observation IDs. The
+// streaming CLI keeps its original bounded memory behaviour.
+fn stream_with_lineage<A: Adapter>(
+    db: &Connection,
+    case_id: i64,
     mut input: impl BufRead,
     array: bool,
+    collect_lineage: bool,
 ) -> rusqlite::Result<Stats> {
     db.execute_batch("PRAGMA foreign_keys=ON;")?;
     db.query_row(
@@ -927,6 +950,18 @@ fn stream<A: Adapter>(
              VALUES(?1,?2,?3,?4) ON CONFLICT DO NOTHING",
             params![case_id, A::PROVIDER, obs.incident, json],
         )?;
+        if collect_lineage {
+            let seq = if count == 1 {
+                db.last_insert_rowid()
+            } else {
+                db.query_row(
+                    "SELECT seq FROM hd_incident_v1 WHERE investigation=?1 AND provider=?2 AND incident=?3 AND observation=?4",
+                    params![case_id, A::PROVIDER, obs.incident, json],
+                    |row| row.get::<_, i64>(0),
+                )?
+            };
+            stats.observation_ids.insert(seq);
+        }
         stats.inserted += count;
         stats.duplicates += 1 - count;
         Ok(())
@@ -1018,7 +1053,7 @@ fn page(db: &Connection, id: i64, bytes: &[u8]) -> rusqlite::Result<Stats> {
         }
         (v.objects, v.more, None)
     };
-    let mut stats = stream::<Stix>(db, id, objects.get().as_bytes(), true)?;
+    let mut stats = stream_with_lineage::<Stix>(db, id, objects.get().as_bytes(), true, true)?;
     if stats.inserted + stats.duplicates + stats.rejected == 0 {
         return Err(InvalidQuery);
     }
@@ -1027,33 +1062,80 @@ fn page(db: &Connection, id: i64, bytes: &[u8]) -> rusqlite::Result<Stats> {
     Ok(stats)
 }
 
+const PAGE_RECEIPTS: &str = "
+CREATE TABLE IF NOT EXISTS hd_page_receipt_v1(
+ id INTEGER PRIMARY KEY,
+ investigation INTEGER NOT NULL REFERENCES investigations(id),
+ mode TEXT NOT NULL,
+ parser_schema TEXT NOT NULL,
+ sha256 TEXT NOT NULL CHECK(length(sha256)=64 AND sha256 NOT GLOB '*[^0-9a-f]*'),
+ bytes INTEGER NOT NULL CHECK(bytes BETWEEN 1 AND 262144),
+ accepted INTEGER NOT NULL CHECK(accepted>=0),
+ rejected INTEGER NOT NULL CHECK(rejected>=0),
+ acquired INTEGER NOT NULL DEFAULT(unixepoch()),
+ UNIQUE(investigation, mode, parser_schema, sha256)
+);
+CREATE TABLE IF NOT EXISTS hd_page_lineage_v1(
+ observation INTEGER NOT NULL REFERENCES hd_incident_v1(seq),
+ receipt INTEGER NOT NULL REFERENCES hd_page_receipt_v1(id),
+ PRIMARY KEY(observation,receipt)
+);";
+
+const RECEIPT_SCHEMA: &str = "bounded-incident-upload-v1";
+
 fn atomic_page(db: &Connection, id: i64, bytes: &[u8]) -> rusqlite::Result<Stats> {
-    db.execute_batch("PRAGMA foreign_keys=ON;")?;
-    let tx = db.unchecked_transaction()?;
-    let stats = page(&tx, id, bytes)?;
-    tx.commit()?;
-    Ok(stats)
+    upload_batch(db, id, bytes, "import")
 }
 
 fn upload_batch(db: &Connection, id: i64, bytes: &[u8], mode: &str) -> rusqlite::Result<Stats> {
-    if mode == "import" {
-        return atomic_page(db, id, bytes);
-    }
     if bytes.is_empty() || bytes.len() > PAGE_LIMIT {
         return Err(rusqlite::Error::InvalidQuery);
     }
     db.execute_batch("PRAGMA foreign_keys=ON;")?;
     let tx = db.unchecked_transaction()?;
-    let stats = match mode {
-        "cef" => ingest::<Cef>(&tx, id, bytes),
-        "ocsf" => ingest::<Ocsf>(&tx, id, bytes),
-        "ecs" => ingest::<Ecs>(&tx, id, bytes),
-        "owned" => ingest::<Owned>(&tx, id, bytes),
-        "hibp" => ingest::<Hibp>(&tx, id, bytes),
-        "catalogue" => stream::<Hibp>(&tx, id, bytes, true),
-        "stix" => ingest::<Stix>(&tx, id, bytes),
+    let mut stats = match mode {
+        "import" => page(&tx, id, bytes),
+        "cef" => stream_with_lineage::<Cef>(&tx, id, bytes, false, true),
+        "ocsf" => stream_with_lineage::<Ocsf>(&tx, id, bytes, false, true),
+        "ecs" => stream_with_lineage::<Ecs>(&tx, id, bytes, false, true),
+        "owned" => stream_with_lineage::<Owned>(&tx, id, bytes, false, true),
+        "hibp" => stream_with_lineage::<Hibp>(&tx, id, bytes, false, true),
+        "catalogue" => stream_with_lineage::<Hibp>(&tx, id, bytes, true, true),
+        "stix" => stream_with_lineage::<Stix>(&tx, id, bytes, false, true),
         _ => Err(rusqlite::Error::InvalidQuery),
     }?;
+    use std::fmt::Write as _;
+    let mut sha256 = String::with_capacity(64);
+    for byte in ring::digest::digest(&ring::digest::SHA256, bytes).as_ref() {
+        write!(&mut sha256, "{byte:02x}").map_err(|_| rusqlite::Error::InvalidQuery)?;
+    }
+    // No raw submitted bytes are stored. The receipt and the normalised
+    // observations commit in a single transaction, or roll back together.
+    tx.execute_batch(PAGE_RECEIPTS)?;
+    tx.execute(
+        "INSERT INTO hd_page_receipt_v1(investigation,mode,parser_schema,sha256,bytes,accepted,rejected)
+         VALUES(?1,?2,?3,?4,?5,?6,?7) ON CONFLICT DO NOTHING",
+        params![id, mode, RECEIPT_SCHEMA, sha256, bytes.len(), stats.inserted + stats.duplicates, stats.rejected],
+    )?;
+    let receipt: i64 = tx.query_row(
+        "SELECT id FROM hd_page_receipt_v1 WHERE investigation=?1 AND mode=?2 AND parser_schema=?3 AND sha256=?4",
+        params![id, mode, RECEIPT_SCHEMA, sha256],
+        |row| row.get(0),
+    )?;
+    {
+        let mut link = tx.prepare(
+            "INSERT INTO hd_page_lineage_v1(observation,receipt)
+             SELECT seq,?1 FROM hd_incident_v1 WHERE seq=?2 AND investigation=?3 ON CONFLICT DO NOTHING",
+        )?;
+        for seq in std::mem::take(&mut stats.observation_ids) {
+            link.execute(params![receipt, seq, id])?;
+        }
+    }
+    stats.source_receipt = Some(SourceReceipt {
+        sha256,
+        bytes: bytes.len(),
+        parser_schema: RECEIPT_SCHEMA,
+    });
     tx.commit()?;
     Ok(stats)
 }
@@ -1106,8 +1188,31 @@ pub fn import(id: &str, mode: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn page_sources(
+    db: &Connection,
+    seq: i64,
+    investigation: i64,
+) -> rusqlite::Result<Vec<serde_json::Value>> {
+    let mut stmt = db.prepare_cached(
+        "SELECT r.sha256,r.bytes,r.parser_schema,r.mode,r.acquired
+         FROM hd_page_lineage_v1 l JOIN hd_page_receipt_v1 r ON r.id=l.receipt
+         WHERE l.observation=?1 AND r.investigation=?2 ORDER BY r.id DESC LIMIT 8",
+    )?;
+    let rows = stmt.query_map(params![seq, investigation], |row| {
+        Ok(serde_json::json!({
+            "sha256":row.get::<_,String>(0)?,"bytes":row.get::<_,i64>(1)?,
+            "parser_schema":row.get::<_,String>(2)?,"mode":row.get::<_,String>(3)?,
+            "acquired":row.get::<_,i64>(4)?
+        }))
+    })?;
+    rows.collect()
+}
+
 pub fn recent() -> io::Result<String> {
     with_db(false, |db| {
+        let has_receipts = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='hd_page_lineage_v1')", [], |r|r.get::<_,bool>(0)
+        )?;
         let mut stmt = db.prepare(
             "SELECT seq,investigation,provider,acquired,observation FROM hd_incident_v1
              ORDER BY seq DESC LIMIT 50",
@@ -1123,6 +1228,7 @@ pub fn recent() -> io::Result<String> {
                 "provider": provider,
                 "acquired": r.get::<_, i64>(3)?,
                 "parser": record.get("parser"),
+                "sources": if has_receipts { page_sources(db,r.get(0)?,investigation)? } else { Vec::new() },
                 "assessment": assessment(db, investigation, &provider, &record)?,
                 "relationships": relationships(&record),
                 "record": record
@@ -1135,6 +1241,64 @@ pub fn recent() -> io::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bounded_upload_receipts_are_case_scoped_deduplicated_and_atomic() -> rusqlite::Result<()> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch("CREATE TABLE investigations(id INTEGER PRIMARY KEY); INSERT INTO investigations VALUES(1),(2);")?;
+        let row = br#"{"Name":"Synthetic","BreachDate":"2024-02-29","IsVerified":true,"DataClasses":["Names"],"Unrecognised":"synthetic-ignored-marker"}"#;
+        let expected = ring::digest::digest(&ring::digest::SHA256, row)
+            .as_ref()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>();
+        let first = upload_batch(&db, 1, row, "hibp")?;
+        assert_eq!(first.inserted, 1);
+        let json = serde_json::to_value(&first).map_err(|_| rusqlite::Error::InvalidQuery)?;
+        assert_eq!(json["source_receipt"]["sha256"], expected);
+        assert_eq!(json["source_receipt"]["bytes"], row.len());
+        assert!(!json.to_string().contains("synthetic-ignored-marker"));
+        assert_eq!(upload_batch(&db, 1, row, "hibp")?.duplicates, 1);
+        assert_eq!(upload_batch(&db, 2, row, "hibp")?.inserted, 1);
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM hd_page_receipt_v1", [], |r| r
+                .get::<_, i64>(0))?,
+            2
+        );
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM hd_page_lineage_v1", [], |r| r
+                .get::<_, i64>(0))?,
+            2
+        );
+        let cross_case: i64=db.query_row("SELECT count(*) FROM hd_page_lineage_v1 l JOIN hd_incident_v1 i ON i.seq=l.observation JOIN hd_page_receipt_v1 r ON r.id=l.receipt WHERE i.investigation<>r.investigation",[],|r|r.get(0))?;
+        assert_eq!(cross_case, 0);
+        let seq: i64 = db.query_row(
+            "SELECT seq FROM hd_incident_v1 WHERE investigation=1",
+            [],
+            |row| row.get(0),
+        )?;
+        let sources = page_sources(&db, seq, 1)?;
+        assert_eq!(sources.len(), 1);
+        assert_eq!(sources[0]["sha256"], expected);
+        assert!(page_sources(&db, seq, 2)?.is_empty());
+        db.execute_batch("CREATE TRIGGER fixture_fail_receipt BEFORE INSERT ON hd_page_receipt_v1 WHEN NEW.investigation=1 BEGIN SELECT RAISE(ABORT,'synthetic receipt fault'); END;")?;
+        let other=br#"{"Name":"Synthetic second","BreachDate":"2024-02-29","IsVerified":true,"DataClasses":["Names"]}"#;
+        assert!(upload_batch(&db, 1, other, "hibp").is_err());
+        assert_eq!(
+            db.query_row(
+                "SELECT count(*) FROM hd_incident_v1 WHERE investigation=1",
+                [],
+                |r| r.get::<_, i64>(0)
+            )?,
+            1
+        );
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM hd_page_receipt_v1", [], |r| r
+                .get::<_, i64>(0))?,
+            2
+        );
+        Ok(())
+    }
 
     #[test]
     fn cef_omits_free_text_and_counts_it() {
