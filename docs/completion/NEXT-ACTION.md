@@ -1,3 +1,5 @@
+> **Current integration checkpoint (29 Dec 2026):** see [INTEGRATION-2026-12-29.md](INTEGRATION-2026-12-29.md) for the latest inspected main, landed work and outstanding queue. The pinned evidence and actions below are historical; refresh before executing.
+
 # Next execution handoff
 
 ## Last verified source checkpoint

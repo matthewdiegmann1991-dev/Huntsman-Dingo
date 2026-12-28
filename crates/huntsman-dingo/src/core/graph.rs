@@ -12,6 +12,7 @@ pub struct EvidenceEdge {
     pub to: TypedId,
     pub relation: String,
     pub source_hosts: HashSet<String>,
+    /// Caller-reported primary label, not verified authenticity.
     pub has_primary: bool,
     pub contested: bool,
 }
@@ -163,6 +164,45 @@ mod tests {
     use super::*;
 
     #[test]
+    fn host_labels_and_primary_assertions_do_not_verify_independence() -> Result<(), &'static str> {
+        let a = TypedId::new("fixture", "a")?;
+        let b = TypedId::new("fixture", "b")?;
+        let mut graph = EntityGraph::new();
+        // Same underlying notice could be republished by both hosts. No
+        // evidence of source independence or primary authenticity was supplied.
+        graph.add_observation(
+            a.clone(),
+            b.clone(),
+            "link",
+            "mirror-one.invalid",
+            false,
+            false,
+        );
+        graph.add_observation(
+            a.clone(),
+            b.clone(),
+            "link",
+            "mirror-two.invalid",
+            true,
+            false,
+        );
+        assert_eq!(graph.edge_state(&a, &b, "link"), Some(ClaimState::Inferred));
+        graph.add_observation(
+            a.clone(),
+            b.clone(),
+            "link",
+            "mirror-three.invalid",
+            false,
+            true,
+        );
+        assert_eq!(
+            graph.edge_state(&a, &b, "link"),
+            Some(ClaimState::Unresolved)
+        );
+        Ok(())
+    }
+
+    #[test]
     fn aliases_and_malformed_sources_cannot_promote_claims() -> Result<(), &'static str> {
         let a = TypedId::new("fixture", "a")?;
         let b = TypedId::new("fixture", "b")?;
@@ -180,7 +220,7 @@ mod tests {
             }
             assert_eq!(g.edge_state(&a, &b, "link"), Some(ClaimState::Inferred));
             g.add_observation(a.clone(), b.clone(), "link", "other.org", false, false);
-            assert_eq!(g.edge_state(&a, &b, "link"), Some(ClaimState::Corroborated));
+            assert_eq!(g.edge_state(&a, &b, "link"), Some(ClaimState::Inferred));
             g.add_observation(a.clone(), b.clone(), "link", "", false, true);
             assert_eq!(g.edge_state(&a, &b, "link"), Some(ClaimState::Unresolved));
         }
@@ -188,7 +228,7 @@ mod tests {
     }
 
     #[test]
-    fn promotes_corroboration_only_on_distinct_source_hosts() {
+    fn distinct_source_hosts_remain_unverified_observations() {
         let Ok(a) = TypedId::new("domain", "example.org") else {
             return;
         };
@@ -209,12 +249,12 @@ mod tests {
         g.add_observation(a.clone(), b.clone(), "resolves_to", "dns.two", false, false);
         assert_eq!(
             g.edge_state(&a, &b, "resolves_to"),
-            Some(ClaimState::Corroborated)
+            Some(ClaimState::Inferred)
         );
     }
 
     #[test]
-    fn blank_source_cannot_promote_an_edge_to_verified() -> Result<(), &'static str> {
+    fn blank_and_reported_primary_sources_do_not_verify_claims() -> Result<(), &'static str> {
         let a = TypedId::new("fixture", "a")?;
         let b = TypedId::new("fixture", "b")?;
         for reverse in [false, true] {
@@ -229,7 +269,7 @@ mod tests {
             }
             assert_eq!(g.edge_state(&a, &b, "link"), Some(ClaimState::Inferred));
             g.add_observation(a.clone(), b.clone(), "link", "primary.invalid", true, false);
-            assert_eq!(g.edge_state(&a, &b, "link"), Some(ClaimState::Verified));
+            assert_eq!(g.edge_state(&a, &b, "link"), Some(ClaimState::Inferred));
             g.add_observation(a.clone(), b.clone(), "link", "", false, true);
             assert_eq!(g.edge_state(&a, &b, "link"), Some(ClaimState::Unresolved));
         }
@@ -246,7 +286,7 @@ mod tests {
         };
         let mut g = EntityGraph::new();
         g.add_observation(a.clone(), b.clone(), "owns", "abr.gov.au", true, false);
-        assert_eq!(g.edge_state(&a, &b, "owns"), Some(ClaimState::Verified));
+        assert_eq!(g.edge_state(&a, &b, "owns"), Some(ClaimState::Inferred));
         g.add_observation(a.clone(), b.clone(), "owns", "asic.gov.au", false, true);
         assert_eq!(g.edge_state(&a, &b, "owns"), Some(ClaimState::Unresolved));
     }
