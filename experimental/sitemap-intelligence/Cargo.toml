@@ -9,3 +9,6 @@ description = "Offline sitemap evidence parsing and provenance-preserving pivots
 roxmltree = "0.20"
 sha2 = "0.10"
 url = "2.5"
+
+# Isolated experimental crate; do not alter the production workspace.
+[workspace]
