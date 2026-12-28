@@ -311,7 +311,9 @@ pub mod live {
             return Err(LiveError::TooLarge);
         }
         let mut bytes = Vec::new();
-        response.take((limit as u64).saturating_add(1)).read_to_end(&mut bytes)?;
+        response
+            .take((limit as u64).saturating_add(1))
+            .read_to_end(&mut bytes)?;
         if bytes.len() > limit {
             return Err(LiveError::TooLarge);
         }
@@ -321,7 +323,10 @@ pub mod live {
     /// Performs actual HTTPS retrieval. A caller-provided cap bounds document traversal.
     /// Only www.gov.il HTTPS endpoints are fetched; redirects are never followed.
     /// The caller receives provenance-preserving parsed inventories and their source URLs.
-    pub fn search(max_documents: usize, limits: &Limits) -> Result<Vec<(String, Inventory)>, LiveError> {
+    pub fn search(
+        max_documents: usize,
+        limits: &Limits,
+    ) -> Result<Vec<(String, Inventory)>, LiveError> {
         let client = Client::builder()
             .timeout(Duration::from_secs(15))
             .redirect(Policy::none())
@@ -337,8 +342,12 @@ pub mod live {
         let mut seen = BTreeSet::new();
         let mut output = Vec::new();
         while let Some(url) = queue.pop_front() {
-            if output.len() >= max_documents { break; }
-            if !allowed(&url) || !seen.insert(url.clone()) { continue; }
+            if output.len() >= max_documents {
+                break;
+            }
+            if !allowed(&url) || !seen.insert(url.clone()) {
+                continue;
+            }
             let bytes = fetch(&client, &url, limits.max_bytes)?;
             let inventory = parse(&url, &bytes, limits)?;
             for observation in &inventory.observations {
@@ -374,7 +383,10 @@ pub mod live {
         #[test]
         fn robots_sitemap_extraction_is_bounded_by_scope() {
             let robots = "Sitemap: https://www.gov.il/a.xml\nsitemap: https://evil.test/a.xml\nSITEMAP: https://www.gov.il/a.xml\n";
-            assert_eq!(sitemap_advertisements(robots), vec!["https://www.gov.il/a.xml"]);
+            assert_eq!(
+                sitemap_advertisements(robots),
+                vec!["https://www.gov.il/a.xml"]
+            );
         }
     }
 }
