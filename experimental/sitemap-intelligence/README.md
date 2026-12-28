@@ -60,3 +60,13 @@ No network fetches, crawling, financial attribution or claims of website ownersh
 **Implementation:** `Graph::insert_batch_atomic` validates all incoming edges and stages only distinct, not-yet-present edges in a `BTreeSet`; capacity is checked before committing. Both ingestion adapters now use this API. Existing single-edge insertion remains available. Two additional regression tests cover atomic rollback and deduplication/capacity.
 
 **Verification boundaries:** Source publication and readback can be verified through GitHub. Cargo compilation, tests, RSS profiling and native Android acceptance have not been executed. The staging set can still be as large as the incoming batch, so this is an asymptotic improvement over full-graph cloning, not a demonstrated 128 MiB acceptance result.
+
+## Forensic receipt preservation fix — 2026-12-28
+
+**Source evidence:** `parse` assigns distinct `receipt_sha256` values to repeated URL advertisements, including those with contradictory `lastmod`. Previously `ingest_sitemap` created graph evidence keyed only by document hash, acquisition time and source kind, silently collapsing these separate observations.
+
+**Significance and application:** A graph must retain conflicting evidence without confusing repeated acquisition of identical evidence with distinct occurrences in a single source document.
+
+**Implementation:** `EvidenceRef.observation_sha256: Option<String>` preserves per-observation identity. Sitemap ingestion sets it to the parser's receipt. Infrastructure ingestion uses `None` until its collectors supply individual record receipts. Receipt values are checked for 64 hexadecimal characters. The ordered graph's exact-edge idempotency remains intact.
+
+**Acceptance:** New regression tests cover two distinct receipts for the same advertised URL, repeat-ingestion idempotency and malformed receipt rejection. The tests are committed but **not executed**. The receipt is only as trustworthy as the upstream parser and original evidence bytes. The graph still does not authenticate external sources or establish ownership.
