@@ -140,7 +140,12 @@ fn inventory_rows(
         let (actual_path, actual_hash, classification) = match safe_path(repo, path) {
             Ok(file) => {
                 let actual = hash_file(&file)?;
-                let status = if actual.eq_ignore_ascii_case(expected) {
+                // A manifest declaration is not proof of removal. Preserve the
+                // contradictory worktree observation and both hashes; neither
+                // establishes intent or the state of Git HEAD.
+                let status = if declared_removed.contains(path) {
+                    "manifest_declared_removal_path_present"
+                } else if actual.eq_ignore_ascii_case(expected) {
                     "match"
                 } else {
                     "content_changed"
@@ -253,6 +258,49 @@ pub fn audit(repo: &Path, manifest: &Path, history: &Path) -> io::Result<Value> 
 mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn declared_removal_with_present_worktree_file_is_not_silently_matched() -> io::Result<()> {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(io::Error::other)?
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "huntsman-removal-conflict-{}-{nonce}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&root)?;
+        let result = (|| -> io::Result<()> {
+            let path = root.join("present.lock");
+            std::fs::write(&path, b"retained bytes")?;
+            let expected = hash_file(&path)?;
+            let rows = vec![
+                json!({"path":"present.lock","sha256":expected}),
+                json!({"path":"present.lock","sha256":"a".repeat(64)}),
+            ];
+            let removed = BTreeSet::from(["present.lock".to_owned()]);
+            let lineage = RenameLineage {
+                current: BTreeMap::new(),
+                deleted: BTreeSet::new(),
+            };
+            let report = inventory_rows(&root, &rows, &removed, &lineage)?;
+            assert_eq!(report["declared_count"], 2);
+            for entry in report["entries"]
+                .as_array()
+                .ok_or_else(|| io::Error::other("missing entries"))?
+            {
+                assert_eq!(
+                    entry["classification"],
+                    "manifest_declared_removal_path_present"
+                );
+                assert_eq!(entry["actual_sha256"], expected);
+            }
+            Ok(())
+        })();
+        let cleanup = std::fs::remove_dir_all(&root);
+        result?;
+        cleanup
+    }
 
     #[test]
     fn original_and_derived_inventories_remain_independent() -> io::Result<()> {
