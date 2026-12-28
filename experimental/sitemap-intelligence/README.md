@@ -84,3 +84,18 @@ The repository includes `.github/workflows/sitemap-intelligence.yml` for the iso
 **Security boundary:** Callers must separately enforce host allowlists, robots policy, network timeouts, response size limits, redirect policy and the legitimacy of each collection. Advertisements are untrusted and do not imply ownership. The planner does not authenticate document bytes or prove coverage of unadvertised resources. Its `next` and `complete` API assumes sequential, correctly paired calls; concurrent collectors need a separate lease/retry model.
 
 **Acceptance:** Source committed and readback pending. CI execution, Android native tests and real-site hierarchy coverage are not established.
+
+## Isolated build acceptance
+
+The nested crate owns a standalone Cargo workspace and committed lockfile.
+It is not a member of the application workspace; the application's manifest,
+lockfile and Rust sources are unchanged. This fixes the Cargo workspace error
+that previously prevented the isolated workflow from reaching compilation.
+The workflow uses locked dependency resolution.
+
+Hosted verification from base `11562e617b3e83d6f49b96b388a11517421f3d73`
+with Rust/Cargo 1.101.0: formatting, all-target compilation, strict Clippy,
+26 synthetic unit tests (zero failures), doc-test invocation (zero examples),
+and release build passed. `cargo check --locked --target aarch64-linux-android
+--all-targets` also passed; this is a target compile check, not Android device
+execution or a peak-memory measurement. No network collection was performed.
