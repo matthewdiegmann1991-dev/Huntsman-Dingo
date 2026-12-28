@@ -138,6 +138,18 @@ mod tests {
         assert_eq!(p.lease_next().as_deref(), Some("https://example.org/b.xml"));
     }
     #[test]
+    fn empty_queue_can_resume_after_an_explicit_seed() {
+        let mut p = Planner::new(2, 2);
+        assert_eq!(p.lease_next(), None);
+        let parent = "https://example.org/root.xml";
+        assert_eq!(p.seed(parent.into()), Ok(true));
+        assert_eq!(p.lease_next().as_deref(), Some(parent));
+        assert_eq!(p.lease_next(), None);
+        assert_eq!(p.complete(parent, &inventory(&[])), Ok(0));
+        assert_eq!(p.in_flight(), 0);
+        assert_eq!(p.completed(), 1);
+    }
+    #[test]
     fn queue_overflow_is_atomic() {
         let mut p = Planner::new(4, 2);
         assert_eq!(p.seed("https://example.org/root.xml".into()), Ok(true));
