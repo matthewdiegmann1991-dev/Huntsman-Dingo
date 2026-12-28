@@ -72,6 +72,8 @@ fn main() -> io::Result<()> {
             "--release",
             "-p",
             "manifest-compare",
+            "--bin",
+            "manifest-compare",
             "--",
         ]);
         if html {
