@@ -245,3 +245,19 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual(counts, self.compare()["summary"])
         for token in ("private", str(self.a), str(self.b), "sha256", "other"):
             self.assertNotIn(token, json.dumps(counts))
+
+    def test_single_decrease_among_twenty_thousand(self):
+        header = "id,group,authorised,executed,currency,expiry_date\n"
+        self.a.write_text(header + "".join(
+            f"{i},X,100,10,AUD,2030-12-31\n" for i in range(20_000)))
+        self.b.write_text(header + "".join(
+            f"{i},X,100,{('9.999999999999999999' if i == 18273 else '10')},AUD,20301231\n"
+            for i in reversed(range(20_000))))
+        report = self.compare(financial=True)
+        self.assertEqual(report["review"]["executed_decrease_ids"], ["18273"])
+        self.assertEqual(report["summary"]["unchanged"], 19_999)
+        self.assertEqual(report["summary"]["comparable_balances"], 20_000)
+        counts = self.compare(financial=True, summary=True)
+        self.assertEqual(counts, report["summary"])
+        self.assertEqual(counts["executed_decreases"], 1)
+        self.assertNotIn("18273", json.dumps(counts))

@@ -50,6 +50,10 @@ Deliver and maintain Huntsman-Dingo as a functional, no-root Android AArch64 Ter
 - When comparing authorised local CSV snapshots with stable IDs, use the offline
   Rust snapshot-audit command in docs/snapshot-audit.md. Keep inputs and record-level results
   private. Select financial mode only for applicable balance data.
+- Start with --summary for counts. Check whether inputs are replays or use
+  disjoint ID sets before interpreting gaps. For a known earlier receipt,
+  bind the next baseline using --prior-sha256. Report affected counts with
+  their eligible or comparable denominators and qualify unknown coverage.
 - For evidence claims, evaluate origin, observation date, validity period,
   coverage and independent corroboration separately. A missing row alone
   cannot establish a cause. Distinct hosts may share the same underlying source.

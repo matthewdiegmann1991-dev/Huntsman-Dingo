@@ -9,6 +9,50 @@ huntsman-dingo snapshot-audit before.csv after.csv --cutoff 2026-06-30
 huntsman-dingo snapshot-audit a.csv b.csv --cutoff 20260630 --id-column reference --financial
 ```
 
+## Review the exceptions first
+
+```sh
+huntsman-dingo snapshot-audit before.csv after.csv --cutoff 2026-06-30 --summary
+```
+
+The summary contains counts, comparison settings and input relation. It omits
+file paths, hashes, IDs, field names, group labels and raw values. Small counts
+can still reveal information. Without the flag, the JSON also contains this
+same `summary`, the two receipts, full cohort details and `review` ID lists.
+
+1. Check `input_relation` first. `identical_bytes` and `equivalent_records`
+   distinguish an exact replay from equal normalised content. Neither proves
+   independent collection. For `disjoint_ids`, check ID namespaces and export
+   scope before interpreting missing rows. `overlapping_ids` means only that
+   there is at least one common ID and a difference.
+2. Inspect `cohorts_all_eligible_absent` relative to `cohorts_with_eligible`.
+   A cohort is a prior group and currency pair. The flag requires at least
+   one eligible prior ID and no such ID anywhere later. Cross-cohort moves
+   count as reappearances but do not increase `same_cohort_reappeared`.
+3. Compare expiry removals, retained expired IDs and expiry changes into
+   the current window. Both files use the same cutoff. These are changes in
+   reported metadata, not independent verification of a renewal.
+4. With `--financial`, compare `executed_decreases` to `comparable_balances`.
+   Compare every shared ID with unchanged group and currency, including
+   previously settled or expired rows. Moves remain separate for review.
+   A decrease alone does not establish a reversal, fraud or payment.
+   Without financial mode the two counts are zero because the check is off.
+
+Counts may overlap. Do not add them into a risk score. For a chain of
+comparisons, retain the detailed report privately and supply its later
+receipt (`sources[1].sha256`) when that file becomes the next baseline.
+
+```sh
+huntsman-dingo snapshot-audit after.csv next.csv --cutoff 2026-09-30 --prior-sha256 "$EXPECTED_SHA256"
+```
+
+The optional pin checks exact bytes, including line endings, before reading the
+next file. Obtain the digest from a trusted earlier receipt. It cannot prove
+the origin or completeness of either export. Preserve the same options and
+ID namespace between comparisons.
+
+## Worked example
+
 For example, consider two records in the earlier file.
 
 ```csv
