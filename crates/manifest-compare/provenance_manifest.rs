@@ -69,12 +69,18 @@ fn string_array<'a>(value: Option<&'a Value>, label: &str) -> io::Result<&'a [Va
 struct RenameLineage {
     current: BTreeMap<String, String>,
     deleted: BTreeSet<String>,
+    historical: BTreeMap<(String, String), Value>,
 }
 
-fn read_rename_lineage(history: &Path, paths: &[String]) -> io::Result<RenameLineage> {
+fn read_rename_lineage(
+    history: &Path,
+    paths: &[String],
+    requested: &BTreeMap<String, BTreeSet<String>>,
+) -> io::Result<RenameLineage> {
     let mut current = BTreeMap::<String, String>::new();
     let mut reverse = BTreeMap::<String, Vec<String>>::new();
     let mut deleted = BTreeSet::new();
+    let mut historical = BTreeMap::new();
     for path in paths {
         current.entry(path.clone()).or_insert_with(|| path.clone());
         reverse.entry(path.clone()).or_default().push(path.clone());
@@ -86,6 +92,38 @@ fn read_rename_lineage(history: &Path, paths: &[String]) -> io::Result<RenameLin
             continue;
         }
         let event: Value = serde_json::from_str(&line).map_err(io::Error::other)?;
+        // Match only requested path/digest pairs in actual history events.
+        // A matching digest attached to a different path is not evidence here.
+        for (side, path_key, hash_key, oid_key) in [
+            ("old", "old_path_utf8", "old_blob_sha256", "old_blob_oid"),
+            ("new", "new_path_utf8", "new_blob_sha256", "new_blob_oid"),
+        ] {
+            let (Some(path), Some(hash), Some(commit), Some(oid)) = (
+                event.get(path_key).and_then(Value::as_str),
+                event.get(hash_key).and_then(Value::as_str),
+                event.get("commit").and_then(Value::as_str),
+                event.get(oid_key).and_then(Value::as_str),
+            ) else {
+                continue;
+            };
+            let valid_oid = |value: &str| {
+                matches!(value.len(), 40 | 64)
+                    && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+                    && value.bytes().any(|byte| byte != b'0')
+            };
+            if !valid_oid(commit) || !valid_oid(oid) {
+                continue;
+            }
+            if requested
+                .get(path)
+                .is_some_and(|digests| digests.contains(hash))
+            {
+                historical.entry((path.to_owned(), hash.to_owned())).or_insert_with(|| {
+                    json!({"commit":commit,"blob_oid":oid,"path":path,"sha256":hash,"event_side":side})
+                });
+            }
+        }
+
         match event.get("classification").and_then(Value::as_str) {
             Some("rename") => {
                 let Some(old) = event.get("old_path_utf8").and_then(Value::as_str) else {
@@ -112,7 +150,11 @@ fn read_rename_lineage(history: &Path, paths: &[String]) -> io::Result<RenameLin
             _ => {}
         }
     }
-    Ok(RenameLineage { current, deleted })
+    Ok(RenameLineage {
+        current,
+        deleted,
+        historical,
+    })
 }
 
 fn inventory_rows(
@@ -198,7 +240,8 @@ fn inventory_rows(
             "resolved_current_path": actual_path,
             "expected_sha256": expected.to_ascii_lowercase(),
             "actual_sha256": actual_hash,
-            "classification": classification
+            "classification": classification,
+            "historical_exact_match": lineage.historical.get(&(path.to_owned(), expected.to_ascii_lowercase()))
         }));
     }
     Ok(json!({
@@ -235,12 +278,21 @@ pub fn audit(repo: &Path, manifest: &Path, history: &Path) -> io::Result<Value> 
         None => BTreeSet::new(),
     };
     let mut paths = Vec::new();
+    let mut requested = BTreeMap::<String, BTreeSet<String>>::new();
     for row in original.iter().chain(derived.iter()) {
         if let Some(path) = row.get("path").and_then(Value::as_str) {
             paths.push(path.to_owned());
+            if let Some(hash) = row.get("sha256").and_then(Value::as_str).filter(|hash| {
+                hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
+            }) {
+                requested
+                    .entry(path.to_owned())
+                    .or_default()
+                    .insert(hash.to_ascii_lowercase());
+            }
         }
     }
-    let lineage = read_rename_lineage(history, &paths)?;
+    let lineage = read_rename_lineage(history, &paths, &requested)?;
     let original_result = inventory_rows(repo, original, &removed, &lineage)?;
     let derived_result = inventory_rows(repo, derived, &removed, &lineage)?;
     Ok(json!({
@@ -258,6 +310,78 @@ pub fn audit(repo: &Path, manifest: &Path, history: &Path) -> io::Result<Value> 
 mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn exact_historical_hash_requires_the_same_path() -> io::Result<()> {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(io::Error::other)?
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "huntsman-historical-match-{}-{nonce}",
+            std::process::id()
+        ));
+        let repo = root.join("repo");
+        std::fs::create_dir_all(&repo)?;
+        let result = (|| -> io::Result<()> {
+            let git = |args: &[&str]| -> io::Result<()> {
+                let out = std::process::Command::new("git")
+                    .args(args)
+                    .current_dir(&repo)
+                    .output()?;
+                if !out.status.success() {
+                    return Err(io::Error::other(
+                        String::from_utf8_lossy(&out.stderr).into_owned(),
+                    ));
+                }
+                Ok(())
+            };
+            git(&["init", "-q"])?;
+            std::fs::write(repo.join("deleted.txt"), b"historical bytes")?;
+            let hash = hash_file(&repo.join("deleted.txt"))?;
+            git(&["add", "deleted.txt"])?;
+            git(&[
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "commit",
+                "-qm",
+                "add",
+            ])?;
+            git(&["rm", "-q", "deleted.txt"])?;
+            git(&[
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "commit",
+                "-qm",
+                "delete",
+            ])?;
+            let history = root.join("history.jsonl");
+            super::super::history::reconstruct(&repo, &history)?;
+            let manifest = root.join("manifest.json");
+            std::fs::write(&manifest, serde_json::to_vec(&json!({
+                "files":[{"path":"deleted.txt","sha256":hash},{"path":"unproven.txt","sha256":hash}],
+                "derived_workspace":{"current_file_hashes":[]}
+            })).map_err(io::Error::other)?)?;
+            let report = audit(&repo, &manifest, &history)?;
+            let rows = &report["original_inventory"]["entries"];
+            assert_eq!(rows[0]["historical_exact_match"]["sha256"], hash);
+            assert!(
+                rows[0]["historical_exact_match"]["commit"]
+                    .as_str()
+                    .is_some()
+            );
+            assert!(rows[1]["historical_exact_match"].is_null());
+            assert_eq!(rows[1]["classification"], "unexplained_loss_candidate");
+            Ok(())
+        })();
+        let cleanup = std::fs::remove_dir_all(&root);
+        result?;
+        cleanup
+    }
 
     #[test]
     fn declared_removal_with_present_worktree_file_is_not_silently_matched() -> io::Result<()> {
@@ -282,6 +406,7 @@ mod tests {
             let lineage = RenameLineage {
                 current: BTreeMap::new(),
                 deleted: BTreeSet::new(),
+                historical: BTreeMap::new(),
             };
             let report = inventory_rows(&root, &rows, &removed, &lineage)?;
             assert_eq!(report["declared_count"], 2);
