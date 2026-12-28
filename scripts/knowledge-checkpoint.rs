@@ -1,7 +1,7 @@
 use std::{
     env, fs,
     io::{self, Read, Write},
-    os::unix::fs::DirBuilderExt,
+    os::unix::{ffi::OsStrExt, fs::DirBuilderExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{SystemTime, UNIX_EPOCH},
@@ -336,6 +336,125 @@ fn audit_pinned(parent: &Path, digest: &str) -> Result<()> {
     Ok(())
 }
 
+// Compare typed logical values and row multiplicities, not SQLite page layout.
+fn attached_one(parent: &Path, successor: &Path, query: &str) -> Result<String> {
+    let path = hex(successor.as_os_str().as_bytes());
+    one(parent, &format!("ATTACH DATABASE CAST(X'{path}' AS TEXT) AS next;\nPRAGMA next.cache_size=-2048;\nPRAGMA temp_store=FILE;\nPRAGMA query_only=ON;\n{query}"))
+}
+
+fn quoted_identifier(encoded: &str) -> Result<String> {
+    if encoded.is_empty() || encoded.len() > 2048 {
+        return Err("transition identifier outside audit budget".into());
+    }
+    let name = String::from_utf8(unhex(encoded)?)?;
+    if name.as_bytes().contains(&0) {
+        return Err("invalid transition identifier".into());
+    }
+    Ok(format!("\"{}\"", name.replace('"', "\"\"")))
+}
+
+fn transition_rows(parent: &Path, successor: &Path, table_hex: &str, next_filter: &str) -> Result<()> {
+    let table = quoted_identifier(table_hex)?;
+    let fields = one(parent, &format!("SELECT hex(CAST(name AS BLOB)) FROM pragma_table_xinfo(CAST(X'{table_hex}' AS TEXT),'main') ORDER BY cid;"))?;
+    let mut expressions = Vec::new();
+    for field in fields.lines() {
+        let column = quoted_identifier(field)?;
+        // Compare TEXT as bytes, independently of declared text collations.
+        expressions.push(format!("typeof({column})"));
+        expressions.push(format!("CASE WHEN typeof({column})='text' THEN CAST({column} AS BLOB) ELSE {column} END COLLATE BINARY"));
+    }
+    if expressions.is_empty() || expressions.len() > 256 {
+        return Err("transition column-count audit budget exceeded".into());
+    }
+    let positions = (1..=expressions.len()).map(|n| n.to_string()).collect::<Vec<_>>().join(",");
+    let values = expressions.join(",");
+    let counts = attached_one(parent, successor, &format!("SELECT (SELECT count(*) FROM main.{table}), (SELECT count(*) FROM next.{table});"))?;
+    let (left_count, right_count) = counts.split_once('\t').ok_or("malformed transition counts")?;
+    if left_count.parse::<usize>()? > 100_000 || right_count.parse::<usize>()? > 100_000 {
+        return Err("transition row-count audit budget exceeded".into());
+    }
+    let left = format!("SELECT {values},count(*) FROM main.{table} GROUP BY {positions}");
+    let right = format!("SELECT {values},count(*) FROM next.{table} {next_filter} GROUP BY {positions}");
+    let different = attached_one(parent, successor, &format!("SELECT EXISTS({left} EXCEPT {right}) OR EXISTS({right} EXCEPT {left});"))?;
+    if different != "0" {
+        return Err("transition changed previously preserved rows".into());
+    }
+    Ok(())
+}
+
+fn verify_transition(parent: &Path, parent_digest: &str, child: &Path, child_digest: &str) -> Result<()> {
+    if parent_digest == child_digest {
+        return Err("transition requires distinct snapshot digests".into());
+    }
+    let stage = Stage::new(&env::temp_dir())?;
+    let before = stage.0.join("before.sqlite");
+    let after = stage.0.join("after.sqlite");
+    copy_pinned(parent, &before, parent_digest)?;
+    copy_pinned(child, &after, child_digest)?;
+    audit(&before)?;
+    audit(&after)?;
+
+    let schema = "SELECT type,name,tbl_name,sql FROM";
+    if attached_one(&before, &after, &format!("SELECT EXISTS({schema} main.sqlite_schema EXCEPT {schema} next.sqlite_schema) OR EXISTS({schema} next.sqlite_schema EXCEPT {schema} main.sqlite_schema);"))? != "0" {
+        return Err("transition changed database schema".into());
+    }
+    for pragma in ["user_version", "application_id", "encoding"] {
+        let query = format!("PRAGMA {pragma};");
+        if one(&before, &query)? != one(&after, &query)? {
+            return Err("transition changed database metadata".into());
+        }
+    }
+
+    let previous = count(&before, "snapshot_import_receipt")?;
+    if count(&after, "snapshot_import_receipt")? != previous + 1 {
+        return Err("transition requires exactly one appended import receipt".into());
+    }
+    let latest = one(&after, "SELECT parent_sha256,artifact_sha256,inserted FROM snapshot_import_receipt ORDER BY sequence DESC LIMIT 1;")?;
+    let fields: Vec<_> = latest.split('\t').collect();
+    if fields.len() != 3 || fields[0] != parent_digest || !valid_digest(fields[1]) {
+        return Err("transition receipt does not bind the pinned predecessor".into());
+    }
+    let artifact = fields[1];
+    let inserted = match fields[2] {
+        "0" => 0usize,
+        "1" => 1usize,
+        _ => return Err("invalid transition insertion flag".into()),
+    };
+    let prior_artifact = one(&before, &format!("SELECT count(*) FROM local_artifact WHERE sha256='{artifact}';"))?;
+    let next_artifact = one(&after, &format!("SELECT count(*) FROM local_artifact WHERE sha256='{artifact}';"))?;
+    if prior_artifact != (1 - inserted).to_string() || next_artifact != "1" ||
+       count(&after, "local_artifact")? != count(&before, "local_artifact")? + inserted {
+        return Err("transition artifact cardinality mismatch".into());
+    }
+
+    let table_count: usize = one(&before, "SELECT count(*) FROM sqlite_schema WHERE type='table';")?.parse()?;
+    if table_count == 0 || table_count > 256 {
+        return Err("transition table-count audit budget exceeded".into());
+    }
+    let tables = one(&before, "SELECT CASE WHEN length(CAST(name AS BLOB)) BETWEEN 1 AND 1024 THEN hex(CAST(name AS BLOB)) ELSE 'INVALID' END FROM sqlite_schema WHERE type='table' ORDER BY name;")?;
+    if tables.lines().count() != table_count {
+        return Err("transition table inventory mismatch".into());
+    }
+    for table in tables.lines() {
+        let name = String::from_utf8(unhex(table)?)?;
+        let filter = match name.as_str() {
+            "snapshot_import_receipt" => format!("WHERE sequence<={previous}"),
+            "local_artifact" if inserted == 1 => format!("WHERE sha256<>'{artifact}'"),
+            _ => String::new(),
+        };
+        transition_rows(&before, &after, table, &filter)?;
+    }
+    for (path, digest) in [(before.as_path(), parent_digest), (after.as_path(), child_digest), (parent, parent_digest), (child, child_digest)] {
+        require_sealed(path)?;
+        if sha_file(path)? != digest {
+            return Err("transition input changed during verification".into());
+        }
+    }
+    println!("TRANSITION=PASS tables={table_count} inserted={inserted} artifact_sha256={artifact} parent_sha256={parent_digest} successor_sha256={child_digest} assurance=LOCAL_INTEGRITY_ONLY");
+    Ok(())
+}
+
+
 fn ingest(parent: &Path, parent_digest: &str, file: &Path, expected: &str, output: &Path) -> Result<()> {
     let data = read_artifact(file, expected)?;
     let output_parent = output.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")).canonicalize()?;
@@ -410,13 +529,15 @@ fn self_test(parent: &Path, parent_digest: &str) -> Result<()> {
         return Err("checkpoint preservation acceptance test failed".into());
     }
     audit_pinned(&second, &second_digest)?;
+    verify_transition(parent, parent_digest, &first, &first_digest)?;
+    verify_transition(&first, &first_digest, &second, &second_digest)?;
     println!("SELF_TEST=PASS duplicate=PASS bad_artifact_hash=PASS bad_parent_hash=PASS no_clobber=PASS checkpoint_preservation=PASS");
     Ok(())
 }
 
 fn run() -> Result<()> {
     let mut args = env::args_os().skip(1);
-    let mode = args.next().ok_or("usage: audit DB DB_SHA256 | self-test DB DB_SHA256 | ingest DB DB_SHA256 FILE FILE_SHA256 NEW_DB")?;
+    let mode = args.next().ok_or("usage: audit DB DB_SHA256 | self-test DB DB_SHA256 | ingest DB DB_SHA256 FILE FILE_SHA256 NEW_DB | verify-transition DB DB_SHA256 SUCCESSOR SUCCESSOR_SHA256")?;
     let parent = PathBuf::from(args.next().ok_or("missing database path")?).canonicalize()?;
     if !parent.is_file() {
         return Err("database must be a regular file".into());
@@ -426,6 +547,14 @@ fn run() -> Result<()> {
     match mode.to_str() {
         Some("audit") if args.next().is_none() => audit_pinned(&parent, parent_digest),
         Some("self-test") if args.next().is_none() => self_test(&parent, parent_digest),
+        Some("verify-transition") => {
+            let child = PathBuf::from(args.next().ok_or("missing successor")?).canonicalize()?;
+            let digest = args.next().ok_or("missing successor digest")?;
+            if args.next().is_some() {
+                return Err("too many arguments".into());
+            }
+            verify_transition(&parent, parent_digest, &child, digest.to_str().ok_or("invalid successor digest")?)
+        }
         Some("ingest") => {
             let file = PathBuf::from(args.next().ok_or("missing local artifact")?);
             let digest = args.next().ok_or("missing expected artifact SHA-256")?;
@@ -435,7 +564,7 @@ fn run() -> Result<()> {
             }
             ingest(&parent, parent_digest, &file, digest.to_str().ok_or("invalid artifact digest")?, &output)
         }
-        _ => Err("usage: audit DB DB_SHA256 | self-test DB DB_SHA256 | ingest DB DB_SHA256 FILE FILE_SHA256 NEW_DB".into()),
+        _ => Err("usage: audit DB DB_SHA256 | self-test DB DB_SHA256 | ingest DB DB_SHA256 FILE FILE_SHA256 NEW_DB | verify-transition DB DB_SHA256 SUCCESSOR SUCCESSOR_SHA256".into()),
     }
 }
 
