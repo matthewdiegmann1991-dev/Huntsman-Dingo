@@ -1,0 +1,74 @@
+//! Converts sitemap observations into typed, provenance-linked graph edges.
+//! The source host advertises URLs; this does not assert ownership of the targets.
+use crate::correlation::{Edge, Error as GraphError, EvidenceRef, Graph, Relation, Subject};
+use crate::Inventory;
+use url::Url;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Error {
+    InvalidSourceUrl,
+    Graph(GraphError),
+}
+impl From<GraphError> for Error {
+    fn from(value: GraphError) -> Self { Self::Graph(value) }
+}
+/// Uses a caller-provided acquisition timestamp and preserves each source document's hash.
+/// Existing graph entries remain unchanged on validation failure: all new edges are
+/// checked against a temporary copy before the graph is replaced.
+pub fn ingest_sitemap(
+    graph: &mut Graph,
+    source_url: &str,
+    inventory: &Inventory,
+    acquired_at: &str,
+) -> Result<usize, Error> {
+    let source = Url::parse(source_url).map_err(|_| Error::InvalidSourceUrl)?;
+    if !matches!(source.scheme(), "http" | "https")
+        || !source.username().is_empty() || source.password().is_some() {
+        return Err(Error::InvalidSourceUrl);
+    }
+    let host = source.host_str().ok_or(Error::InvalidSourceUrl)?.to_ascii_lowercase();
+    let mut candidate = graph.clone();
+    let mut added = 0usize;
+    for observation in &inventory.observations {
+        let edge = Edge {
+            from: Subject::Host(host.clone()),
+            relation: Relation::AdvertisesUrl,
+            to: Subject::Url(observation.url.clone()),
+            evidence: EvidenceRef {
+                source_sha256: observation.source_sha256.clone(),
+                observed_at: acquired_at.to_owned(),
+                source_kind: "sitemap".to_owned(),
+            },
+        };
+        if candidate.insert(edge)? { added += 1; }
+    }
+    *graph = candidate;
+    Ok(added)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{parse, Limits};
+    const XML: &str = r#"<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://example.org/a</loc></url><url><loc>https://other.example/b</loc></url></urlset>"#;
+    #[test]
+    fn ingests_cross_host_advertisements_without_ownership_inference() {
+        let inventory = parse("https://example.org/sitemap.xml", XML.as_bytes(), &Limits::default()).expect("fixture");
+        let mut graph = Graph::new(2);
+        assert_eq!(ingest_sitemap(&mut graph, "https://example.org/sitemap.xml", &inventory, "2026-12-28T00:00:00Z"), Ok(2));
+        assert_eq!(graph.len(), 2);
+        assert_eq!(ingest_sitemap(&mut graph, "https://example.org/sitemap.xml", &inventory, "2026-12-28T00:00:00Z"), Ok(0));
+    }
+    #[test]
+    fn failed_capacity_check_is_atomic() {
+        let inventory = parse("https://example.org/sitemap.xml", XML.as_bytes(), &Limits::default()).expect("fixture");
+        let mut graph = Graph::new(1);
+        assert_eq!(ingest_sitemap(&mut graph, "https://example.org/sitemap.xml", &inventory, "2026-12-28T00:00:00Z"), Err(Error::Graph(GraphError::CapacityExceeded)));
+        assert!(graph.is_empty());
+    }
+    #[test]
+    fn rejects_credentials_in_source_url() {
+        let inventory = parse("https://example.org/sitemap.xml", XML.as_bytes(), &Limits::default()).expect("fixture");
+        let mut graph = Graph::new(2);
+        assert_eq!(ingest_sitemap(&mut graph, "https://user:secret@example.org/sitemap.xml", &inventory, "2026-12-28T00:00:00Z"), Err(Error::InvalidSourceUrl));
+    }
+}
