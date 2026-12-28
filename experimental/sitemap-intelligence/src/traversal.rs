@@ -240,7 +240,11 @@ mod tests {
                         }
                     }
                     _ => {
-                        assert_eq!(planner.retry(&url), Err(Error::InvalidParent), "seed={seed}");
+                        if leased.remove(&url) {
+                            assert_eq!(planner.retry(&url), Ok(()), "seed={seed}");
+                        } else {
+                            assert_eq!(planner.retry(&url), Err(Error::InvalidParent), "seed={seed}");
+                        }
                     }
                 }
                 assert_eq!(planner.in_flight(), leased.len(), "seed={seed}");
