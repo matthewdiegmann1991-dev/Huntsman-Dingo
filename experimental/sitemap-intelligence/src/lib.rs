@@ -235,6 +235,136 @@ pub fn advertised_url_diff(
         before.difference(&after).cloned().collect(),
     )
 }
+
+pub mod live {
+    //! Read-only, bounded live sitemap discovery on the public www.gov.il host.
+    use super::{parse, Inventory, Limits, RecordKind};
+    use reqwest::blocking::Client;
+    use reqwest::redirect::Policy;
+    use std::collections::{BTreeSet, VecDeque};
+    use std::io::Read;
+    use std::time::Duration;
+    use url::Url;
+
+    const HOST: &str = "www.gov.il";
+    const ORIGIN: &str = "https://www.gov.il";
+
+    #[derive(Debug)]
+    pub enum LiveError {
+        InvalidScope,
+        Transport(reqwest::Error),
+        Io(std::io::Error),
+        Parse(super::Error),
+        Http(u16),
+        TooLarge,
+    }
+    impl From<reqwest::Error> for LiveError {
+        fn from(e: reqwest::Error) -> Self { Self::Transport(e) }
+    }
+    impl From<std::io::Error> for LiveError {
+        fn from(e: std::io::Error) -> Self { Self::Io(e) }
+    }
+    impl From<super::Error> for LiveError {
+        fn from(e: super::Error) -> Self { Self::Parse(e) }
+    }
+
+    pub fn allowed(url: &str) -> bool {
+        let Ok(u) = Url::parse(url) else { return false };
+        u.scheme() == "https"
+            && u.host_str() == Some(HOST)
+            && u.port().is_none()
+            && u.username().is_empty()
+            && u.password().is_none()
+    }
+
+    pub fn sitemap_advertisements(robots: &str) -> Vec<String> {
+        let mut out = BTreeSet::new();
+        for line in robots.lines() {
+            let line = line.split('#').next().unwrap_or("").trim();
+            if let Some((key, value)) = line.split_once(':') {
+                if key.trim().eq_ignore_ascii_case("sitemap") {
+                    let value = value.trim();
+                    if allowed(value) { out.insert(value.to_owned()); }
+                }
+            }
+        }
+        out.into_iter().collect()
+    }
+
+    fn fetch(client: &Client, url: &str, limit: usize) -> Result<Vec<u8>, LiveError> {
+        if !allowed(url) { return Err(LiveError::InvalidScope); }
+        let response = client.get(url).send()?;
+        if !response.status().is_success() {
+            return Err(LiveError::Http(response.status().as_u16()));
+        }
+        if response.content_length().is_some_and(|n| n > limit as u64) {
+            return Err(LiveError::TooLarge);
+        }
+        let mut bytes = Vec::new();
+        response.take((limit as u64).saturating_add(1)).read_to_end(&mut bytes)?;
+        if bytes.len() > limit { return Err(LiveError::TooLarge); }
+        Ok(bytes)
+    }
+
+    /// Performs actual HTTPS retrieval. A caller-provided cap bounds document traversal.
+    /// Only www.gov.il HTTPS endpoints are fetched; redirects are never followed.
+    /// The caller receives provenance-preserving parsed inventories and their source URLs.
+    pub fn search(max_documents: usize, limits: &Limits) -> Result<Vec<(String, Inventory)>, LiveError> {
+        let client = Client::builder()
+            .timeout(Duration::from_secs(15))
+            .redirect(Policy::none())
+            .user_agent("Huntsman-Dingo-public-sitemap-research/0.1")
+            .build()?;
+        let robots = fetch(&client, &format!("{ORIGIN}/robots.txt"), 512 * 1024)?;
+        let robots = String::from_utf8_lossy(&robots);
+        let mut seeds = sitemap_advertisements(&robots);
+        if seeds.is_empty() {
+            seeds.push(format!("{ORIGIN}/sitemap.xml"));
+        }
+        let mut queue: VecDeque<String> = seeds.into();
+        let mut seen = BTreeSet::new();
+        let mut output = Vec::new();
+        while let Some(url) = queue.pop_front() {
+            if output.len() >= max_documents { break; }
+            if !allowed(&url) || !seen.insert(url.clone()) { continue; }
+            let bytes = fetch(&client, &url, limits.max_bytes)?;
+            let inventory = parse(&url, &bytes, limits)?;
+            for observation in &inventory.observations {
+                if observation.kind == RecordKind::ChildSitemap
+                    && allowed(&observation.url)
+                    && !seen.contains(&observation.url)
+                {
+                    queue.push_back(observation.url.clone());
+                }
+            }
+            output.push((url, inventory));
+        }
+        Ok(output)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        #[test]
+        fn refuses_out_of_scope_urls() {
+            for url in [
+                "http://www.gov.il/sitemap.xml",
+                "https://gov.il/sitemap.xml",
+                "https://www.gov.il.evil.test/sitemap.xml",
+                "https://user:pass@www.gov.il/sitemap.xml",
+                "https://www.gov.il:8443/sitemap.xml",
+                "file:///etc/passwd",
+            ] { assert!(!allowed(url), "{url}"); }
+            assert!(allowed("https://www.gov.il/sitemap.xml"));
+        }
+        #[test]
+        fn robots_sitemap_extraction_is_bounded_by_scope() {
+            let robots = "Sitemap: https://www.gov.il/a.xml\nsitemap: https://evil.test/a.xml\nSITEMAP: https://www.gov.il/a.xml\n";
+            assert_eq!(sitemap_advertisements(robots), vec!["https://www.gov.il/a.xml"]);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
