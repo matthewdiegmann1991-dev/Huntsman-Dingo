@@ -455,6 +455,56 @@ fn verify_transition(parent: &Path, parent_digest: &str, child: &Path, child_dig
 }
 
 
+
+// Atomic publication without overwriting any existing filesystem entry.
+// Android app sandboxes may deny link(2) even for app-owned files. Bionic
+// exposes renameat2 on API 30+; the supported Termux device is API 35.
+// Never fall back to ordinary rename, which could overwrite an existing file.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn publish_no_clobber(source: &Path, destination: &Path) -> io::Result<()> {
+    use std::ffi::{c_char, c_int, c_uint, CString};
+    const AT_FDCWD: c_int = -100;
+    const RENAME_NOREPLACE: c_uint = 1;
+    unsafe extern "C" {
+        fn renameat2(
+            olddirfd: c_int,
+            oldpath: *const c_char,
+            newdirfd: c_int,
+            newpath: *const c_char,
+            flags: c_uint,
+        ) -> c_int;
+    }
+    let source_c = CString::new(source.as_os_str().as_bytes())?;
+    let destination_c = CString::new(destination.as_os_str().as_bytes())?;
+    // SAFETY: both pointers refer to live, NUL-terminated C strings for the
+    // duration of the call; the flag requests kernel-enforced no replacement.
+    let result = unsafe {
+        renameat2(
+            AT_FDCWD,
+            source_c.as_ptr(),
+            AT_FDCWD,
+            destination_c.as_ptr(),
+            RENAME_NOREPLACE,
+        )
+    };
+    if result == 0 {
+        return Ok(());
+    }
+    let error = io::Error::last_os_error();
+    // A hard link is also atomic and no-clobber. Use it only if Linux does
+    // not support the requested operation; never mask permission failures.
+    #[cfg(target_os = "linux")]
+    if matches!(error.raw_os_error(), Some(22 | 38 | 95)) {
+        return fs::hard_link(source, destination);
+    }
+    Err(error)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+fn publish_no_clobber(source: &Path, destination: &Path) -> io::Result<()> {
+    fs::hard_link(source, destination)
+}
+
 fn ingest(parent: &Path, parent_digest: &str, file: &Path, expected: &str, output: &Path) -> Result<()> {
     let data = read_artifact(file, expected)?;
     let output_parent = output.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")).canonicalize()?;
@@ -487,9 +537,9 @@ fn ingest(parent: &Path, parent_digest: &str, file: &Path, expected: &str, outpu
     require_sealed(&staged)?;
     let successor_digest = sha_file(&staged)?;
     fs::File::open(&staged)?.sync_all()?;
-    // Atomic, no-clobber publication on the output filesystem.
-    // Hard links are expected in Termux private storage. Fail closed elsewhere.
-    fs::hard_link(&staged, &output)?;
+    // Both paths share the output filesystem. No ordinary overwrite-capable
+    // rename is used, even if the filesystem or sandbox denies publication.
+    publish_no_clobber(&staged, &output)?;
     if let Err(e) = fs::File::open(&output_parent).and_then(|f| f.sync_all()) {
         return Err(format!("verified successor published, but directory durability UNKNOWN: {e}").into());
     }
@@ -602,12 +652,48 @@ mod tests {
         let digest = sha256(b"abc").unwrap();
         copy_pinned(&source, &copy, &digest).unwrap();
         assert_eq!(fs::read(&copy).unwrap(), b"abc");
-        fs::hard_link(&copy, &output).unwrap();
-        assert!(fs::hard_link(&source, &output).is_err());
+        publish_no_clobber(&copy, &output).unwrap();
+        let rejected = publish_no_clobber(&source, &output).unwrap_err();
+        assert_eq!(rejected.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&output).unwrap(), b"abc");
         assert_eq!(fs::read(&source).unwrap(), b"abc");
         assert!(copy_pinned(&source, &stage.0.join("wrong"), &"0".repeat(64)).is_err());
         fs::write(stage.0.join("source-wal"), b"test").unwrap();
         assert!(require_sealed(&source).is_err());
+    }
+    #[test]
+    fn concurrent_publication_has_one_winner() {
+        let stage = Stage::new(&env::temp_dir()).unwrap();
+        let first = stage.0.join("first");
+        let second = stage.0.join("second");
+        let destination = stage.0.join("winner");
+        fs::write(&first, b"first").unwrap();
+        fs::write(&second, b"second").unwrap();
+        let barrier = std::sync::Barrier::new(2);
+        let (left, right) = std::thread::scope(|scope| {
+            let a = scope.spawn(|| {
+                barrier.wait();
+                publish_no_clobber(&first, &destination)
+            });
+            let b = scope.spawn(|| {
+                barrier.wait();
+                publish_no_clobber(&second, &destination)
+            });
+            (a.join().unwrap(), b.join().unwrap())
+        });
+        match (left, right) {
+            (Ok(()), Err(error)) => {
+                assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+                assert_eq!(fs::read(&destination).unwrap(), b"first");
+                assert_eq!(fs::read(&second).unwrap(), b"second");
+            }
+            (Err(error), Ok(())) => {
+                assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+                assert_eq!(fs::read(&destination).unwrap(), b"second");
+                assert_eq!(fs::read(&first).unwrap(), b"first");
+            }
+            other => panic!("expected exactly one atomic publication, got {other:?}"),
+        }
     }
     #[test]
     fn bounded_output() {
