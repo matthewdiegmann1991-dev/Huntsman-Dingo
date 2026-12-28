@@ -366,7 +366,9 @@ pub mod live {
                 "https://user:pass@www.gov.il/sitemap.xml",
                 "https://www.gov.il:8443/sitemap.xml",
                 "file:///etc/passwd",
-            ] { assert!(!allowed(url), "{url}"); }
+            ] {
+                assert!(!allowed(url), "{url}");
+            }
             assert!(allowed("https://www.gov.il/sitemap.xml"));
         }
         #[test]
