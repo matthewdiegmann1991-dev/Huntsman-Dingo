@@ -4,7 +4,6 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
 
 permissions:
   contents: read
@@ -16,17 +15,22 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target/verification
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
 
       - name: Install Rust stable with rustfmt and clippy
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: rustfmt, clippy
 
       - name: Cache cargo dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: |
             ~/.cargo/registry
@@ -39,8 +43,35 @@ jobs:
       - name: Shell syntax and Staywatch exclusion
         run: |
           set -euo pipefail
-          bash -n scripts/*.sh
+          for f in scripts/*.sh scripts/lib/*.sh; do bash -n "$f"; done
           ! grep -n 'staywatch' scripts/*.sh
+
+      - name: Endurance evidence and dashboard regressions
+        run: |
+          bash scripts/test-endurance-log.sh
+          bash scripts/test-candidate-pipeline.sh
+          node scripts/test-graph-dashboard.mjs
+
+      - name: Bootstrap source-status regression
+        run: bash scripts/test-bootstrap-status.sh
+
+      - name: Pinned bootstrap integrity regression
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin e67b88bc3d92d870594af79046871367a0d13feb
+          bash scripts/test-pinned-bootstrap.sh
+
+      - name: Native source pin fixture regression
+        run: bash scripts/test-native-source-check.sh
+
+      - name: Installer rollback fixture regression
+        run: bash scripts/test-install-recovery.sh
+
+      - name: Native ELF header fixture regression
+        run: bash scripts/test-elf-check.sh
+
+      - name: Native installed binding fixture regression
+        run: bash scripts/test-install-binding.sh
 
       - name: Rust policy invariants (crates/huntsman-dingo/src)
         run: |
@@ -59,11 +90,19 @@ jobs:
       - name: Cargo format, check, clippy, and tests
         run: |
           set -euo pipefail
-          cargo fmt --all -- --check
-          cargo check --workspace --locked
-          cargo clippy --workspace --all-targets --locked -- -D warnings
-          cargo test --workspace --locked
-          cargo build --release --workspace --locked
+          cargo run --locked -p xtask -- gate full
+          status="$(cargo run --quiet --locked -p huntsman-dingo -- status)"
+          test "$status" = '{"name":"huntsman-dingo","version":"0.1.0","status":"ready","mode":"local-only"}'
+          printf 'DOCUMENTED_CLI_STATUS_PASS\n'
+          test -x target/verification/release/huntsman-dingo
+
+      - name: Stage release and exercise service restart
+        timeout-minutes: 3
+        run: bash scripts/test-staged-release.sh
+
+      - name: Verify live dashboard in headless Chrome
+        timeout-minutes: 3
+        run: node scripts/test-dashboard-chrome.mjs
 
       - name: Metrics HTTP contract with metrics disabled
         run: |

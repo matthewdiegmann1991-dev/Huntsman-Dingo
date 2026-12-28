@@ -2,7 +2,7 @@
 
 use std::env;
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::{self, Read};
 use std::net::{SocketAddr, TcpStream};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
@@ -76,12 +76,19 @@ pub fn unix_timestamp_utc() -> u64 {
 }
 
 pub fn parse_proc_status_kb(status_text: &str, key: &str) -> Option<u64> {
-    for line in status_text.lines() {
-        if let Some(rest) = line.strip_prefix(key) {
-            return rest.split_whitespace().next()?.parse::<u64>().ok();
-        }
+    let mut matches = status_text
+        .lines()
+        .filter_map(|line| line.strip_prefix(key));
+    let mut fields = matches.next()?.split_whitespace();
+    let digits = fields.next()?;
+    if !digits.bytes().all(|b| b.is_ascii_digit())
+        || fields.next()? != "kB"
+        || fields.next().is_some()
+        || matches.next().is_some()
+    {
+        return None;
     }
-    None
+    digits.parse::<u64>().ok()
 }
 
 pub fn read_self_memory_kb() -> (Option<u64>, Option<u64>) {
@@ -104,15 +111,29 @@ pub fn parse_df_pk_available_kb(output: &str) -> Option<u64> {
     let mut lines = output.lines();
     let _header = lines.next()?;
     let tokens: Vec<&str> = lines.flat_map(str::split_whitespace).collect();
-    if tokens.len() < 6 {
+    // Locate the numeric POSIX columns rather than counting from the end:
+    // a filesystem or mount path may contain whitespace. Reject ambiguity.
+    let mut candidates = tokens.windows(6).filter_map(|row| {
+        row[1].parse::<u64>().ok()?;
+        row[2].parse::<u64>().ok()?;
+        let available = row[3].parse::<u64>().ok()?;
+        row[4].strip_suffix('%')?.parse::<u64>().ok()?;
+        Some(available)
+    });
+    let available = candidates.next()?;
+    if candidates.next().is_some() {
         return None;
     }
-    tokens[tokens.len() - 3].parse::<u64>().ok()
+    Some(available)
 }
 
 pub fn read_free_disk_kb(path: &Path) -> Option<u64> {
-    let target = if path.exists() { path } else { Path::new(".") };
-    let out = Command::new("df").arg("-Pk").arg(target).output().ok()?;
+    let out = Command::new("df")
+        .arg("-Pk")
+        .arg("--")
+        .arg(path)
+        .output()
+        .ok()?;
     if !out.status.success() {
         return None;
     }
@@ -127,17 +148,20 @@ pub fn classify_private_mode(mode: u32) -> (String, bool) {
     (octal, ok)
 }
 
+fn classify_metadata_error(error: &io::Error) -> MetaReport {
+    let missing = error.kind() == io::ErrorKind::NotFound;
+    MetaReport {
+        status: if missing { "missing" } else { "unavailable" }.to_string(),
+        mode_octal: "none".to_string(),
+        ok: missing,
+    }
+}
+
 /// Inspects only filesystem metadata for keys.json. Never opens or reads file contents.
 pub fn inspect_keys_metadata(path: &Path) -> MetaReport {
     let meta = match fs::symlink_metadata(path) {
         Ok(m) => m,
-        Err(_) => {
-            return MetaReport {
-                status: "missing".to_string(),
-                mode_octal: "none".to_string(),
-                ok: true,
-            };
-        }
+        Err(error) => return classify_metadata_error(&error),
     };
     if meta.file_type().is_symlink() {
         return MetaReport {
@@ -176,13 +200,7 @@ pub fn inspect_keys_metadata(path: &Path) -> MetaReport {
 pub fn inspect_dir_metadata(path: &Path) -> MetaReport {
     let meta = match fs::symlink_metadata(path) {
         Ok(m) => m,
-        Err(_) => {
-            return MetaReport {
-                status: "missing".to_string(),
-                mode_octal: "none".to_string(),
-                ok: true,
-            };
-        }
+        Err(error) => return classify_metadata_error(&error),
     };
     if meta.file_type().is_symlink() || !meta.is_dir() {
         return MetaReport {
@@ -264,12 +282,56 @@ mod tests {
     }
 
     #[test]
+    fn memory_measurement_requires_one_exact_kib_field() {
+        for invalid in [
+            "VmRSS: 1 MB\n",
+            "VmRSS: 1\n",
+            "VmRSS: 1 kB extra\n",
+            "VmRSS: +1 kB\n",
+            "VmRSS: -1 kB\n",
+            "VmRSS: 18446744073709551616 kB\n",
+            "VmRSS: 1 kB\nVmRSS: 999999 kB\n",
+            "VmRSS: 1 kB\nVmRSS: 1 kB\n",
+        ] {
+            assert_eq!(parse_proc_status_kb(invalid, "VmRSS:"), None, "{invalid:?}");
+        }
+        assert_eq!(parse_proc_status_kb("VmRSS:\t0 kB\n", "VmRSS:"), Some(0));
+        assert_eq!(
+            parse_proc_status_kb("VmHWM: 4096 kB\nVmRSS: 2048 kB\n", "VmHWM:"),
+            Some(4096)
+        );
+    }
+
+    #[test]
     fn parses_df_pk_single_and_wrapped_lines() {
         let single = "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/block/dm-0 100000 40000 60000 40% /data\n";
         let wrapped = "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/block/very-long-mapper-name\n  100000 40000 59000 41% /data\n";
         assert_eq!(parse_df_pk_available_kb(single), Some(60_000));
         assert_eq!(parse_df_pk_available_kb(wrapped), Some(59_000));
         assert_eq!(parse_df_pk_available_kb("header only\n"), None);
+    }
+
+    #[test]
+    fn df_parser_handles_whitespace_paths_and_rejects_ambiguous_records() {
+        let header = "Filesystem 1024-blocks Used Available Capacity Mounted on\n";
+        let spaced =
+            format!("{header}/dev/mapper/my disk 100000 40000 60000 40% /mnt/my volume 1 2 3\n");
+        assert_eq!(parse_df_pk_available_kb(&spaced), Some(60_000));
+        let multiple = format!("{header}/dev/a 100 20 80 20% /a\n/dev/b 200 40 160 20% /b\n");
+        assert_eq!(parse_df_pk_available_kb(&multiple), None);
+        let malformed = format!("{header}/dev/a 100 bad 80 20% /a\n");
+        assert_eq!(parse_df_pk_available_kb(&malformed), None);
+        let missing_capacity = format!("{header}/dev/a 100 20 80 bad /a\n");
+        assert_eq!(parse_df_pk_available_kb(&missing_capacity), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn disk_check_does_not_substitute_current_filesystem() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let invalid = root.join("Cargo.toml").join("not-a-directory");
+        assert!(read_free_disk_kb(root).is_some());
+        assert_eq!(read_free_disk_kb(&invalid), None);
     }
 
     #[test]
@@ -281,6 +343,34 @@ mod tests {
         assert!(is_elf_magic(b"\x7fELF\x02"));
         assert!(!is_elf_magic(b"#!/b"));
         assert!(!is_elf_magic(b"\x7fE"));
+    }
+
+    #[test]
+    fn metadata_errors_distinguish_absence_from_failed_inspection() {
+        let missing = classify_metadata_error(&io::Error::from(io::ErrorKind::NotFound));
+        assert_eq!(missing.status, "missing");
+        assert!(missing.ok);
+        for kind in [
+            io::ErrorKind::PermissionDenied,
+            io::ErrorKind::NotADirectory,
+            io::ErrorKind::Other,
+        ] {
+            let report = classify_metadata_error(&io::Error::from(kind));
+            assert_eq!(report.status, "unavailable");
+            assert!(!report.ok);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cannot_inspect_child_of_regular_file() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("Cargo.toml")
+            .join("unreachable");
+        for report in [inspect_keys_metadata(&path), inspect_dir_metadata(&path)] {
+            assert_eq!(report.status, "unavailable");
+            assert!(!report.ok);
+        }
     }
 
     #[test]

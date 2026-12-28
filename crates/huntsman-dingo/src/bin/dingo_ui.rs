@@ -6,11 +6,11 @@ use huntsman_dingo::core::runtime::{
     read_self_memory_kb, rss_within_ceiling, unix_timestamp_utc,
 };
 use std::env;
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const DEFAULT_PORT: u16 = 18868;
 const MIN_UNPRIV_PORT: u16 = 1024;
@@ -283,10 +283,91 @@ fn build_modules_json() -> String {
     format!("{{\"modules\":[{}]}}", items.join(","))
 }
 
+fn read_request_header(
+    mut read: impl FnMut(&mut [u8]) -> io::Result<usize>,
+) -> io::Result<Vec<u8>> {
+    let mut buf = [0u8; MAX_REQUEST_BYTES];
+    let mut used = 0;
+    while used < buf.len() {
+        let n = read(&mut buf[used..])?;
+        if n == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "incomplete HTTP request header",
+            ));
+        }
+        used += n;
+        if let Some(end) = buf[..used].windows(4).position(|w| w == b"\r\n\r\n") {
+            return Ok(buf[..end + 4].to_vec());
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::InvalidData,
+        "HTTP request header exceeds limit",
+    ))
+}
+
 fn parse_request_line(raw: &str) -> Option<(&str, &str)> {
-    let first = raw.lines().next()?;
-    let mut parts = first.split_whitespace();
-    Some((parts.next()?, parts.next()?))
+    let (first, _) = raw.split_once("\r\n")?;
+    let mut parts = first.split(' ');
+    let (method, path, version) = (parts.next()?, parts.next()?, parts.next()?);
+    if method.is_empty()
+        || !path.starts_with('/')
+        || !path.bytes().all(|b| b.is_ascii_graphic())
+        || !matches!(version, "HTTP/1.0" | "HTTP/1.1")
+        || parts.next().is_some()
+    {
+        return None;
+    }
+    Some((method, path))
+}
+
+// Accept only local authorities and body-free requests. HTTP/1.1 requires
+// one Host header; HTTP/1.0 may omit it. The read-only console does not
+// consume request bodies, so only one explicitly zero length is permitted.
+fn valid_request_headers(raw: &str, port: u16) -> bool {
+    let Some((request_line, headers)) = raw.split_once("\r\n") else {
+        return false;
+    };
+    let mut host = None;
+    let mut has_content_length = false;
+    for line in headers.split("\r\n").take_while(|line| !line.is_empty()) {
+        let Some((name, value)) = line.split_once(':') else {
+            return false;
+        };
+        if name.is_empty()
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
+            || value.bytes().any(|b| (b < 0x20 && b != b'\t') || b == 0x7f)
+        {
+            return false;
+        }
+        if name.eq_ignore_ascii_case("transfer-encoding") {
+            return false;
+        }
+        if name.eq_ignore_ascii_case("content-length") {
+            let length = value.trim_matches([' ', '\t']);
+            if has_content_length || length.is_empty() || !length.bytes().all(|b| b == b'0') {
+                return false;
+            }
+            has_content_length = true;
+        }
+        if name.eq_ignore_ascii_case("host")
+            && host.replace(value.trim_matches([' ', '\t'])).is_some()
+        {
+            return false;
+        }
+    }
+    match host {
+        Some(value) => {
+            value == "127.0.0.1"
+                || value.eq_ignore_ascii_case("localhost")
+                || value == format!("127.0.0.1:{port}")
+                || value.eq_ignore_ascii_case(&format!("localhost:{port}"))
+        }
+        None => request_line.ends_with(" HTTP/1.0"),
+    }
 }
 
 fn route_request(method: &str, raw_path: &str) -> (u16, &'static str, &'static str, String, bool) {
@@ -349,22 +430,43 @@ Connection: close\r\n\r\n",
 }
 
 fn handle_client(mut stream: TcpStream) {
-    let timeout = Some(Duration::from_millis(IO_TIMEOUT_MS));
-    let _ = stream.set_read_timeout(timeout);
-    let _ = stream.set_write_timeout(timeout);
-
-    let mut buf = [0u8; MAX_REQUEST_BYTES];
-    let n = match stream.read(&mut buf) {
-        Ok(n) if n > 0 => n,
-        _ => return,
+    let timeout = Duration::from_millis(IO_TIMEOUT_MS);
+    if stream.set_write_timeout(Some(timeout)).is_err() {
+        return;
+    }
+    let start = Instant::now();
+    let header = read_request_header(|buf| {
+        let remaining = timeout
+            .checked_sub(start.elapsed())
+            .filter(|duration| !duration.is_zero())
+            .ok_or_else(|| io::Error::new(io::ErrorKind::TimedOut, "request deadline"))?;
+        stream.set_read_timeout(Some(remaining))?;
+        stream.read(buf)
+    });
+    let header = match header {
+        Ok(header) => header,
+        Err(error) => {
+            let (code, reason, body) = match error.kind() {
+                io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => {
+                    (408, "Request Timeout", "{\"error\":\"request_timeout\"}")
+                }
+                _ => (400, "Bad Request", "{\"error\":\"bad_request\"}"),
+            };
+            write_response(&mut stream, code, reason, "application/json", body, false);
+            return;
+        }
     };
-    let req = String::from_utf8_lossy(&buf[..n]);
+    let req = String::from_utf8_lossy(&header);
     match parse_request_line(&req) {
-        Some((method, path)) => {
+        Some((method, path))
+            if stream
+                .local_addr()
+                .is_ok_and(|addr| valid_request_headers(&req, addr.port())) =>
+        {
             let (code, reason, ctype, body, is_head) = route_request(method, path);
             write_response(&mut stream, code, reason, ctype, &body, is_head);
         }
-        None => write_response(
+        _ => write_response(
             &mut stream,
             400,
             "Bad Request",
@@ -434,6 +536,104 @@ mod tests {
         assert!(!INDEX_HTML.contains("8765"));
         assert!(INDEX_HTML.contains("textContent"));
         assert!(INDEX_HTML.contains("visibilityState"));
+    }
+
+    #[test]
+    fn reads_fragmented_header_before_routing() -> io::Result<()> {
+        let first = io::Cursor::new(b"GET /hea");
+        let second = io::Cursor::new(b"lth HTTP/1.1\r\nHost: localhost\r\n\r\nextra");
+        let mut chunks = first.chain(second);
+        let header = read_request_header(|buf| chunks.read(buf))?;
+        let text = String::from_utf8(header).map_err(io::Error::other)?;
+        assert_eq!(parse_request_line(&text), Some(("GET", "/health")));
+        assert!(text.ends_with("\r\n\r\n"));
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_incomplete_oversize_and_malformed_headers() {
+        let mut incomplete = io::Cursor::new(b"GET /health HTTP/1.1\r\n");
+        assert!(read_request_header(|buf| incomplete.read(buf)).is_err());
+        let mut oversized = io::Cursor::new(vec![b'x'; MAX_REQUEST_BYTES]);
+        assert!(read_request_header(|buf| oversized.read(buf)).is_err());
+        for line in [
+            "GET /health\r\n",
+            "GET /health HTTP/2.0\r\n",
+            "GET /health HTTP/1.1 extra\r\n",
+            "GET health HTTP/1.1\r\n",
+        ] {
+            assert!(parse_request_line(line).is_none());
+        }
+        assert_eq!(
+            parse_request_line("HEAD /health HTTP/1.0\r\n"),
+            Some(("HEAD", "/health"))
+        );
+    }
+
+    #[test]
+    fn console_accepts_only_unambiguous_loopback_authority() -> io::Result<()> {
+        for (version, headers, expected) in [
+            ("HTTP/1.1", "Host: {addr}\r\n", 200),
+            ("HTTP/1.1", "Host: LOCALHOST:{port}\r\n", 200),
+            ("HTTP/1.1", "Host: localhost\r\n", 200),
+            ("HTTP/1.0", "", 200),
+            ("HTTP/1.1", "Host: example.invalid\r\n", 400),
+            ("HTTP/1.1", "", 400),
+            ("HTTP/1.1", "Host: {addr}\r\nHost: {addr}\r\n", 400),
+            ("HTTP/1.1", "Host: 127.0.0.1:0\r\n", 400),
+            ("HTTP/1.0", "Host: example.invalid\r\n", 400),
+            ("HTTP/1.1", "Host : {addr}\r\n", 400),
+        ] {
+            let listener = TcpListener::bind(("127.0.0.1", 0))?;
+            let addr = listener.local_addr()?;
+            let mut client = TcpStream::connect(addr)?;
+            client.set_read_timeout(Some(Duration::from_secs(3)))?;
+            let headers = headers
+                .replace("{addr}", &addr.to_string())
+                .replace("{port}", &addr.port().to_string());
+            write!(client, "GET /health {version}\r\n{headers}\r\n")?;
+            handle_client(listener.accept()?.0);
+            let mut response = String::new();
+            client.read_to_string(&mut response)?;
+            assert!(
+                response.starts_with(&format!("HTTP/1.1 {expected} ")),
+                "{version} {headers:?}: {response}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn console_rejects_unsupported_request_body_framing() -> io::Result<()> {
+        for (headers, expected) in [
+            ("", 200),
+            ("Content-Length: 0\r\n", 200),
+            ("content-length: 00\r\n", 200),
+            ("Content-Length: 1\r\n", 400),
+            ("Content-Length: +0\r\n", 400),
+            ("Content-Length: invalid\r\n", 400),
+            ("Content-Length: \r\n", 400),
+            ("Content-Length: 0\r\nContent-Length: 0\r\n", 400),
+            ("Transfer-Encoding: chunked\r\n", 400),
+            ("Transfer-Encoding: chunked\r\nContent-Length: 0\r\n", 400),
+        ] {
+            let listener = TcpListener::bind(("127.0.0.1", 0))?;
+            let addr = listener.local_addr()?;
+            let mut client = TcpStream::connect(addr)?;
+            client.set_read_timeout(Some(Duration::from_secs(3)))?;
+            write!(
+                client,
+                "GET /health HTTP/1.1\r\nHost: {addr}\r\n{headers}\r\n"
+            )?;
+            handle_client(listener.accept()?.0);
+            let mut response = String::new();
+            client.read_to_string(&mut response)?;
+            assert!(
+                response.starts_with(&format!("HTTP/1.1 {expected} ")),
+                "{headers:?}: {response}"
+            );
+        }
+        Ok(())
     }
 
     #[test]

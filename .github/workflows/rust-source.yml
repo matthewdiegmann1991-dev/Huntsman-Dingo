@@ -25,7 +25,7 @@ jobs:
       RUST_TEST_THREADS: "2"
     steps:
       - name: Checkout exact revision
-        uses: actions/checkout@v4
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
       - name: Install stable Rust tools
@@ -40,23 +40,62 @@ jobs:
           while IFS= read -r -d '' file; do
             bash -n "$file"
           done < <(find scripts -type f -name '*.sh' -print0)
+          bash -n scripts/run-verification-gate.sh
       - name: Formatting
-        run: cargo fmt --all -- --check
-      - name: Locked metadata
-        run: cargo metadata --locked --format-version 1 --no-deps > /dev/null
+        run: bash scripts/run-verification-gate.sh fmt cargo fmt --all -- --check
+      - name: Locked dependency metadata
+        run: bash scripts/run-verification-gate.sh metadata --quiet cargo metadata --locked --format-version 1
       - name: Check
-        run: cargo check --locked --workspace --all-targets
+        run: bash scripts/run-verification-gate.sh check cargo check --locked --workspace --all-targets
       - name: Clippy
-        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+        run: bash scripts/run-verification-gate.sh clippy cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Tests
-        run: cargo test --locked --workspace
+        run: bash scripts/run-verification-gate.sh test cargo test --locked --workspace
       - name: Release build
-        run: cargo build --locked --workspace --release
+        run: bash scripts/run-verification-gate.sh release cargo build --locked --workspace --release
       - name: Verify source revision
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          git status --short
+          test "$(git rev-parse --verify HEAD)" = "$GITHUB_SHA"
+          status="$(git status --porcelain --untracked-files=all)"
+          if [[ -n "$status" ]]; then
+            printf 'SOURCE_CHECK_DIRTY:\n%s\n' "$status" >&2
+            exit 1
+          fi
           printf 'SOURCE_CHECK_SHA=%s\n' "$GITHUB_SHA"
           printf 'SOURCE_CHECK_PLATFORM=ubuntu-latest-not-android\n'
+
+  android-aarch64:
+    name: Android AArch64 cross-compile (not device execution)
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout exact revision
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install Android SDK and NDK
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+        with:
+          packages: platform-tools
+      - name: Install Rust Android target and NDK toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup target add aarch64-linux-android
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          test -n "$SDK_ROOT"
+          sdkmanager --sdk_root="$SDK_ROOT" --install "ndk;27.2.12479018"
+          echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
+      - name: Check and build full workspace for Android AArch64
+        shell: bash
+        run: |
+          set -euo pipefail
+          NDK_BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC_aarch64_linux_android="$NDK_BIN/aarch64-linux-android24-clang"
+          export AR_aarch64_linux_android="$NDK_BIN/llvm-ar"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK_BIN/aarch64-linux-android24-clang"
+          bash scripts/run-verification-gate.sh android-check cargo check --locked --workspace --all-targets --target aarch64-linux-android --features huntsman-dingo/android-cross-sqlite
+          bash scripts/run-verification-gate.sh android-release cargo build --locked --release --workspace --target aarch64-linux-android --features huntsman-dingo/android-cross-sqlite
+          bash scripts/run-verification-gate.sh android-elf python3 scripts/check-android-elf.py target/aarch64-linux-android/release --readelf "$NDK_BIN/llvm-readelf"

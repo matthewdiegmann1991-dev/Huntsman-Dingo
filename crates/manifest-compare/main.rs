@@ -117,8 +117,9 @@ mod tests {
     #[test]
     fn parity() {
         assert_eq!(
-            compare(include_bytes!("case.json")).unwrap(),
-            serde_json::from_str::<Value>(include_str!("expected.json")).unwrap()
+            compare(include_bytes!("case.json")).expect("valid comparison fixture"),
+            serde_json::from_str::<Value>(include_str!("expected.json"))
+                .expect("valid expected fixture")
         )
     }
     #[test]
@@ -168,12 +169,15 @@ mod tests {
     fn repeated_source_counts_once() {
         let row = json!({"artifact":"x","source":"Z","sha256":"F".repeat(64)});
         let data = json!([row, row]).to_string();
-        let result = compare(data.as_bytes()).unwrap();
+        let result = compare(data.as_bytes()).expect("valid repeated-source fixture");
         assert_eq!(result["digest_matches"][0]["source_labels"], json!(["Z"]));
         assert_eq!(result["artifact_conflicts"], json!([]));
         let mut output = Vec::new();
-        emit(&mut output, &result).unwrap();
-        assert_eq!(serde_json::from_slice::<Value>(&output).unwrap(), result);
+        emit(&mut output, &result).expect("write to memory succeeds");
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output).expect("emitted JSON is valid"),
+            result
+        );
     }
 
     #[test]
@@ -187,7 +191,7 @@ mod tests {
     #[test]
     fn stop_before_invalid_tail() {
         let input = format!("[{}broken]", "0,".repeat(257));
-        let err = parse(input.as_bytes()).unwrap_err();
+        let err = parse(input.as_bytes()).expect_err("excess records must be rejected");
         assert!(err.to_string().contains("exceeds 256"));
     }
 
@@ -200,7 +204,7 @@ mod tests {
     #[test]
     fn compare_retained_entries() {
         let input = format!("[{}0]", "0,".repeat(32766));
-        let old: Vec<&RawValue> = serde_json::from_str(&input).unwrap();
+        let old: Vec<&RawValue> = serde_json::from_str(&input).expect("valid historical fixture");
         assert_eq!(old.len(), 32767);
         assert!(parse(input.as_bytes()).is_err());
         println!(

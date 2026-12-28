@@ -15,7 +15,7 @@ fi
 
 [[ "$(uname -m)" == aarch64 && "$EUID" != 0 ]] || fail 'Rootless Android AArch64 required'
 [[ "${PREFIX:-}" == /data/data/com.termux/files/usr ]] || fail 'Termux prefix required'
-for x in git cargo rustc clang pkg-config curl setsid nohup ps sha256sum mktemp install cmp getprop; do
+for x in git cargo rustc clang pkg-config curl setsid nohup ps sha256sum mktemp install cmp getprop flock; do
   command -v "$x" >/dev/null || fail "Missing prerequisite: $x"
 done
 [[ -n "$(getprop ro.build.version.release)" ]] || fail 'Android runtime not detected'
@@ -32,16 +32,22 @@ esac
 head="$(git rev-parse --verify HEAD)"
 
 verify_source() {
-  [[ "$(git rev-parse --verify HEAD)" == "$head" ]] || fail 'HEAD changed during installation'
+  local current status remote
+  current="$(git rev-parse --verify HEAD)" || fail 'Unable to resolve source HEAD'
+  [[ "$current" == "$head" ]] || fail 'HEAD changed during installation'
   if [[ "$mode" == staging ]]; then
-    [[ "$(git write-tree)" == "$expected_tree" ]] || fail 'Staged source tree differs from requested tree'
+    current="$(git write-tree)" || fail 'Unable to resolve staged source tree'
+    [[ "$current" == "$expected_tree" ]] || fail 'Staged source tree differs from requested tree'
     git diff --quiet -- || fail 'Working tree differs from the staged source tree'
-    [[ -z "$(git ls-files --others --exclude-standard)" ]] || fail 'Untracked files in the source checkout'
+    status="$(git ls-files --others --exclude-standard)" || fail 'Unable to inspect untracked source files'
+    [[ -z "$status" ]] || fail 'Untracked files in the source checkout'
   else
-    [[ "$(git symbolic-ref --quiet --short HEAD)" == main ]] || fail 'Checkout canonical main before installing'
-    [[ -z "$(git status --porcelain)" ]] || fail 'Repository has uncommitted changes'
-    local remote
-    remote="$(git ls-remote --exit-code "$repo" refs/heads/main | cut -f1)"
+    current="$(git symbolic-ref --quiet --short HEAD)" || fail 'Unable to resolve source branch'
+    [[ "$current" == main ]] || fail 'Checkout canonical main before installing'
+    status="$(git status --porcelain --untracked-files=all)" || fail 'Unable to inspect source status'
+    [[ -z "$status" ]] || fail 'Repository has uncommitted changes'
+    remote="$(git ls-remote --exit-code "$repo" refs/heads/main | cut -f1)" ||
+      fail 'Unable to verify published GitHub main'
     [[ "$remote" == "$head" ]] || fail 'Local HEAD does not match published GitHub main'
   fi
 }
@@ -112,43 +118,18 @@ run_cargo_stage() {
     return "$rc"
   fi
 }
-run_cargo_stage tests cargo test --workspace --locked
-run_cargo_stage release cargo build --workspace --locked --release
+# Bind the Cargo invocation and installation source to the same native output path.
+native_target=aarch64-linux-android
+target_dir="${CARGO_TARGET_DIR:-$root/target}"
+mkdir -p -- "$target_dir" || fail 'Unable to create Cargo target directory'
+target_dir="$(CDPATH= cd -- "$target_dir" && pwd -P)" ||
+  fail 'Unable to resolve Cargo target directory'
+export CARGO_TARGET_DIR="$target_dir"
+release_dir="$target_dir/$native_target/release"
+cargo_target=(--target "$native_target" --target-dir "$target_dir")
+printf 'BUILD_TARGET=%s RELEASE_DIR=%q\n' "$native_target" "$release_dir"
+run_cargo_stage tests cargo test --workspace --locked "${cargo_target[@]}"
+run_cargo_stage release cargo build --workspace --locked --release "${cargo_target[@]}"
 verify_source
 
-install_home=$HOME
-if [[ "$mode" == staging ]]; then
-  install_home="$(mktemp -d "$HOME/huntsman-installer-stage.XXXXXX")"
-  printf 'STAGED_HOME=%s\n' "$install_home"
-fi
-dest="$install_home/.local/bin"
-mkdir -p "$dest"
-files=(huntsman-dingo manifest-compare hse-node doctor dingo_ui huntsman-service)
-for name in "${files[@]}"; do
-  src="target/release/$name"
-  [[ "$name" != huntsman-service ]] || src=scripts/huntsman-service.sh
-  install -m 700 "$src" "$dest/$name"
-  cmp -s "$src" "$dest/$name" || fail "Installed bytes differ: $name"
-done
-"$dest/huntsman-dingo" status >/dev/null
-
-if [[ "$mode" == staging ]]; then
-  (cd "$dest"; sha256sum "${files[@]}") > "$install_home/staged-sha256.txt"
-  (cd "$dest"; sha256sum -c "$install_home/staged-sha256.txt") >&2
-  printf 'STAGED_BASE=%s\nSTAGED_TREE=%s\n' "$head" "$expected_tree" > "$install_home/staged-receipt"
-  printf 'STAGED_TREE=%s\nPRODUCTION_INSTALL=NOT_RUN\n' "$expected_tree"
-  exit 0
-fi
-
-state="$HOME/.local/state/huntsman-dingo"
-mkdir -p "$state"
-receipt="$(mktemp "$state/.installed-receipt.XXXXXX")"
-trap 'rm -f -- "$receipt"' EXIT
-(
-  printf '%s\n' "$head"
-  cd "$dest"
-  sha256sum "${files[@]}"
-) > "$receipt"
-mv -f -- "$receipt" "$state/installed-receipt"
-printf '%s\n' "$head" > "$state/installed-github-sha"
-printf 'INSTALLED_GITHUB_MAIN=%s\n' "$head"
+source "$root/scripts/lib/deploy-release.sh"

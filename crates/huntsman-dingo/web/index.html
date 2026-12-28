@@ -127,7 +127,26 @@
     .tool p { margin: 5px 0 0; }
     .tool-status { float: right; color: var(--muted); font-size: .78rem; }
     .tool-status[data-status="online"], .tool-status[data-status="ready"] { color: var(--accent); }
-    code { overflow-wrap: anywhere; }
+    main, .panel, .tool, .header-actions { min-width: 0; }
+    code, .panel, .tool { overflow-wrap: anywhere; }
+    input, select, button { max-width: 100%; }
+    input, select {
+      padding: 8px;
+      min-height: 44px;
+      font: inherit;
+      color: var(--ink);
+      background: var(--bg);
+      border: 1px solid #40556b;
+      border-radius: 6px;
+    }
+    .panel label { display: block; margin: 8px 0; }
+    .panel label input, .panel select { display: block; width: 100%; margin-top: 4px; }
+    .panel button { margin-block: 4px; min-height: 44px; }
+    .panel ul { padding-inline-start: 20px; }
+    input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); }
+    @media (max-width: 900px) {
+      .layout { grid-template-columns: minmax(0, 1fr); }
+    }
     footer { margin-top: 24px; color: var(--muted); font-size: .8rem; }
     @media (max-width: 760px) {
       header { padding: 10px 14px; }
@@ -148,7 +167,10 @@
       .layout { grid-template-columns: minmax(0, 1fr); }
     }
     @media (max-width: 420px) {
-      header { align-items: flex-start; }
+      header { position: static; flex-wrap: wrap; align-items: center; }
+      aside { top: 0; }
+      .brand { font-size: .85rem; }
+      .header-actions { max-width: 100%; }
       .header-actions { align-items: flex-end; flex-direction: column-reverse; gap: 4px; }
       #connection { font-size: .8rem; }
       .cards { grid-template-columns: minmax(0, 1fr); }
@@ -176,6 +198,7 @@
         <a href="#ip-intelligence">IP intelligence</a>
         <a href="#tools">Local tools</a>
         <a href="#activity">Activity</a>
+        <a href="#incidents">Incidents</a>
       </nav>
     </aside>
     <main>
@@ -200,12 +223,19 @@
       <div class="layout">
         <section class="panel" id="investigations">
           <h2>Investigations</h2>
+          <label>New investigation <input id="case-title" maxlength="160" type="text" autocomplete="off"></label>
+          <button id="case-create" type="button">Create investigation</button>
           <p id="case-status" role="status">Checking local store…</p>
           <ul id="case-list"></ul>
         </section>
         <section class="panel" id="entities">
           <h2>Entity relationships</h2>
-          <div class="empty">Graph visualization is not connected to a backend.</div>
+          <label>Investigation <select id="graph-case"><option value="">Select an investigation</option></select></label>
+          <button id="graph-load" type="button">Load relationships</button>
+          <button id="graph-export" type="button" disabled>Export selected graph as JSON</button>
+          <p id="graph-status" role="status">Select an investigation to load persisted relationships.</p>
+          <ul id="graph-nodes"></ul>
+          <ul id="graph-edges"></ul>
         </section>
         <section class="panel" id="ip-intelligence">
           <h2>Offline IP intelligence</h2>
@@ -267,7 +297,7 @@
         <label>Data category <input id="incident-category" type="search"></label>
         <button id="incident-load" type="button">Load and filter</button>
         <ul id="incident-list"></ul>
-        <a href="/api/incidents" download="incidents.json">Export latest 50 as JSON</a>
+        <a href="/api/incidents" download="incidents.json">Export latest 50 across all cases as JSON</a>
       </section>
     </main>
   </div>
@@ -369,12 +399,30 @@
       }
     }
 
+    let graphRevision = 0;
+    let loadedGraph = null;
+    function clearGraph() {
+      loadedGraph = null;
+      document.getElementById('graph-export').disabled = true;
+      graphRevision++;
+      document.getElementById('graph-nodes').replaceChildren();
+      document.getElementById('graph-edges').replaceChildren();
+      document.getElementById('graph-load').disabled = false;
+      document.getElementById('graph-status').textContent = document.getElementById('graph-case').value
+        ? 'Load relationships for the selected investigation.'
+        : 'Select an investigation first.';
+    }
+    document.getElementById('graph-case').addEventListener('change', clearGraph);
+
+    let caseRevision = 0;
     async function refreshInvestigations() {
+      const revision = ++caseRevision;
       const status = document.getElementById('case-status');
       const list = document.getElementById('case-list');
       try {
         const response = await fetch('/api/investigations', { cache: 'no-store' });
         const data = await response.json();
+        if (revision !== caseRevision) return;
         if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
         if (!Array.isArray(data)) throw new Error('Unexpected investigation response');
         const items = data.map(record => {
@@ -383,12 +431,114 @@
           return item;
         });
         list.replaceChildren(...items);
+        const selector = document.getElementById('graph-case');
+        const previous = selector.value;
+        selector.replaceChildren(new Option('Select an investigation', ''));
+        for (const record of data) {
+          if (!Number.isSafeInteger(record.id) || record.id <= 0) continue;
+          selector.add(new Option(`#${record.id} · ${record.title}`, String(record.id)));
+        }
+        if ([...selector.options].some(option => option.value === previous)) selector.value = previous;
+        if (selector.value !== previous) clearGraph();
         status.textContent = items.length ? 'Most recent local investigations' : 'No local investigations';
       } catch (error) {
+        if (revision !== caseRevision) return;
         list.replaceChildren();
+        document.getElementById('graph-case').replaceChildren(new Option('Select an investigation', ''));
+        clearGraph();
         status.textContent = error.message || 'Local store unavailable';
       }
     }
+
+    async function refreshGraph() {
+      const selector = document.getElementById('graph-case');
+      const status = document.getElementById('graph-status');
+      const nodes = document.getElementById('graph-nodes');
+      const edges = document.getElementById('graph-edges');
+      const button = document.getElementById('graph-load');
+      clearGraph();
+      const revision = graphRevision;
+      const id = selector.value;
+      if (!/^[1-9][0-9]*$/.test(selector.value)) {
+        status.textContent = 'Select an investigation first.';
+        return;
+      }
+      button.disabled = true;
+      status.textContent = 'Loading persisted relationships…';
+      try {
+        const response = await fetch('/api/graph?investigation_id=' + encodeURIComponent(id), {cache: 'no-store'});
+        const graph = await response.json();
+        if (revision !== graphRevision || selector.value !== id) return;
+        if (!response.ok) throw new Error(graph.error || `HTTP ${response.status}`);
+        if (graph.investigation_id !== Number(id) || graph.is_synthetic !== false ||
+            typeof graph.truncated !== 'boolean' || !Array.isArray(graph.nodes) ||
+            !Array.isArray(graph.edges) || graph.nodes.length > 256 || graph.edges.length > 512 ||
+            !graph.nodes.every(n => n && ['kind', 'label', 'source_tool'].every(k => typeof n[k] === 'string')) ||
+            !graph.edges.every(e => e && ['source', 'relation', 'target', 'source_origin'].every(k => typeof e[k] === 'string'))) {
+          throw new Error('Unexpected graph response');
+        }
+        for (const node of graph.nodes) {
+          const item = document.createElement('li');
+          item.textContent = `${node.kind}: ${node.label} · Source: ${node.source_tool}`;
+          nodes.append(item);
+        }
+        for (const edge of graph.edges) {
+          const item = document.createElement('li');
+          item.textContent = `${edge.source} → ${edge.relation} → ${edge.target} · Source: ${edge.source_origin}`;
+          edges.append(item);
+        }
+        loadedGraph = graph;
+        document.getElementById('graph-export').disabled = false;
+        status.textContent = `${nodes.children.length} entities, ${edges.children.length} relationships${graph.truncated ? ' (truncated)' : ''}`;
+      } catch (error) {
+        if (revision === graphRevision) status.textContent = error.message || 'Graph unavailable';
+      } finally {
+        if (revision === graphRevision) button.disabled = false;
+      }
+    }
+    document.getElementById('graph-load').onclick = refreshGraph;
+    document.getElementById('graph-export').onclick = () => {
+      const id = document.getElementById('graph-case').value;
+      if (!loadedGraph || String(loadedGraph.investigation_id) !== id ||
+          !/^[1-9][0-9]*$/.test(id)) return;
+      const blob = new Blob([JSON.stringify(loadedGraph, null, 2) + '\n'], {type: 'application/json'});
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `huntsman-graph-case-${id}.json`;
+      document.body.append(link);
+      try {
+        link.click();
+      } finally {
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+      }
+    };
+
+    document.getElementById('case-create').onclick = async () => {
+      const title = document.getElementById('case-title');
+      const status = document.getElementById('case-status');
+      const button = document.getElementById('case-create');
+      button.disabled = true;
+      try {
+        const response = await fetch('/api/investigations', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({title: title.value})
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
+        document.getElementById('page-case').value = result.id;
+        title.value = '';
+        await refreshInvestigations();
+        document.getElementById('graph-case').value = String(result.id);
+        await refreshGraph();
+      } catch (error) {
+        status.textContent = error.message || 'Investigation creation failed';
+      } finally {
+        button.disabled = false;
+      }
+    };
 
     document.getElementById('incident-load').onclick = async () => {
       const out = document.getElementById('incident-list');
@@ -456,6 +606,7 @@
           ', rejected ' + r.rejected + ', omitted fields ' + r.ignored_fields +
           (r.more ? '. More pages available.' : '');
         document.getElementById('incident-load').click();
+        if (document.getElementById('graph-case').value === id) await refreshGraph();
       } catch {
         out.textContent = 'Import could not be confirmed. Check the case, store and file, then reload observations.';
       } finally {

@@ -5,6 +5,7 @@ mod incident;
 mod investigations;
 mod ip_intelligence;
 mod metrics;
+mod service_identity;
 
 use std::{
     env,
@@ -54,14 +55,19 @@ fn send(s: &mut TcpStream, code: &str, typ: &str, body: &str) -> std::io::Result
 }
 
 fn http_status(response: &[u8]) -> Option<u16> {
-    let line = response.split(|byte| *byte == b'\n').next()?;
-    let line = std::str::from_utf8(line).ok()?.trim_end_matches('\r');
-    let mut fields = line.split_ascii_whitespace();
-    let version = fields.next()?;
+    let line = response.split_inclusive(|byte| *byte == b'\n').next()?;
+    let line = std::str::from_utf8(line.strip_suffix(b"\r\n")?).ok()?;
+    let (version, rest) = line.split_once(' ')?;
     if version != "HTTP/1.1" && version != "HTTP/1.0" {
         return None;
     }
-    fields.next()?.parse().ok()
+    let code = rest.split(' ').next()?;
+    if code.len() != 3 || !code.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    code.parse::<u16>()
+        .ok()
+        .filter(|code| (100..=599).contains(code))
 }
 
 fn loopback_health(tool: &LocalTool) -> String {
@@ -150,6 +156,165 @@ fn upload_headers(head: &str, port: u16) -> Option<(i64, usize)> {
     let case = fields.get("x-huntsman-case")?.parse::<i64>().ok()?;
     let len = fields.get("content-length")?.parse::<usize>().ok()?;
     (case > 0 && (1..=incident::PAGE_LIMIT).contains(&len)).then_some((case, len))
+}
+
+fn investigation_create_headers(head: &str, port: u16) -> Option<usize> {
+    let mut fields = std::collections::HashMap::new();
+    for line in head.split("\r\n").skip(1) {
+        let (key, value) = line.split_once(':')?;
+        if key.is_empty() || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+            return None;
+        }
+        if fields
+            .insert(key.to_ascii_lowercase(), value.trim())
+            .is_some()
+        {
+            return None;
+        }
+    }
+    let host = format!("127.0.0.1:{port}");
+    if *fields.get("host")? != host
+        || *fields.get("origin")? != format!("http://{host}")
+        || *fields.get("content-type")? != "application/json"
+        || fields.contains_key("transfer-encoding")
+        || fields.contains_key("content-encoding")
+    {
+        return None;
+    }
+    let len = fields.get("content-length")?.parse::<usize>().ok()?;
+    (1..=512).contains(&len).then_some(len)
+}
+
+fn create_investigation_http(
+    s: &mut TcpStream,
+    port: u16,
+    initial: &[u8],
+    deadline: Instant,
+) -> std::io::Result<()> {
+    let bad = |s: &mut TcpStream| {
+        send(
+            s,
+            "400 Bad Request",
+            "application/json",
+            r#"{"error":"Invalid investigation request"}"#,
+        )
+    };
+    let Some(end) = initial.windows(4).position(|w| w == b"\r\n\r\n") else {
+        return bad(s);
+    };
+    let Some(len) = std::str::from_utf8(&initial[..end])
+        .ok()
+        .and_then(|head| investigation_create_headers(head, port))
+    else {
+        return bad(s);
+    };
+    let first = &initial[end + 4..];
+    if first.len() > len {
+        return bad(s);
+    }
+    let mut bytes = vec![0; len];
+    bytes[..first.len()].copy_from_slice(first);
+    let mut offset = first.len();
+    while offset < len {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return bad(s);
+        }
+        s.set_read_timeout(Some(remaining))?;
+        let count = match s.read(&mut bytes[offset..]) {
+            Ok(count) => count,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+                ) =>
+            {
+                return bad(s);
+            }
+            Err(error) => return Err(error),
+        };
+        if count == 0 {
+            return bad(s);
+        }
+        offset += count;
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Input {
+        title: String,
+    }
+    let Ok(input) = serde_json::from_slice::<Input>(&bytes) else {
+        return bad(s);
+    };
+    if !investigations::title_is_valid(input.title.trim()) {
+        return bad(s);
+    }
+    match investigations::create(&input.title) {
+        Ok(id) => send(
+            s,
+            "201 Created",
+            "application/json",
+            &format!(r#"{{"id":{id}}}"#),
+        ),
+        Err(error) if error.kind() == std::io::ErrorKind::InvalidInput => bad(s),
+        Err(error) => {
+            eprintln!("investigation create: {error}");
+            send(
+                s,
+                "503 Service Unavailable",
+                "application/json",
+                r#"{"error":"Local store unavailable"}"#,
+            )
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn investigation_create_headers_reject_smuggling() {
+    let head = "POST /api/investigations HTTP/1.1\r\nHost: 127.0.0.1:18865\r\nOrigin: http://127.0.0.1:18865\r\nContent-Type: application/json\r\nContent-Length: 20";
+    assert_eq!(investigation_create_headers(head, 18865), Some(20));
+    for invalid in [
+        format!("{head}\r\nContent-Length: 20"),
+        format!("{head}\r\nTransfer-Encoding: chunked"),
+        head.replace("20", "513"),
+        head.replace("127.0.0.1", "localhost"),
+    ] {
+        assert_eq!(investigation_create_headers(&invalid, 18865), None);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn investigation_http_rejects_truncated_and_malformed_bodies() -> std::io::Result<()> {
+    use std::io::Write;
+    use std::net::{Shutdown, TcpListener};
+
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let port = listener.local_addr()?.port();
+    let requests = [
+        format!(
+            "POST /api/investigations HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: 32\r\n\r\n{{}}"
+        ),
+        format!(
+            "POST /api/investigations HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{{}}"
+        ),
+    ];
+    for request in requests {
+        let mut socket = TcpStream::connect(("127.0.0.1", port))?;
+        socket.set_read_timeout(Some(Duration::from_secs(5)))?;
+        socket.write_all(request.as_bytes())?;
+        socket.shutdown(Shutdown::Write)?;
+        let (stream, _) = listener.accept()?;
+        handle(stream, port)?;
+        let mut response = String::new();
+        socket.read_to_string(&mut response)?;
+        assert!(
+            response.starts_with("HTTP/1.1 400 Bad Request\r\n"),
+            "unexpected HTTP response: {response}"
+        );
+    }
+    Ok(())
 }
 
 fn upload_page(
@@ -270,6 +435,9 @@ fn handle(mut s: TcpStream, port: u16) -> std::io::Result<()> {
         | "POST /api/incidents/catalogue HTTP/1.1"
         | "POST /api/incidents/stix HTTP/1.1"
         | "POST /api/incidents/import HTTP/1.1" => upload_page(&mut s, port, &b[..n], deadline),
+        "POST /api/investigations HTTP/1.1" => {
+            create_investigation_http(&mut s, port, &b[..n], deadline)
+        }
         "GET /metrics HTTP/1.1" | "GET /metrics HTTP/1.0"
             if metrics::enabled() && case_request_allowed(&req, port) =>
         {
@@ -336,6 +504,7 @@ fn handle(mut s: TcpStream, port: u16) -> std::io::Result<()> {
             metrics::record_module(code == 200, started.elapsed());
             let status = match code {
                 200 => "200 OK",
+                400 => "400 Bad Request",
                 403 => "403 Forbidden",
                 503 => "503 Service Unavailable",
                 _ => "404 Not Found",
@@ -415,6 +584,11 @@ fn run(a: &[String]) -> Result<(), String> {
             println!("{STATUS}");
             Ok(())
         }
+        [c, pid, binary] if c == "service-identity" => service_identity::command(pid, binary),
+        [c, path] if c == "service-lock-status" => {
+            service_identity::lock_status(path);
+            Ok(())
+        }
         [c] if c == "serve" => serve(DEFAULT_PORT).map_err(|e| e.to_string()),
         [c, p] if c == "serve" => {
             let p: u16 = p.parse().map_err(|_| "invalid port")?;
@@ -439,7 +613,7 @@ fn run(a: &[String]) -> Result<(), String> {
             }
             Ok(())
         }
-        _ => Err("usage: huntsman-dingo status | serve [port] | resolve <hostname> | ip-inspect <ip-address> | investigation-create <title> | incident-import-hibp <case-id> | incident-import-owned <case-id> | incident-import-catalogue <case-id> | incident-import-stix <case-id> | incident-import-page <case-id> | incident-import-ecs <case-id> | incident-import-cef <case-id> | incident-import-ocsf <case-id>".into()),
+        _ => Err("usage: huntsman-dingo status | serve [port] | service-identity <pid> <binary> | service-lock-status <lock-dir> | resolve <hostname> | ip-inspect <ip-address> | investigation-create <title> | incident-import-hibp <case-id> | incident-import-owned <case-id> | incident-import-catalogue <case-id> | incident-import-stix <case-id> | incident-import-page <case-id> | incident-import-ecs <case-id> | incident-import-cef <case-id> | incident-import-ocsf <case-id>".into()),
     }
 }
 fn main() -> ExitCode {
@@ -567,6 +741,24 @@ mod tests {
         }
         assert!(exchange("ip=127.0.0.1", false)?.starts_with("HTTP/1.1 404 Not Found"));
         Ok(())
+    }
+
+    #[test]
+    fn health_check_rejects_incomplete_and_malformed_status_lines() {
+        for response in [
+            b"HTTP/1.1 200".as_slice(),
+            b"HTTP/1.1 200 OK",
+            b"HTTP/1.1 200 OK\n",
+            b"HTTP/1.1 +200 OK\r\n",
+            b"HTTP/1.1 0200 OK\r\n",
+            b"HTTP/1.1 20 OK\r\n",
+            b"HTTP/1.1 600 Unknown\r\n",
+            b"HTTP/1.1\t200 OK\r\n",
+        ] {
+            assert_eq!(http_status(response), None, "{response:?}");
+        }
+        assert_eq!(http_status(b"HTTP/1.1 204 No Content\r\n"), Some(204));
+        assert_eq!(http_status(b"HTTP/1.0 503 Unavailable\r\n"), Some(503));
     }
 
     #[test]

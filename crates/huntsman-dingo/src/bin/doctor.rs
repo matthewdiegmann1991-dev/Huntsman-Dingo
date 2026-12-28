@@ -71,12 +71,14 @@ where
             "--repo" => {
                 let val = iter
                     .next()
+                    .filter(|value| !value.is_empty() && !value.starts_with('-'))
                     .ok_or_else(|| "--repo requires a directory path".to_string())?;
                 opts.repo_dir = PathBuf::from(val);
             }
             "--state-dir" => {
                 let val = iter
                     .next()
+                    .filter(|value| !value.is_empty() && !value.starts_with('-'))
                     .ok_or_else(|| "--state-dir requires a directory path".to_string())?;
                 opts.state_dir = Some(PathBuf::from(val));
             }
@@ -108,6 +110,7 @@ fn run_single_line_cmd(program: &str, args: &[&str]) -> String {
 fn run_git_cmd(repo_dir: &Path, args: &[&str]) -> Option<String> {
     let out = Command::new("git")
         .arg("--no-pager")
+        .arg("--no-optional-locks")
         .arg("-C")
         .arg(repo_dir)
         .args(args)
@@ -128,7 +131,11 @@ fn inspect_repo(repo_dir: &Path) -> RepoReport {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "unknown".to_string());
-    let dirty = run_git_cmd(repo_dir, &["status", "--porcelain"]).map(|s| !s.trim().is_empty());
+    let dirty = run_git_cmd(
+        repo_dir,
+        &["status", "--porcelain", "--untracked-files=all"],
+    )
+    .map(|s| !s.trim().is_empty());
     RepoReport {
         path: repo_dir.to_string_lossy().to_string(),
         head_short,
@@ -304,6 +311,87 @@ mod tests {
         assert!(ok.is_ok());
         assert!(parse_args(vec!["--repo".to_string()]).is_err());
         assert!(parse_args(vec!["--nope".to_string()]).is_err());
+    }
+
+    #[test]
+    fn directory_options_cannot_swallow_diagnostic_flags() {
+        for option in ["--repo", "--state-dir"] {
+            for value in ["--strict", "--bundle", "--help", "-h", "--unknown", ""] {
+                assert!(
+                    parse_args(vec![option.to_string(), value.to_string()]).is_err(),
+                    "{option} {value:?} must fail instead of consuming a flag or empty path"
+                );
+            }
+        }
+
+        let opts = parse_args(
+            [
+                "--repo",
+                "./--strict",
+                "--state-dir",
+                "state directory",
+                "--strict",
+                "--bundle",
+            ]
+            .into_iter()
+            .map(str::to_string),
+        )
+        .expect("explicit paths and diagnostic flags remain supported");
+        assert_eq!(opts.repo_dir, PathBuf::from("./--strict"));
+        assert_eq!(opts.state_dir, Some(PathBuf::from("state directory")));
+        assert!(opts.strict && opts.bundle);
+    }
+
+    #[test]
+    fn repository_status_ignores_hidden_untracked_configuration() -> std::io::Result<()> {
+        use std::fs;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        struct TempRepo(PathBuf);
+        impl Drop for TempRepo {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(std::io::Error::other)?
+            .as_nanos();
+        let path = env::temp_dir().join(format!("dingo-doctor-{}-{nonce}", std::process::id()));
+        fs::create_dir(&path)?;
+        let repo = TempRepo(path);
+        assert!(
+            Command::new("git")
+                .arg("-C")
+                .arg(&repo.0)
+                .args(["init", "--quiet", "--template="])
+                .status()?
+                .success()
+        );
+        assert!(
+            Command::new("git")
+                .arg("-C")
+                .arg(&repo.0)
+                .args(["config", "--local", "status.showUntrackedFiles", "no"])
+                .status()?
+                .success()
+        );
+        assert!(
+            Command::new("git")
+                .arg("-C")
+                .arg(&repo.0)
+                .args(["config", "--local", "core.excludesFile", "/dev/null"])
+                .status()?
+                .success()
+        );
+        assert_eq!(inspect_repo(&repo.0).dirty, Some(false));
+        fs::write(repo.0.join("untracked"), "fixture")?;
+        assert_eq!(inspect_repo(&repo.0).dirty, Some(true));
+        fs::remove_file(repo.0.join("untracked"))?;
+        assert_eq!(inspect_repo(&repo.0).dirty, Some(false));
+        assert_eq!(inspect_repo(&repo.0.join("missing")).dirty, None);
+        Ok(())
     }
 
     #[test]
