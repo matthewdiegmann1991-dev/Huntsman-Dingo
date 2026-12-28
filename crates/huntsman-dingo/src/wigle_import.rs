@@ -306,10 +306,15 @@ fn refresh_observation_matches(db: &Connection) -> Result<()> {
 
 fn insert_route(db: &Connection, hash: &str, index: u64, row: &BTreeMap<String,String>) -> Result<bool> {
     let raw = serde_json::to_string(row)?;
+    // Preserve the original record while refusing invalid normalized coordinates.
+    let latitude = number(row, &["lat", "latitude"]);
+    let longitude = number(row, &["lon", "longitude"]);
+    let valid_geo = latitude.is_some_and(|v| (-90.0..=90.0).contains(&v))
+        && longitude.is_some_and(|v| (-180.0..=180.0).contains(&v));
     let inserted = db.execute("INSERT OR IGNORE INTO routes(source_sha256,source_record,run_id,latitude,longitude,altitude_m,accuracy_m,time_raw,wifi_visible,cell_visible,bt_visible,raw_json)
         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
-        params![hash,index as i64,field(row,&["run_id","runid"]),number(row,&["lat","latitude"]),
-            number(row,&["lon","longitude"]),number(row,&["altitude","altitudemeters"]),
+        params![hash,index as i64,field(row,&["run_id","runid"]),if valid_geo { latitude } else { None },
+            if valid_geo { longitude } else { None },number(row,&["altitude","altitudemeters"]),
             number(row,&["accuracy","accuracymeters"]),field(row,&["time","timestamp"]),
             field(row,&["wifi_visible","wifivisible"]),field(row,&["cell_visible","cellvisible"]),
             field(row,&["bt_visible","btvisible"]),raw])? > 0;
@@ -504,6 +509,21 @@ mod tests{
         assert!(utc_candidate(Some(&doc.rows[0][2])).is_none());
     }
     #[test]fn malformed_csv_rejected(){assert!(csv_records(b"a,b\n\"open,x").is_err());assert!(csv_records(b"a,b\nx\"y,z").is_err());}
+    #[test]
+    fn invalid_route_coordinates_are_not_normalised() {
+        let db = Connection::open_in_memory().expect("in-memory database");
+        db.execute_batch("CREATE TABLE routes(source_sha256 TEXT, source_record INTEGER, run_id TEXT, latitude REAL, longitude REAL, altitude_m REAL, accuracy_m REAL, time_raw TEXT, wifi_visible TEXT, cell_visible TEXT, bt_visible TEXT, raw_json TEXT, UNIQUE(source_sha256, source_record));").expect("route schema");
+        for (index, lat, lon, expected) in [(1, "91", "153", false), (2, "-27", "181", false), (3, "-27.4", "153.0", true)] {
+            let mut row = BTreeMap::new();
+            row.insert("lat".into(), lat.into());
+            row.insert("lon".into(), lon.into());
+            assert!(insert_route(&db, "fixture", index, &row).expect("insert route"));
+            let (stored_lat, stored_lon): (Option<f64>, Option<f64>) = db.query_row("SELECT latitude, longitude FROM routes WHERE source_record=?1", [index as i64], |r| Ok((r.get(0)?, r.get(1)?))).expect("read route");
+            assert_eq!(stored_lat.is_some() && stored_lon.is_some(), expected);
+            let raw: String = db.query_row("SELECT raw_json FROM routes WHERE source_record=?1", [index as i64], |r| r.get(0)).expect("raw preserved");
+            assert!(raw.contains(lat) && raw.contains(lon));
+        }
+    }
     #[test]fn invalid_coordinates_not_normalised(){let mut m=BTreeMap::new();m.insert("latitude".into(),"91".into());assert!(!number(&m,&["latitude"]).is_some_and(|v|(-90.0..=90.0).contains(&v)));}
     #[test]fn xml_attrs_and_entities(){assert_eq!(decode_xml("A&amp;B &lt;x&gt;"),"A&B <x>");let a=attrs("<trkpt lat=\"-27.4\" lon='153.0'>");assert_eq!(a.get("lat").map(String::as_str),Some("-27.4"));}
     #[test]fn xml_blocks(){assert_eq!(blocks("<kml><Placemark><name>x</name></Placemark></kml>","Placemark").len(),1);assert_eq!(blocks("<gpx><trkpt lat='1' lon='2'></trkpt></gpx>","trkpt").len(),1);}
