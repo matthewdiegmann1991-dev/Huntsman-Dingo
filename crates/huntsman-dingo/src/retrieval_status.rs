@@ -31,6 +31,7 @@ impl RetrievalOutcome {
     ) -> Self {
         let status = match bytes_received {
             None => RetrievalStatus::FetchFailed,
+            Some(0) => RetrievalStatus::NoReadableContent,
             Some(_) if readable_chars == 0 => RetrievalStatus::NoReadableContent,
             Some(_) if !extraction_complete => RetrievalStatus::Partial,
             Some(_) => RetrievalStatus::Readable,
@@ -45,10 +46,17 @@ impl RetrievalOutcome {
 
     #[must_use]
     pub fn supports_content_claims(&self) -> bool {
-        matches!(
-            self.status,
-            RetrievalStatus::Readable | RetrievalStatus::Partial
-        )
+        self.status
+            == Self::classify(
+                self.bytes_received,
+                self.readable_chars,
+                self.extraction_complete,
+            )
+            .status
+            && matches!(
+                self.status,
+                RetrievalStatus::Readable | RetrievalStatus::Partial
+            )
     }
 }
 
@@ -89,6 +97,21 @@ mod tests {
             assert!(!outcome.supports_content_claims());
         }
         assert!(RetrievalOutcome::classify(Some(2048), 8, false).supports_content_claims());
+    }
+
+    #[test]
+    fn inconsistent_evidence_never_supports_claims() {
+        for input in [
+            r#"{"status":"readable","bytes_received":null,"readable_chars":4,"extraction_complete":true}"#,
+            r#"{"status":"readable","bytes_received":10,"readable_chars":0,"extraction_complete":true}"#,
+            r#"{"status":"readable","bytes_received":0,"readable_chars":4,"extraction_complete":true}"#,
+            r#"{"status":"readable","bytes_received":10,"readable_chars":4,"extraction_complete":false}"#,
+        ] {
+            let outcome: RetrievalOutcome = serde_json::from_str(input).unwrap();
+            assert!(!outcome.supports_content_claims());
+        }
+        assert!(!RetrievalOutcome::classify(Some(0), 4, true).supports_content_claims());
+        assert!(RetrievalOutcome::classify(Some(10), 4, true).supports_content_claims());
     }
 
     #[test]
