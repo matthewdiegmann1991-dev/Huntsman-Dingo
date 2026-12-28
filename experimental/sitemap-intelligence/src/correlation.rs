@@ -65,20 +65,42 @@ fn valid_relation(edge: &Edge) -> bool {
         | (Subject::Host(_), Relation::PresentsCertificate, Subject::CertificateSha256(_))
         | (Subject::Host(_), Relation::AdvertisesFingerprint, Subject::OpenPgpFingerprint(_)))
 }
+fn validate(edge: &Edge) -> Result<(), Error> {
+    if !valid_hex(&edge.evidence.source_sha256, 64)
+        || edge.evidence.observed_at.is_empty()
+        || edge.evidence.observed_at.len() > 64
+        || edge.evidence.source_kind.is_empty()
+        || edge.evidence.source_kind.len() > 64 {
+        return Err(Error::InvalidEvidence);
+    }
+    if !valid_subject(&edge.from) || !valid_subject(&edge.to) {
+        return Err(Error::InvalidSubject);
+    }
+    if !valid_relation(edge) { return Err(Error::InvalidRelation); }
+    Ok(())
+}
 impl Graph {
+    /// Validates a batch before modifying the graph. Memory scales with the
+    /// number of distinct *new* edges, rather than cloning all existing edges.
+    pub fn insert_batch_atomic<I>(&mut self, edges: I) -> Result<usize, Error>
+    where I: IntoIterator<Item = Edge> {
+        let mut pending = BTreeSet::new();
+        for edge in edges {
+            validate(&edge)?;
+            if !self.edges.contains(&edge) {
+                pending.insert(edge);
+                if pending.len() > self.max_edges.saturating_sub(self.edges.len()) {
+                    return Err(Error::CapacityExceeded);
+                }
+            }
+        }
+        let added = pending.len();
+        self.edges.extend(pending);
+        Ok(added)
+    }
     pub fn new(max_edges: usize) -> Self { Self { edges: BTreeSet::new(), max_edges } }
     pub fn insert(&mut self, edge: Edge) -> Result<bool, Error> {
-        if !valid_hex(&edge.evidence.source_sha256, 64)
-            || edge.evidence.observed_at.is_empty()
-            || edge.evidence.observed_at.len() > 64
-            || edge.evidence.source_kind.is_empty()
-            || edge.evidence.source_kind.len() > 64 {
-            return Err(Error::InvalidEvidence);
-        }
-        if !valid_subject(&edge.from) || !valid_subject(&edge.to) {
-            return Err(Error::InvalidSubject);
-        }
-        if !valid_relation(&edge) { return Err(Error::InvalidRelation); }
+        validate(&edge)?;
         if !self.edges.contains(&edge) && self.edges.len() >= self.max_edges {
             return Err(Error::CapacityExceeded);
         }
@@ -138,6 +160,29 @@ mod tests {
     fn capacity_rejects_new_edges() {
         let mut g = Graph::new(0);
         assert_eq!(g.insert(edge()), Err(Error::CapacityExceeded));
+    }
+    #[test]
+    fn atomic_batch_preserves_prior_edges_on_invalid_input() {
+        let mut graph = Graph::new(3);
+        assert_eq!(graph.insert(edge()), Ok(true));
+        let mut valid = edge();
+        valid.to = Subject::Ip("192.0.2.11".into());
+        let mut invalid = edge();
+        invalid.to = Subject::Ip("invalid-ip".into());
+        assert_eq!(graph.insert_batch_atomic([valid, invalid]), Err(Error::InvalidSubject));
+        assert_eq!(graph.len(), 1);
+    }
+    #[test]
+    fn atomic_batch_deduplicates_and_checks_capacity() {
+        let mut graph = Graph::new(2);
+        assert_eq!(graph.insert_batch_atomic([edge(), edge()]), Ok(1));
+        let mut another = edge();
+        another.to = Subject::Ip("192.0.2.12".into());
+        assert_eq!(graph.insert_batch_atomic([another.clone()]), Ok(1));
+        let mut third = another;
+        third.to = Subject::Ip("192.0.2.13".into());
+        assert_eq!(graph.insert_batch_atomic([third]), Err(Error::CapacityExceeded));
+        assert_eq!(graph.len(), 2);
     }
     #[test]
     fn fingerprint_is_not_a_host() {
