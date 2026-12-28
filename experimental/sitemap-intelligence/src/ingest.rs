@@ -31,23 +31,17 @@ pub fn ingest_sitemap(
     if inventory.observations.iter().any(|observation| observation.source_sha256 != inventory.source_sha256) {
         return Err(Error::InconsistentSourceHash);
     }
-    let mut candidate = graph.clone();
-    let mut added = 0usize;
-    for observation in &inventory.observations {
-        let edge = Edge {
-            from: Subject::Host(host.clone()),
-            relation: Relation::AdvertisesUrl,
-            to: Subject::Url(observation.url.clone()),
-            evidence: EvidenceRef {
-                source_sha256: observation.source_sha256.clone(),
-                observed_at: acquired_at.to_owned(),
-                source_kind: "sitemap".to_owned(),
-            },
-        };
-        if candidate.insert(edge)? { added += 1; }
-    }
-    *graph = candidate;
-    Ok(added)
+    let edges = inventory.observations.iter().map(|observation| Edge {
+        from: Subject::Host(host.clone()),
+        relation: Relation::AdvertisesUrl,
+        to: Subject::Url(observation.url.clone()),
+        evidence: EvidenceRef {
+            source_sha256: observation.source_sha256.clone(),
+            observed_at: acquired_at.to_owned(),
+            source_kind: "sitemap".to_owned(),
+        },
+    });
+    graph.insert_batch_atomic(edges).map_err(Error::from)
 }
 #[cfg(test)]
 mod tests {
