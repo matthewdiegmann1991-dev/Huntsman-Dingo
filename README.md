@@ -160,6 +160,22 @@ stage. Keep the directory private. Run `sha256sum -c SHA256SUMS` there and insid
 its endurance directory to verify both sets of evidence. The staged binaries
 remain available for inspection. No background job or auto-install is created.
 
+An offline installed-receipt check is available when the exact locally installed
+revision is already known. It runs the same local binding, ELF and isolated
+loopback smoke checks, without asserting GitHub main freshness:
+
+```bash
+HUNTSMAN_VERIFY_MODE=offline HUNTSMAN_EXPECTED_SHA='<exact 40-character installed commit>' \
+  bash scripts/verify-termux.sh 18765
+```
+
+Use an unused local port. The offline result includes `github_current=UNKNOWN`;
+do not treat it as published-main or full native release acceptance. Online
+verification remains the default and rechecks canonical main after smoke.
+For an already cached native build candidate, Cargo's standard
+`CARGO_NET_OFFLINE=true` can be supplied explicitly; missing dependencies
+then block the gate rather than triggering downloads.
+
 The original build-only mode still accepts a commit ID without `--full`.
 For standalone endurance use `bash scripts/verify-endurance.sh "$EXPECTED_SHA"`.
 The Linux release gate runs `cargo run --locked -p xtask -- gate full`, then
