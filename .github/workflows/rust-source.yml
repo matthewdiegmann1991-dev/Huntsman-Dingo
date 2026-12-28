@@ -99,3 +99,9 @@ jobs:
           bash scripts/run-verification-gate.sh android-check cargo check --locked --workspace --all-targets --target aarch64-linux-android --features huntsman-dingo/android-cross-sqlite
           bash scripts/run-verification-gate.sh android-release cargo build --locked --release --workspace --target aarch64-linux-android --features huntsman-dingo/android-cross-sqlite
           bash scripts/run-verification-gate.sh android-elf python3 scripts/check-android-elf.py target/aarch64-linux-android/release --readelf "$NDK_BIN/llvm-readelf"
+      - name: Cross-link standalone checkpoint engine against Android API 30 and 35
+        shell: bash
+        run: |
+          set -euo pipefail
+          NDK_BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          bash scripts/run-verification-gate.sh android-checkpoint-cross bash scripts/check-checkpoint-android.sh "$NDK_BIN"
