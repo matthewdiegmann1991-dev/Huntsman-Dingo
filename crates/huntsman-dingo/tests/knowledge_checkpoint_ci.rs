@@ -523,12 +523,7 @@ fn verifies_pinned_transitions_and_rejects_rehashed_changes() -> TestResult<()> 
     let first = scratch.0.join("transition-first.sqlite");
     let second = scratch.0.join("transition-second.sqlite");
     checked(&mut ingest_command(
-        &binary,
-        &parent,
-        &original,
-        &artifact,
-        &object,
-        &first,
+        &binary, &parent, &original, &artifact, &object, &first,
     ))?;
     let first_digest = sha256(&first)?;
     checked(&mut ingest_command(
@@ -600,7 +595,12 @@ fn verifies_pinned_transitions_and_rejects_rehashed_changes() -> TestResult<()> 
         }
         let digest = sha256(&altered)?;
         // Each alteration is individually self-consistent under the V4 audit.
-        checked(Command::new(&binary).arg("audit").arg(&altered).arg(&digest))?;
+        checked(
+            Command::new(&binary)
+                .arg("audit")
+                .arg(&altered)
+                .arg(&digest),
+        )?;
         rejected(
             &mut transition_command(&binary, &first, &first_digest, &altered, &digest),
             diagnostic,
