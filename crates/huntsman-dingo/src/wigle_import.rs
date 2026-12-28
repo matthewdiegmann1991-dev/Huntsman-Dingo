@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 use ring::digest::{digest, SHA256};
-use rusqlite::{Connection, OpenFlags, params, types::ValueRef};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params, types::ValueRef};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -287,9 +287,26 @@ fn import_sqlite(db:&Connection,hash:&str,path:&Path)->Result<Stats>{
     if check!="ok"{return Err(format!("source SQLite quick_check failed: {check}").into());}
     let mut s=source.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")?;
     let names=s.query_map([],|r|r.get::<_,String>(0))?.collect::<std::result::Result<Vec<_>,_>>()?;drop(s);
-    let network=if names.iter().any(|n|n=="network"){read_table(&source,"network")?.rows.into_iter().filter_map(|r|{
-        let raw_bssid=field(&r,&["bssid","mac"])?;let b=normalize_bssid(raw_bssid).unwrap_or_else(||raw_bssid.to_ascii_lowercase());Some((b,r))
-    }).collect::<BTreeMap<_,_>>()}else{BTreeMap::new()};
+    // Index enrichment on disk rather than retaining every network row in RAM.
+    db.execute_batch("CREATE TEMP TABLE IF NOT EXISTS wigle_network_enrichment (bssid TEXT PRIMARY KEY, row_json TEXT NOT NULL); DELETE FROM wigle_network_enrichment;")?;
+    if names.iter().any(|name| name == "network") {
+        let mut network_stmt = source.prepare("SELECT * FROM network")?;
+        let columns: Vec<String> = network_stmt.column_names().iter().map(|name| name.to_ascii_lowercase()).collect();
+        let mut network_rows = network_stmt.query([])?;
+        while let Some(record) = network_rows.next()? {
+            let mut network_row = BTreeMap::new();
+            for (index, name) in columns.iter().enumerate() {
+                network_row.insert(name.clone(), val(record.get_ref(index)?));
+            }
+            if let Some(raw_bssid) = field(&network_row, &["bssid", "mac"]) {
+                let key = normalize_bssid(raw_bssid).unwrap_or_else(|| raw_bssid.to_ascii_lowercase());
+                db.execute(
+                    "INSERT OR REPLACE INTO wigle_network_enrichment(bssid,row_json) VALUES(?1,?2)",
+                    params![key, serde_json::to_string(&network_row)?],
+                )?;
+            }
+        }
+    }
     let mut st=Stats::default();
     for table in names {
         let escaped = table.replace('"', "\"\"");
@@ -314,10 +331,16 @@ fn import_sqlite(db:&Connection,hash:&str,path:&Path)->Result<Stats>{
             if table == "location" {
                 if let Some(raw_bssid) = field(&rawrow, &["bssid"]) {
                     let b = normalize_bssid(raw_bssid).unwrap_or_else(|| raw_bssid.to_ascii_lowercase());
-                    if let Some(net) = network.get(&b) {
+                    let network_json = db.query_row(
+                        "SELECT row_json FROM wigle_network_enrichment WHERE bssid = ?1",
+                        [&b],
+                        |record| record.get::<_, String>(0),
+                    ).optional()?;
+                    if let Some(network_json) = network_json {
+                        let net: BTreeMap<String, String> = serde_json::from_str(&network_json)?;
                         for (key, value) in net {
                             if !value.is_empty() {
-                                merged.entry(key.clone()).or_insert_with(|| value.clone());
+                                merged.entry(key).or_insert(value);
                             }
                         }
                     }
