@@ -61,24 +61,19 @@ pub enum ClaimState {
 }
 
 impl ClaimState {
+    /// Classify host-labelled observations, not independently verified evidence.
+    /// Host diversity and a caller's primary-source assertion cannot establish
+    /// authenticity or independence; retain them as evidence hints only.
     pub fn from_distinct_sources(
         distinct_source_hosts: usize,
-        has_direct_primary: bool,
+        _has_reported_primary: bool,
         has_conflict: bool,
     ) -> Self {
-        if has_conflict {
-            return Self::Unresolved;
+        if has_conflict || distinct_source_hosts == 0 {
+            Self::Unresolved
+        } else {
+            Self::Inferred
         }
-        if has_direct_primary && distinct_source_hosts >= 1 {
-            return Self::Verified;
-        }
-        if distinct_source_hosts >= 2 {
-            return Self::Corroborated;
-        }
-        if distinct_source_hosts == 1 {
-            return Self::Inferred;
-        }
-        Self::Unresolved
     }
 }
 
@@ -135,7 +130,7 @@ mod tests {
     }
 
     #[test]
-    fn claim_state_enforces_corroboration_and_conflict() {
+    fn host_only_claim_state_preserves_uncertainty_and_conflict() {
         assert_eq!(
             ClaimState::from_distinct_sources(0, false, false),
             ClaimState::Unresolved
@@ -146,11 +141,11 @@ mod tests {
         );
         assert_eq!(
             ClaimState::from_distinct_sources(2, false, false),
-            ClaimState::Corroborated
+            ClaimState::Inferred
         );
         assert_eq!(
             ClaimState::from_distinct_sources(1, true, false),
-            ClaimState::Verified
+            ClaimState::Inferred
         );
         assert_eq!(
             ClaimState::from_distinct_sources(3, true, true),
