@@ -479,7 +479,17 @@ fn import_path(input:&Path,vault:&Path,db_path:&Path)->Result<Value>{
     reject_symlink_components(db_path)?;
     if let Some(parent)=db_path.parent().filter(|p|!p.as_os_str().is_empty()){fs::create_dir_all(parent)?;}
     reject_symlink_components(db_path)?;
-    let db=Connection::open(db_path)?;set_mode(db_path,0o600)?;init_db(&db)?;
+    // Never change permissions on a pre-existing database or special file.
+    // An existing database may have permissions managed by its owner.
+    let db_existed = match fs::symlink_metadata(db_path) {
+        Ok(metadata) if metadata.file_type().is_file() => true,
+        Ok(_) => return Err("derived database is not a regular file".into()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => return Err(error.into()),
+    };
+    let db=Connection::open(db_path)?;
+    if !db_existed { set_mode(db_path,0o600)?; }
+    init_db(&db)?;
     // Configure file-backed temporary storage before opening the transaction.
     // Changing temp_store inside an active transaction can invalidate temp objects.
     db.pragma_update(None, "temp_store", "FILE")?;
