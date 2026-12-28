@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use ring::digest::{digest, SHA256};
+use ring::digest::{digest, Context, SHA256};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params, types::ValueRef};
 use serde_json::{Value, json};
 use std::{
@@ -83,12 +83,13 @@ fn reject_symlink_components(path: &Path) -> Result<()> {
 }
 // Open the final vault component without following a symlink on Linux/Android.
 // Parent-directory replacement still requires descriptor-relative traversal.
-fn read_vault_object(path: &Path) -> Result<Vec<u8>> {
+fn hash_vault_object(path: &Path) -> Result<String> {
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(any(target_os = "linux", target_os = "android"))]
     {
         use std::os::unix::fs::OpenOptionsExt;
+        // Linux/Android O_NOFOLLOW: reject a symlink at the final component.
         const O_NOFOLLOW: i32 = 0o400000;
         options.custom_flags(O_NOFOLLOW);
     }
@@ -96,9 +97,14 @@ fn read_vault_object(path: &Path) -> Result<Vec<u8>> {
     if !file.metadata()?.is_file() {
         return Err("vault object is not a regular file".into());
     }
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes)?;
-    Ok(bytes)
+    let mut context = Context::new(&SHA256);
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let count = file.read(&mut buffer)?;
+        if count == 0 { break; }
+        context.update(&buffer[..count]);
+    }
+    Ok(context.finish().as_ref().iter().map(|byte| format!("{byte:02x}")).collect())
 }
 fn preserve_original(input: &Path, vault: &Path, bytes: &[u8], hash: &str) -> Result<PathBuf> {
     reject_symlink_components(vault)?;
@@ -151,12 +157,12 @@ fn preserve_original(input: &Path, vault: &Path, bytes: &[u8], hash: &str) -> Re
             if !fs::symlink_metadata(&target)?.file_type().is_file() {
                 return Err("vault object is not a regular file".into());
             }
-            if sha256(&read_vault_object(&target)?) != hash { return Err("vault collision or modified original".into()); }
+            if hash_vault_object(&target)? != hash { return Err("vault collision or modified original".into()); }
         }
         Err(e) => return Err(e.into()),
     }
     reject_symlink_components(&target)?;
-    if sha256(&read_vault_object(&target)?) != hash { return Err("vault copy failed SHA-256 verification".into()); }
+    if hash_vault_object(&target)? != hash { return Err("vault copy failed SHA-256 verification".into()); }
     Ok(target)
 }
 fn init_db(db: &Connection) -> Result<()> {
@@ -591,6 +597,17 @@ mod tests{
         assert_eq!(route_count, 1);
         drop(derived);
         fs::remove_file(path).expect("remove source fixture");
+    }
+
+    #[test]
+    fn vault_hash_streaming_matches_in_memory_sha256() {
+        let path = std::env::temp_dir().join(format!(
+            "wigle-hash-{}-{}", std::process::id(), now_unix()
+        ));
+        let bytes = vec![0x5au8; 1024 * 1024 + 7];
+        fs::write(&path, &bytes).expect("write fixture");
+        assert_eq!(hash_vault_object(&path).expect("stream hash"), sha256(&bytes));
+        fs::remove_file(path).expect("cleanup");
     }
 
     #[test]
