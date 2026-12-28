@@ -67,8 +67,25 @@ fn detect(path: &Path, bytes: &[u8]) -> Result<Kind> {
         _ => Err("unsupported input: expected SQLite signature or .csv/.kml/.gpx extension".into()),
     }
 }
+// Reject existing symlinks in destination paths before modifying filesystem state.
+// This is a fail-closed preflight, not a substitute for descriptor-relative openat.
+fn reject_symlink_components(path: &Path) -> Result<()> {
+    for ancestor in path.ancestors() {
+        match fs::symlink_metadata(ancestor) {
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                return Err(format!("symlinked destination component: {}", ancestor.display()).into());
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(())
+}
 fn preserve_original(input: &Path, vault: &Path, bytes: &[u8], hash: &str) -> Result<PathBuf> {
+    reject_symlink_components(vault)?;
     fs::create_dir_all(vault)?;
+    reject_symlink_components(vault)?;
     set_mode(vault, 0o700)?;
     let ext = input.extension().and_then(|s| s.to_str())
         .filter(|s| !s.is_empty() && s.len() <= 12 && s.bytes().all(|b| b.is_ascii_alphanumeric())).unwrap_or("bin");
@@ -359,7 +376,9 @@ fn import_path(input:&Path,vault:&Path,db_path:&Path)->Result<Value>{
     if bytes.len()as u64!=before.len(){return Err("input size changed while reading".into());}
     let after=fs::metadata(input)?;if after.len()!=before.len()||after.modified().ok()!=before.modified().ok(){return Err("input changed during acquisition".into());}
     let hash=sha256(&bytes);let kind=detect(input,&bytes)?;let vault_path=preserve_original(input,vault,&bytes,&hash)?;
+    reject_symlink_components(db_path)?;
     if let Some(parent)=db_path.parent().filter(|p|!p.as_os_str().is_empty()){fs::create_dir_all(parent)?;}
+    reject_symlink_components(db_path)?;
     let db=Connection::open(db_path)?;set_mode(db_path,0o600)?;init_db(&db)?;
     let tx=db.unchecked_transaction()?;
     tx.execute("INSERT OR IGNORE INTO source_files(source_sha256,original_path,original_name,media_type,byte_length,imported_unix,vault_path) VALUES(?1,?2,?3,?4,?5,?6,?7)",
@@ -401,6 +420,21 @@ mod tests{
             |record| Ok((record.get(0)?, record.get(1)?)),
         ).expect("stored coordinates");
         assert_eq!((lat, lon), (None, None));
+    }
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_destination_components_are_rejected() {
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir().join(format!(
+            "wigle-symlink-{}-{}", std::process::id(), now_unix()
+        ));
+        let actual = root.join("actual");
+        let linked = root.join("linked");
+        fs::create_dir_all(&actual).expect("create fixture");
+        symlink(&actual, &linked).expect("create symlink");
+        assert!(reject_symlink_components(&linked.join("vault")).is_err());
+        assert!(reject_symlink_components(&linked.join("derived.sqlite3")).is_err());
+        fs::remove_dir_all(&root).expect("cleanup fixture");
     }
     #[test]fn invalid_coordinates_not_normalised(){let mut m=BTreeMap::new();m.insert("latitude".into(),"91".into());assert!(!number(&m,&["latitude"]).is_some_and(|v|(-90.0..=90.0).contains(&v)));}
     #[test]fn xml_attrs_and_entities(){assert_eq!(decode_xml("A&amp;B &lt;x&gt;"),"A&B <x>");let a=attrs("<trkpt lat=\"-27.4\" lon='153.0'>");assert_eq!(a.get("lat").map(String::as_str),Some("-27.4"));}
