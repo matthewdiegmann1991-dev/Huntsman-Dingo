@@ -1,17 +1,13 @@
 //! Local, bounded comparison of two evidence snapshots. No implicit network,
 //! clock, jurisdiction, exchange rate or assertion of source completeness.
-use ring::digest::{SHA256, digest};
 use serde::Serialize;
 use std::collections::BTreeMap;
-use std::fmt::Write as _;
-use std::fs::File;
-use std::io::{Read, Write};
+use std::io::Write;
 use std::iter::Peekable;
 use std::str::Chars;
 
 type Result<T> = std::result::Result<T, &'static str>;
 type Rows = BTreeMap<String, Vec<String>>;
-const MAX_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_ROWS: usize = 20_000;
 const MAX_CELLS: usize = 200_000;
 const MONEY: [&str; 3] = ["authorised", "executed", "currency"];
@@ -122,21 +118,7 @@ fn normalize(name: &str, value: &mut String, financial: bool) -> Result<()> {
 }
 
 fn read(path: &str, key: Option<&str>, financial: bool) -> Result<Snapshot> {
-    let mut bytes = Vec::new();
-    // Reject named pipes before open, then recheck the actual file handle.
-    if !std::path::Path::new(path).is_file() {
-        return Err("expected regular file");
-    }
-    let file = File::open(path).map_err(|_| "cannot open snapshot")?;
-    if !file.metadata().is_ok_and(|m| m.is_file()) {
-        return Err("expected regular file");
-    }
-    file.take(MAX_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| "cannot read snapshot")?;
-    if bytes.len() as u64 > MAX_BYTES || bytes.contains(&0) {
-        return Err("oversize snapshot or NUL");
-    }
+    let (bytes, sha256) = crate::local_evidence::read(path)?;
     let text = std::str::from_utf8(&bytes).map_err(|_| "invalid UTF-8")?;
     let mut input = text
         .strip_prefix('\u{feff}')
@@ -215,10 +197,6 @@ fn read(path: &str, key: Option<&str>, financial: bool) -> Result<Snapshot> {
     }
     if rows.is_empty() {
         return Err("empty snapshot");
-    }
-    let mut sha256 = String::with_capacity(64);
-    for b in digest(&SHA256, &bytes).as_ref() {
-        write!(&mut sha256, "{b:02x}").map_err(|_| "digest formatting")?;
     }
     let receipt = Receipt {
         path: path.to_owned(),
