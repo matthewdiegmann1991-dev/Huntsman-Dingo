@@ -53,9 +53,7 @@ fn sha256(path: &Path) -> TestResult<String> {
     Ok(digest.to_owned())
 }
 
-#[test]
-fn exact_checkpoint_engine_compiles_and_self_tests() -> TestResult<()> {
-    let scratch = Scratch::new()?;
+fn exact_source() -> TestResult<PathBuf> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let source = root.join("../../scripts/knowledge-checkpoint.rs");
     assert_eq!(
@@ -63,7 +61,47 @@ fn exact_checkpoint_engine_compiles_and_self_tests() -> TestResult<()> {
         "29bf5dd5f99c021f11c714d122f4badb84f64d4eb8dec5c33c7286a960766646"
     );
     checked(Command::new("sqlite3").arg("--version"))?;
+    Ok(source)
+}
 
+fn build_release(scratch: &Scratch, source: &Path) -> TestResult<PathBuf> {
+    let binary = scratch.0.join("checkpoint");
+    checked(
+        Command::new("rustc")
+            .args(["--edition=2021", "-C", "opt-level=2"])
+            .arg(source)
+            .arg("-o")
+            .arg(&binary),
+    )?;
+    Ok(binary)
+}
+
+fn fixture(path: &Path) -> TestResult<()> {
+    let db = rusqlite::Connection::open(path)?;
+    db.execute_batch(include_str!("fixtures/knowledge_checkpoint.sql"))?;
+    Ok(())
+}
+
+fn rejected(command: &mut Command, diagnostic: &str) -> TestResult<()> {
+    let output = command.output()?;
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "expected controlled rejection: {command:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains(diagnostic), "{command:?}: {stderr}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(!stdout.contains("PINNED_AUDIT=PASS"));
+    assert!(!stdout.contains("INGEST=PASS"));
+    Ok(())
+}
+
+#[test]
+fn exact_checkpoint_engine_compiles_and_self_tests() -> TestResult<()> {
+    let scratch = Scratch::new()?;
+    let source = exact_source()?;
     let tests = scratch.0.join("checkpoint-tests");
     checked(
         Command::new("rustc")
@@ -74,27 +112,213 @@ fn exact_checkpoint_engine_compiles_and_self_tests() -> TestResult<()> {
     )?;
     checked(&mut Command::new(&tests))?;
 
-    let binary = scratch.0.join("checkpoint");
-    checked(
-        Command::new("rustc")
-            .args(["--edition=2021", "-C", "opt-level=2"])
-            .arg(&source)
-            .arg("-o")
-            .arg(&binary),
-    )?;
-
-    let fixture = scratch.0.join("synthetic.sqlite");
-    {
-        let db = rusqlite::Connection::open(&fixture)?;
-        db.execute_batch(include_str!("fixtures/knowledge_checkpoint.sql"))?;
-    }
-    let original = sha256(&fixture)?;
+    let binary = build_release(&scratch, &source)?;
+    let fixture_path = scratch.0.join("synthetic.sqlite");
+    fixture(&fixture_path)?;
+    let original = sha256(&fixture_path)?;
     checked(
         Command::new(&binary)
             .arg("self-test")
-            .arg(&fixture)
+            .arg(&fixture_path)
             .arg(&original),
     )?;
-    assert_eq!(sha256(&fixture)?, original);
+    assert_eq!(sha256(&fixture_path)?, original);
+    Ok(())
+}
+
+#[test]
+fn rejects_re_pinned_evidence_and_receipt_mutations() -> TestResult<()> {
+    let scratch = Scratch::new()?;
+    let binary = build_release(&scratch, &exact_source()?)?;
+    let mutations = [
+        (
+            "payload",
+            "UPDATE evidence SET content=X'616264';",
+            "stored object checksum or length mismatch",
+        ),
+        (
+            "receipt",
+            "UPDATE preservation_receipt SET sha256=printf('%064d',0);",
+            "checkpoint receipt inconsistent with evidence",
+        ),
+        (
+            "missing",
+            "DELETE FROM preservation_receipt;",
+            "missing iteration-006 evidence receipt",
+        ),
+        (
+            "trigger",
+            "CREATE TRIGGER synthetic_trigger AFTER INSERT ON local_artifact BEGIN SELECT 1; END;",
+            "unexpected trigger or virtual table",
+        ),
+        (
+            "generation",
+            "DELETE FROM graph_generation;",
+            "missing generation-007 receipt",
+        ),
+        (
+            "contradictory",
+            "INSERT INTO local_artifact VALUES('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',3,X'616263','2000-01-01T00:00:00Z','UNKNOWN');
+             INSERT INTO snapshot_import_receipt VALUES(1,printf('%064d',0),'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',1,'2000-01-01T00:00:00Z','LOCAL_INTEGRITY_ONLY');
+             INSERT INTO snapshot_import_receipt SELECT 2,parent_sha256,artifact_sha256,inserted,recorded_utc,assurance FROM snapshot_import_receipt WHERE sequence=1;",
+            "contradictory insertion history",
+        ),
+    ];
+    for (name, sql, diagnostic) in mutations {
+        let path = scratch.0.join(format!("{name}.sqlite"));
+        fixture(&path)?;
+        {
+            let db = rusqlite::Connection::open(&path)?;
+            db.execute_batch(sql)?;
+            let integrity: String = db.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
+            assert_eq!(integrity, "ok", "{name}");
+        }
+        // Re-pin the modified bytes: a digest alone must not bypass the audit.
+        let digest = sha256(&path)?;
+        rejected(
+            Command::new(&binary).arg("audit").arg(&path).arg(&digest),
+            diagnostic,
+        )?;
+        assert_eq!(sha256(&path)?, digest, "{name}: input was modified");
+    }
+    Ok(())
+}
+
+#[test]
+fn rejects_all_sqlite_sidecars_without_touching_input() -> TestResult<()> {
+    let scratch = Scratch::new()?;
+    let binary = build_release(&scratch, &exact_source()?)?;
+    let path = scratch.0.join("sealed.sqlite");
+    fixture(&path)?;
+    let digest = sha256(&path)?;
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let sidecar = scratch.0.join(format!("sealed.sqlite{suffix}"));
+        fs::write(&sidecar, b"synthetic sidecar")?;
+        rejected(
+            Command::new(&binary).arg("audit").arg(&path).arg(&digest),
+            "SQLite sidecar exists; close/checkpoint the writer first",
+        )?;
+        assert_eq!(sha256(&path)?, digest);
+        assert_eq!(fs::read(&sidecar)?, b"synthetic sidecar");
+        fs::remove_file(sidecar)?;
+    }
+    checked(Command::new(&binary).arg("audit").arg(&path).arg(&digest))?;
+    assert_eq!(sha256(&path)?, digest);
+    Ok(())
+}
+
+fn ingest_command(
+    binary: &Path,
+    parent: &Path,
+    parent_digest: &str,
+    artifact: &Path,
+    artifact_digest: &str,
+    successor: &Path,
+) -> Command {
+    let mut cmd = Command::new(binary);
+    cmd.arg("ingest")
+        .arg(parent)
+        .arg(parent_digest)
+        .arg(artifact)
+        .arg(artifact_digest)
+        .arg(successor);
+    cmd
+}
+
+#[test]
+fn enforces_artifact_bounds_and_preserves_existing_outputs() -> TestResult<()> {
+    const LIMIT: usize = 2 * 1024 * 1024;
+    let scratch = Scratch::new()?;
+    let binary = build_release(&scratch, &exact_source()?)?;
+    let parent = scratch.0.join("parent.sqlite");
+    fixture(&parent)?;
+    let digest = sha256(&parent)?;
+    let artifact = scratch.0.join("artifact.bin");
+    let successor = scratch.0.join("successor.sqlite");
+    for size in [0, LIMIT + 1] {
+        fs::write(&artifact, vec![b'x'; size])?;
+        let artifact_digest = sha256(&artifact)?;
+        rejected(
+            &mut ingest_command(
+                &binary,
+                &parent,
+                &digest,
+                &artifact,
+                &artifact_digest,
+                &successor,
+            ),
+            "artifact outside 1..2097152 bytes",
+        )?;
+        assert!(!successor.exists());
+        assert_eq!(sha256(&parent)?, digest);
+    }
+    fs::write(&artifact, vec![b'x'; LIMIT])?;
+    let artifact_digest = sha256(&artifact)?;
+    checked(&mut ingest_command(
+        &binary,
+        &parent,
+        &digest,
+        &artifact,
+        &artifact_digest,
+        &successor,
+    ))?;
+    let successor_digest = sha256(&successor)?;
+    checked(
+        Command::new(&binary)
+            .arg("audit")
+            .arg(&successor)
+            .arg(&successor_digest),
+    )?;
+    {
+        let db = rusqlite::Connection::open_with_flags(
+            &successor,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )?;
+        let (size, length): (i64, i64) = db.query_row(
+            "SELECT byte_count,length(content) FROM local_artifact WHERE sha256=?1",
+            [&artifact_digest],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        assert_eq!((size, length), (LIMIT as i64, LIMIT as i64));
+        let inserted: i64 = db.query_row(
+            "SELECT inserted FROM snapshot_import_receipt WHERE artifact_sha256=?1 AND parent_sha256=?2",
+            [&artifact_digest, &digest],
+            |r| r.get(0),
+        )?;
+        assert_eq!(inserted, 1);
+    }
+    rejected(
+        &mut ingest_command(
+            &binary,
+            &parent,
+            &digest,
+            &artifact,
+            &artifact_digest,
+            &successor,
+        ),
+        "successor already exists; refusing overwrite",
+    )?;
+    assert_eq!(sha256(&successor)?, successor_digest);
+    #[cfg(unix)]
+    {
+        let link = scratch.0.join("dangling.sqlite");
+        let target = scratch.0.join("absent.sqlite");
+        std::os::unix::fs::symlink(&target, &link)?;
+        rejected(
+            &mut ingest_command(
+                &binary,
+                &parent,
+                &digest,
+                &artifact,
+                &artifact_digest,
+                &link,
+            ),
+            "successor already exists; refusing overwrite",
+        )?;
+        assert_eq!(fs::read_link(&link)?, target);
+        assert!(!target.exists());
+    }
+    assert_eq!(sha256(&parent)?, digest);
+    assert_eq!(sha256(&artifact)?, artifact_digest);
     Ok(())
 }
