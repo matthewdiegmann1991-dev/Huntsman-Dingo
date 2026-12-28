@@ -136,7 +136,7 @@ mod tests {
         assert_eq!(keys.len(), 1);
         assert_eq!(keys[0].fingerprint, PRIMARY);
         assert_eq!(keys[0].subkeys[0].fingerprint, SUB);
-        assert_eq!(keys[0].user_ids, ["INCD 119 <team@cyber.gov.il>"]);
+        assert_eq!(keys[0].user_ids, vec!["INCD 119 <team@cyber.gov.il>".to_owned()]);
         assert_eq!(matching_fingerprints(&keys, SUB).len(), 1);
     }
     #[test]
