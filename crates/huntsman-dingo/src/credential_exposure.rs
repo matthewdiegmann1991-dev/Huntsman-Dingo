@@ -41,9 +41,16 @@ pub enum ValidationError {
 
 fn has_sensitive_material(s: &str) -> bool {
     let lowered = s.to_ascii_lowercase();
-    ["password=", "passwd=", "pwd=", "authorization:", "bearer ", "cookie:"]
-        .iter()
-        .any(|pattern| lowered.contains(pattern))
+    [
+        "password=",
+        "passwd=",
+        "pwd=",
+        "authorization:",
+        "bearer ",
+        "cookie:",
+    ]
+    .iter()
+    .any(|pattern| lowered.contains(pattern))
 }
 
 /// Validate externally supplied evidence without making network requests.
@@ -61,7 +68,10 @@ pub fn normalize(mut record: ExposureRecord) -> Result<ExposureRecord, Validatio
         }
     }
     if record.evidence_digest_sha256.len() != 64
-        || !record.evidence_digest_sha256.bytes().all(|b| b.is_ascii_hexdigit())
+        || !record
+            .evidence_digest_sha256
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit())
     {
         return Err(ValidationError::InvalidDigest);
     }
@@ -84,7 +94,11 @@ pub fn normalize(mut record: ExposureRecord) -> Result<ExposureRecord, Validatio
 /// Stable evidence identity. SHA-256 is supplied by the evidence-vault layer,
 /// not calculated from sensitive plaintext by this module.
 pub fn evidence_key(record: &ExposureRecord) -> (&str, &str, &str) {
-    (&record.source, &record.source_reference, &record.evidence_digest_sha256)
+    (
+        &record.source,
+        &record.source_reference,
+        &record.evidence_digest_sha256,
+    )
 }
 
 #[cfg(test)]
@@ -110,13 +124,19 @@ mod tests {
     #[test]
     fn authentication_success_cannot_be_inferred() {
         assert_eq!(
-            normalize(fixture(ExposureKind::AuthenticationObservation, EvidenceStatus::Pass)),
+            normalize(fixture(
+                ExposureKind::AuthenticationObservation,
+                EvidenceStatus::Pass
+            )),
             Err(ValidationError::UnsupportedAuthenticationClaim)
         );
     }
     #[test]
     fn authentication_failure_is_not_proof_either() {
-        let record = normalize(fixture(ExposureKind::AuthenticationObservation, EvidenceStatus::Fail));
+        let record = normalize(fixture(
+            ExposureKind::AuthenticationObservation,
+            EvidenceStatus::Fail,
+        ));
         assert_eq!(record.map(|r| r.status), Ok(EvidenceStatus::Unknown));
     }
     #[test]
@@ -133,7 +153,10 @@ mod tests {
     }
     #[test]
     fn serde_round_trip() {
-        let input = fixture(ExposureKind::PasswordExposureIndicator, EvidenceStatus::Unknown);
+        let input = fixture(
+            ExposureKind::PasswordExposureIndicator,
+            EvidenceStatus::Unknown,
+        );
         let encoded = serde_json::to_string(&input).expect("fixture serialization");
         let decoded: ExposureRecord = serde_json::from_str(&encoded).expect("fixture parsing");
         assert_eq!(input, decoded);
