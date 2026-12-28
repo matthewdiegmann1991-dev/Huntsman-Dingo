@@ -249,7 +249,9 @@ fn local_case_cli_http_and_restart_persistence() -> Result<(), Box<dyn Error>> {
 mod endurance {
     use super::*;
     use huntsman_dingo::core::runtime::{RSS_CEILING_KB, parse_proc_status_kb};
-    use std::{fs, os::unix::fs::DirBuilderExt, path::PathBuf, time::SystemTime};
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+    use std::os::unix::process::ExitStatusExt;
+    use std::{fs, path::PathBuf, time::SystemTime};
 
     struct Scratch(PathBuf);
     impl Drop for Scratch {
@@ -274,6 +276,49 @@ mod endurance {
         Ok(payload)
     }
 
+    fn identity(meta: &fs::Metadata) -> String {
+        format!("{}:{}", meta.dev(), meta.ino())
+    }
+
+    fn verify_child(pid: u32, expected: &str) -> Result<(), Box<dyn Error>> {
+        let meta = fs::metadata(format!("/proc/{pid}/exe"))
+            .map_err(|e| format!("BLOCKED: cannot inspect owned executable: {e}"))?;
+        if !meta.is_file() || identity(&meta) != expected {
+            return Err(format!("executable mismatch for pid={pid}").into());
+        }
+        Ok(())
+    }
+
+    fn require_refusal(result: std::io::Result<TcpStream>) -> Result<(), Box<dyn Error>> {
+        match result {
+            Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => Ok(()),
+            Err(e) => Err(format!("BLOCKED: inconclusive listener probe: {e}").into()),
+            Ok(_) => Err("owned listener still accepting connections".into()),
+        }
+    }
+
+    #[test]
+    fn executable_must_match_the_running_process() -> Result<(), Box<dyn Error>> {
+        let pid = std::process::id();
+        let meta = fs::metadata(std::env::current_exe()?)?;
+        verify_child(pid, &identity(&meta))?;
+        assert!(verify_child(pid, "0:0").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn listener_timeout_or_denial_cannot_prove_shutdown() -> Result<(), Box<dyn Error>> {
+        use std::io::ErrorKind;
+        require_refusal(Err(ErrorKind::ConnectionRefused.into()))?;
+        for kind in [ErrorKind::TimedOut, ErrorKind::PermissionDenied] {
+            assert!(require_refusal(Err(kind.into())).is_err());
+        }
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        let stream = TcpStream::connect(listener.local_addr()?)?;
+        assert!(require_refusal(Ok(stream)).is_err());
+        Ok(())
+    }
+
     fn memory(pid: u32) -> Result<(u64, u64), Box<dyn Error>> {
         let text = fs::read_to_string(format!("/proc/{pid}/status"))
             .map_err(|e| format!("BLOCKED: owned child memory unavailable: {e}"))?;
@@ -294,6 +339,15 @@ mod endurance {
         fs::DirBuilder::new().mode(0o700).create(&directory)?;
         let scratch = Scratch(directory);
         let binary = env!("CARGO_BIN_EXE_huntsman-dingo");
+        let meta = fs::symlink_metadata(binary)?;
+        if !meta.is_file() {
+            return Err("candidate must be a regular executable".into());
+        }
+        let executable = identity(&meta);
+        let pin = std::env::var_os("HUNTSMAN_EXPECTED_EXECUTABLE");
+        if pin.is_some_and(|value| value.to_str() != Some(executable.as_str())) {
+            return Err("candidate differs from the preflight executable".into());
+        }
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let addr = listener.local_addr()?;
         drop(listener);
@@ -331,6 +385,8 @@ mod endurance {
             }
             thread::sleep(Duration::from_millis(50));
         }
+        verify_child(pid, &executable)?;
+        println!("CHILD_BOUND pid={pid} executable={executable}");
         let start = Instant::now();
         let mut peak = 0;
         let mut requests = 0;
@@ -344,6 +400,7 @@ mod endurance {
             if server.0.try_wait()?.is_some() {
                 return Err(format!("child exited at slot={slot}").into());
             }
+            verify_child(pid, &executable)?;
             let identity = request(addr, "/api/service")?;
             requests += 1;
             if body(&identity)? != owner {
@@ -356,10 +413,14 @@ mod endurance {
             }
             let (rss, hwm) = memory(pid)?;
             peak = peak.max(hwm);
-            if Instant::now() >= expires {
+            let completed = Instant::now();
+            if completed >= expires {
                 return Err(format!("MISSED_SLOT={slot} requests={requests}").into());
             }
-            println!("slot={slot} requests={requests} rss_kib={rss} hwm_kib={hwm}");
+            let completed_us = completed.duration_since(start).as_micros();
+            println!(
+                "slot={slot} requests={requests} rss_kib={rss} hwm_kib={hwm} completed_us={completed_us}"
+            );
         }
         let end = start + Duration::from_secs(u64::from(slots));
         thread::sleep(end.saturating_duration_since(Instant::now()));
@@ -367,13 +428,18 @@ mod endurance {
         {
             return Err("endurance duration or final process check failed".into());
         }
+        verify_child(pid, &executable)?;
         peak = peak.max(memory(pid)?.1);
         let elapsed = start.elapsed().as_millis();
         server.0.kill()?;
-        server.0.wait()?;
-        if TcpStream::connect_timeout(&addr, Duration::from_millis(100)).is_ok() {
-            return Err("owned listener release not confirmed".into());
+        if server.0.wait()?.signal() != Some(9) {
+            return Err("child termination did not match the requested kill".into());
         }
+        require_refusal(TcpStream::connect_timeout(
+            &addr,
+            Duration::from_millis(500),
+        ))?;
+        println!("CHILD_REAPED pid={pid} signal=9 listener=refused");
         println!(
             "CANDIDATE_LOOPBACK_PASS slots={slots} requests={requests} failures=0 missed_slots=0 elapsed_ms={elapsed} peak_hwm_kib={peak}"
         );

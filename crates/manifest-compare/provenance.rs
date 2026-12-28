@@ -4,11 +4,12 @@
 mod history;
 #[path = "provenance_manifest.rs"]
 mod manifest;
+#[path = "publication.rs"]
+mod publication;
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     env,
-    fs::OpenOptions,
     io::{self, BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
@@ -175,9 +176,10 @@ struct ObjectInventory {
     object_fingerprint: String,
     blob_fingerprint: String,
     type_counts: BTreeMap<String, u64>,
+    blob_matches: BTreeMap<String, String>,
 }
 
-fn scan_objects(repo: &Path) -> io::Result<ObjectInventory> {
+fn scan_objects(repo: &Path, requested: &BTreeSet<String>) -> io::Result<ObjectInventory> {
     let inventory = Command::new("git")
         .args([
             "cat-file",
@@ -203,6 +205,7 @@ fn scan_objects(repo: &Path) -> io::Result<ObjectInventory> {
     let mut object_inventory_hasher = Sha256::new();
     let mut blob_inventory_hasher = Sha256::new();
     let mut object_type_counts = BTreeMap::<String, u64>::new();
+    let mut blob_matches = BTreeMap::new();
     let mut line = Vec::new();
 
     loop {
@@ -239,6 +242,12 @@ fn scan_objects(repo: &Path) -> io::Result<ObjectInventory> {
                 .checked_add(1)
                 .ok_or_else(|| io::Error::other("Git blob count overflow"))?;
             let digest = batch.hash_blob(oid)?;
+            if !requested.is_empty() {
+                let hash = hex(&digest);
+                if requested.contains(&hash) {
+                    blob_matches.entry(hash).or_insert_with(|| oid.to_owned());
+                }
+            }
             blob_inventory_hasher.update(oid.as_bytes());
             blob_inventory_hasher.update(&[0]);
             blob_inventory_hasher.update(&digest);
@@ -254,6 +263,7 @@ fn scan_objects(repo: &Path) -> io::Result<ObjectInventory> {
         object_fingerprint: hex(&object_inventory_hasher.finalize()),
         blob_fingerprint: hex(&blob_inventory_hasher.finalize()),
         type_counts: object_type_counts,
+        blob_matches,
     })
 }
 
@@ -388,7 +398,13 @@ fn run() -> io::Result<()> {
     };
     let shallow = git_output(&repo, &["rev-parse", "--is-shallow-repository"])? == "true";
     let object_format = git_output(&repo, &["rev-parse", "--show-object-format"])?;
-    let inventory = scan_objects(&repo)?;
+    let manifest_path = if manifest_path.is_absolute() {
+        manifest_path
+    } else {
+        repo.join(manifest_path)
+    };
+    let manifest_input = manifest::ManifestInput::load(&manifest_path)?;
+    let inventory = scan_objects(&repo, &manifest_input.requested_digests)?;
     let reachable_objects = count_reachable_objects(&repo)?;
     if reachable_objects > inventory.objects {
         return Err(io::Error::other(format!(
@@ -400,12 +416,14 @@ fn run() -> io::Result<()> {
     let (historical_commits_scanned, historical_path_events) =
         history::reconstruct(&repo, &history_output)?;
 
-    let manifest_path = if manifest_path.is_absolute() {
-        manifest_path
-    } else {
-        repo.join(manifest_path)
-    };
-    let manifest_assessment = manifest::audit(&repo, &manifest_path, &history_output)?;
+    let manifest_assessment = manifest::audit_loaded(
+        &repo,
+        &manifest_path,
+        &manifest_input,
+        &history_output,
+        Some(&head),
+        &inventory.blob_matches,
+    )?;
 
     let generated_unix_time = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -443,43 +461,10 @@ fn run() -> io::Result<()> {
         "available_object_database_scan_complete": true,
         "full_historical_reconstruction_complete": false
     });
-    let parent = output
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    if !parent.is_dir() {
-        return Err(io::Error::other("report parent directory does not exist"));
-    }
-    let file_name = output
-        .file_name()
-        .ok_or_else(|| io::Error::other("report path has no filename"))?;
-    let nonce = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(io::Error::other)?
-        .as_nanos();
-    let temp_name = format!(
-        ".{}.{}.{}.tmp",
-        file_name.to_string_lossy(),
-        std::process::id(),
-        nonce
-    );
-    let temp_path = parent.join(temp_name);
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temp_path)?;
-    let write_result = (|| -> io::Result<()> {
-        serde_json::to_writer_pretty(&mut file, &report).map_err(io::Error::other)?;
-        file.write_all(b"\n")?;
-        file.sync_all()?;
-        std::fs::hard_link(&temp_path, &output)?;
-        std::fs::remove_file(&temp_path)?;
-        Ok(())
-    })();
-    if write_result.is_err() {
-        let _ = std::fs::remove_file(&temp_path);
-    }
-    write_result?;
+    let mut atomic_output = publication::NoReplaceFile::create(&output)?;
+    serde_json::to_writer_pretty(atomic_output.file_mut()?, &report).map_err(io::Error::other)?;
+    atomic_output.file_mut()?.write_all(b"\n")?;
+    atomic_output.publish(&output)?;
     println!(
         "{}",
         serde_json::to_string(&serde_json::json!({
@@ -608,7 +593,7 @@ mod tests {
             if !orphan.success() {
                 return Err(io::Error::other("git hash-object failed in fixture"));
             }
-            let inventory = scan_objects(&repo)?;
+            let inventory = scan_objects(&repo, &BTreeSet::new())?;
             let reachable = count_reachable_objects(&repo)?;
             assert!(
                 inventory.objects >= 4,
@@ -646,7 +631,12 @@ mod tests {
             .as_nanos();
         let root = env::temp_dir().join(format!("huntsman-history-{}-{nonce}", std::process::id()));
         let repo = root.join("repo");
-        std::fs::create_dir_all(&repo)?;
+        std::fs::create_dir_all(&repo).map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!("create test repository {}: {error}", repo.display()),
+            )
+        })?;
         let run_git = |args: &[&str]| -> io::Result<()> {
             let status = Command::new("git").args(args).current_dir(&repo).status()?;
             if status.success() {
@@ -718,7 +708,12 @@ mod tests {
         let root = env::temp_dir().join(format!("huntsman-shallow-{}-{nonce}", std::process::id()));
         let source = root.join("source");
         let clone = root.join("clone");
-        std::fs::create_dir_all(&source)?;
+        std::fs::create_dir_all(&source).map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!("create test source {}: {error}", source.display()),
+            )
+        })?;
         let result = (|| -> io::Result<()> {
             let run = |repo: &Path, args: &[&str]| -> io::Result<()> {
                 let status = Command::new("git").args(args).current_dir(repo).status()?;
@@ -811,7 +806,12 @@ mod tests {
             .as_nanos();
         let root = env::temp_dir().join(format!("huntsman-nonutf8-{}-{nonce}", std::process::id()));
         let repo = root.join("repo");
-        std::fs::create_dir_all(&repo)?;
+        std::fs::create_dir_all(&repo).map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!("create test repository {}: {error}", repo.display()),
+            )
+        })?;
         let result = (|| -> io::Result<()> {
             for args in [
                 ["init", "-q", ""],

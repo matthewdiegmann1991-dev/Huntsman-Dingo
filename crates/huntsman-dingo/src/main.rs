@@ -4,7 +4,11 @@ mod graph_api;
 mod incident;
 mod investigations;
 mod ip_intelligence;
+mod local_evidence;
+mod metrics;
 mod service_identity;
+mod sitemap;
+mod snapshot;
 
 use std::{
     env,
@@ -44,6 +48,7 @@ const LOCAL_TOOLS: [LocalTool; 3] = [
 ];
 
 fn send(s: &mut TcpStream, code: &str, typ: &str, body: &str) -> std::io::Result<()> {
+    metrics::record_status(code);
     write!(
         s,
         "HTTP/1.1 {code}\r\nContent-Type: {typ}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n\r\n",
@@ -368,7 +373,10 @@ fn upload_page(
         Some(b"/api/incidents/stix") => "stix",
         _ => return bad(s),
     };
-    match incident::upload(case, &bytes, mode) {
+    let started = Instant::now();
+    let result = incident::upload(case, &bytes, mode);
+    metrics::record_module(result.is_ok(), started.elapsed());
+    match result {
         Ok(body) => send(s, "200 OK", "application/json", &body),
         Err(_) => bad(s),
     }
@@ -390,6 +398,7 @@ fn import_requires_same_origin_and_bounded_length() {
 }
 
 fn handle(mut s: TcpStream, port: u16) -> std::io::Result<()> {
+    let _metrics_guard = metrics::Guard::begin();
     let timeout = Duration::from_secs(3);
     s.set_write_timeout(Some(timeout))?;
     let deadline = Instant::now() + timeout;
@@ -432,6 +441,16 @@ fn handle(mut s: TcpStream, port: u16) -> std::io::Result<()> {
         "POST /api/investigations HTTP/1.1" => {
             create_investigation_http(&mut s, port, &b[..n], deadline)
         }
+        "GET /metrics HTTP/1.1" | "GET /metrics HTTP/1.0"
+            if metrics::enabled() && case_request_allowed(&req, port) =>
+        {
+            send(
+                &mut s,
+                "200 OK",
+                "text/plain; version=0.0.4; charset=utf-8",
+                &metrics::render(),
+            )
+        }
         "GET / HTTP/1.1" | "GET / HTTP/1.0" => {
             send(&mut s, "200 OK", "text/html; charset=utf-8", UI)
         }
@@ -454,7 +473,10 @@ fn handle(mut s: TcpStream, port: u16) -> std::io::Result<()> {
             }
         }
         "GET /api/investigations HTTP/1.1" if case_request_allowed(&req, port) => {
-            match investigations::list_json() {
+            let started = Instant::now();
+            let result = investigations::list_json();
+            metrics::record_module(matches!(result, Ok(Some(_))), started.elapsed());
+            match result {
                 Ok(Some(body)) => send(&mut s, "200 OK", "application/json", &body),
                 Ok(None) => send(
                     &mut s,
@@ -480,9 +502,12 @@ fn handle(mut s: TcpStream, port: u16) -> std::io::Result<()> {
         {
             let query = line.split_ascii_whitespace().nth(1).unwrap_or("/api/graph");
             let raw = query.split_once('?').map_or("", |(_, q)| q);
+            let started = Instant::now();
             let (code, typ, body) = graph_api::serve_persisted_graph_response(raw);
+            metrics::record_module(code == 200, started.elapsed());
             let status = match code {
                 200 => "200 OK",
+                400 => "400 Bad Request",
                 403 => "403 Forbidden",
                 503 => "503 Service Unavailable",
                 _ => "404 Not Found",
@@ -503,7 +528,10 @@ fn handle(mut s: TcpStream, port: u16) -> std::io::Result<()> {
                     r#"{"error":"Invalid IP query"}"#,
                 )
             } else {
-                match ip_intelligence::inspect(value.unwrap_or("")) {
+                let started = Instant::now();
+                let result = ip_intelligence::inspect(value.unwrap_or(""));
+                metrics::record_module(result.is_ok(), started.elapsed());
+                match result {
                     Ok(body) => send(&mut s, "200 OK", "application/json", &body),
                     Err(_) => send(
                         &mut s,
@@ -555,6 +583,8 @@ fn resolve(h: &str) -> Result<Vec<String>, String> {
 }
 fn run(a: &[String]) -> Result<(), String> {
     match a {
+        [c, args @ ..] if c == "sitemap-audit" => sitemap::command(args),
+        [c, args @ ..] if c == "snapshot-audit" => snapshot::command(args),
         [c] if c == "status" => {
             println!("{STATUS}");
             Ok(())
@@ -588,7 +618,7 @@ fn run(a: &[String]) -> Result<(), String> {
             }
             Ok(())
         }
-        _ => Err("usage: huntsman-dingo status | serve [port] | service-identity <pid> <binary> | service-lock-status <lock-dir> | resolve <hostname> | ip-inspect <ip-address> | investigation-create <title> | incident-import-hibp <case-id> | incident-import-owned <case-id> | incident-import-catalogue <case-id> | incident-import-stix <case-id> | incident-import-page <case-id> | incident-import-ecs <case-id> | incident-import-cef <case-id> | incident-import-ocsf <case-id>".into()),
+        _ => Err("usage: huntsman-dingo status | sitemap-audit <file.xml> [later.xml] --as-of <day> [--prior-sha256 <digest>] | snapshot-audit <prior.csv> <later.csv> --cutoff <day> [--id-column <name>] [--financial] [--summary] [--prior-sha256 <digest>] | serve [port] | service-identity <pid> <binary> | service-lock-status <lock-dir> | resolve <hostname> | ip-inspect <ip-address> | investigation-create <title> | incident-import-hibp <case-id> | incident-import-owned <case-id> | incident-import-catalogue <case-id> | incident-import-stix <case-id> | incident-import-page <case-id> | incident-import-ecs <case-id> | incident-import-cef <case-id> | incident-import-ocsf <case-id>".into()),
     }
 }
 fn main() -> ExitCode {
@@ -734,6 +764,59 @@ mod tests {
         }
         assert_eq!(http_status(b"HTTP/1.1 204 No Content\r\n"), Some(204));
         assert_eq!(http_status(b"HTTP/1.0 503 Unavailable\r\n"), Some(503));
+    }
+
+    #[test]
+    fn metrics_http_host_isolation_and_opt_in_contract() -> Result<(), Box<dyn std::error::Error>> {
+        fn exchange(host_ok: bool) -> Result<String, Box<dyn std::error::Error>> {
+            let listener = TcpListener::bind("127.0.0.1:0")?;
+            let address = listener.local_addr()?;
+            let host = if host_ok {
+                format!("127.0.0.1:{}", address.port())
+            } else {
+                "example.com".to_string()
+            };
+            let request = format!("GET /metrics HTTP/1.1\r\nHost: {host}\r\n\r\n");
+            let client = std::thread::spawn(move || -> std::io::Result<Vec<u8>> {
+                let mut stream = TcpStream::connect(address)?;
+                stream.write_all(request.as_bytes())?;
+                stream.shutdown(std::net::Shutdown::Write)?;
+                let mut response = Vec::new();
+                stream.read_to_end(&mut response)?;
+                Ok(response)
+            });
+            let (stream, _) = listener.accept()?;
+            handle(stream, address.port())?;
+            Ok(String::from_utf8(
+                client.join().map_err(|_| "client thread panicked")??,
+            )?)
+        }
+
+        let before = metrics::render();
+        let rejected = exchange(false)?;
+        assert!(rejected.starts_with("HTTP/1.1 404 Not Found"));
+        let after = metrics::render();
+        if metrics::enabled() {
+            fn counter(output: &str, name: &str) -> Option<u64> {
+                output
+                    .lines()
+                    .find_map(|line| line.strip_prefix(name))
+                    .and_then(|value| value.parse::<u64>().ok())
+            }
+            let metric = "huntsman_http_client_errors_total ";
+            let previous = counter(&before, metric).ok_or("missing 4xx counter")?;
+            let current = counter(&after, metric).ok_or("missing 4xx counter")?;
+            assert!(current > previous);
+        }
+        let accepted = exchange(true)?;
+        if metrics::enabled() {
+            assert!(accepted.starts_with("HTTP/1.1 200 OK"));
+            assert!(accepted.contains("text/plain; version=0.0.4"));
+            assert!(accepted.contains("# TYPE huntsman_http_request_duration_seconds histogram"));
+        } else {
+            assert!(accepted.starts_with("HTTP/1.1 404 Not Found"));
+        }
+        Ok(())
     }
 
     #[test]

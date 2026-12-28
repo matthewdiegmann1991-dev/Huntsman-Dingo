@@ -15,19 +15,22 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target/verification
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
 
       - name: Install Rust stable with rustfmt and clippy
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: rustfmt, clippy
 
       - name: Cache cargo dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: |
             ~/.cargo/registry
@@ -40,8 +43,20 @@ jobs:
       - name: Shell syntax and Staywatch exclusion
         run: |
           set -euo pipefail
-          for f in scripts/*.sh; do bash -n "$f"; done
+          for f in scripts/*.sh scripts/lib/*.sh; do bash -n "$f"; done
           ! grep -n 'staywatch' scripts/*.sh
+
+      - name: Portable snapshot audit regressions
+        run: |
+          python3 -B -m unittest discover -s scripts/investigations -p "test_snapshot_audit.py" -v
+          status=$(git status --porcelain --untracked-files=all)
+          [[ -z "$status" ]] || { echo "Audit tests changed the checkout" >&2; exit 1; }
+
+      - name: Endurance evidence and dashboard regressions
+        run: |
+          bash scripts/test-endurance-log.sh
+          bash scripts/test-candidate-pipeline.sh
+          node scripts/test-graph-dashboard.mjs
 
       - name: Bootstrap source-status regression
         run: bash scripts/test-bootstrap-status.sh
@@ -81,11 +96,37 @@ jobs:
       - name: Cargo format, check, clippy, and tests
         run: |
           set -euo pipefail
-          cargo fmt --all -- --check
-          cargo check --workspace --locked
-          cargo clippy --workspace --all-targets --locked -- -D warnings
-          cargo test --workspace --locked
+          cargo run --locked -p xtask -- gate full
           status="$(cargo run --quiet --locked -p huntsman-dingo -- status)"
           test "$status" = '{"name":"huntsman-dingo","version":"0.1.0","status":"ready","mode":"local-only"}'
           printf 'DOCUMENTED_CLI_STATUS_PASS\n'
-          cargo build --release --workspace --locked
+          test -x target/verification/release/huntsman-dingo
+
+      - name: Compare Rust release audit reports to host reference and set oracle
+        run: |
+          export HUNTSMAN_AUDIT_BINARY="$CARGO_TARGET_DIR/release/huntsman-dingo"
+          test -x "$HUNTSMAN_AUDIT_BINARY"
+          python3 -B -m unittest discover -s scripts/investigations -p "test_snapshot_audit.py" -v
+
+      - name: Validate offline sitemap reports against independent XML and date fixtures
+        run: |
+          export HUNTSMAN_AUDIT_BINARY="$CARGO_TARGET_DIR/release/huntsman-dingo"
+          python3 -B -m unittest discover -s scripts/investigations -p "test_sitemap_audit.py" -v
+
+      - name: Stage release and exercise service restart
+        timeout-minutes: 3
+        run: bash scripts/test-staged-release.sh
+
+      - name: Verify live dashboard in headless Chrome
+        timeout-minutes: 3
+        run: node scripts/test-dashboard-chrome.mjs
+
+      - name: Metrics HTTP contract with metrics disabled
+        run: |
+          set -euo pipefail
+          env -u HUNTSMAN_METRICS cargo test -p huntsman-dingo --bin huntsman-dingo metrics_http_host_isolation_and_opt_in_contract --locked -- --exact tests::metrics_http_host_isolation_and_opt_in_contract
+
+      - name: Metrics HTTP contract with metrics enabled
+        run: |
+          set -euo pipefail
+          HUNTSMAN_METRICS=1 cargo test -p huntsman-dingo --bin huntsman-dingo metrics_http_host_isolation_and_opt_in_contract --locked -- --exact tests::metrics_http_host_isolation_and_opt_in_contract

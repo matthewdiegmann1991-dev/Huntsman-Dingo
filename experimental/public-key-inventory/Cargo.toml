@@ -6,3 +6,5 @@ rust-version = "1.87"
 publish = false
 
 [dependencies]
+
+[workspace]

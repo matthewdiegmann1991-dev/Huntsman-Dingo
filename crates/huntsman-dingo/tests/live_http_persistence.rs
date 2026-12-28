@@ -98,18 +98,23 @@ fn live_http_import_and_graph_survive_server_restart() -> Result<(), Box<dyn std
     drop(listener);
 
     let id;
+    let receipt_hash;
     {
         let _server = start(binary, &database, port)?;
         let (status, body) = request(
             port,
             "POST",
             "/api/investigations",
-            br#"{\"title\":\"   \"}"#,
+            br#"{"title":"   "}"#,
             None,
         )?;
         assert_eq!(
             status, 400,
             "invalid title should be a client error: {body}"
+        );
+        assert!(
+            !database.exists(),
+            "invalid title must not create the database"
         );
         let (status, body) = request(
             port,
@@ -126,6 +131,13 @@ fn live_http_import_and_graph_survive_server_restart() -> Result<(), Box<dyn std
         assert_eq!(status, 200, "{body}");
         let receipt: serde_json::Value = serde_json::from_str(&body)?;
         assert_eq!(receipt["inserted"], 1);
+        receipt_hash = ring::digest::digest(&ring::digest::SHA256, incident)
+            .as_ref()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        assert_eq!(receipt["source_receipt"]["sha256"], receipt_hash);
+        assert_eq!(receipt["source_receipt"]["bytes"], incident.len());
         let (status, graph) = request(
             port,
             "GET",
@@ -135,6 +147,19 @@ fn live_http_import_and_graph_survive_server_restart() -> Result<(), Box<dyn std
         )?;
         assert_eq!(status, 200, "{graph}");
         assert!(graph.contains("Example"), "{graph}");
+        for invalid in [
+            "investigation_id",
+            "investigation_id=",
+            "investigation_id=invalid",
+            "investigation_id=0",
+            "investigation_id=9223372036854775808",
+            "investigation_id=1&investigation_id=2",
+        ] {
+            let path = format!("/api/graph?{invalid}");
+            let (status, body) = request(port, "GET", &path, b"", None)?;
+            assert_eq!(status, 400, "{path}: {body}");
+            assert_eq!(body, r#"{"error":"invalid_investigation_id"}"#);
+        }
     }
     {
         let _server = start(binary, &database, port)?;
@@ -144,6 +169,13 @@ fn live_http_import_and_graph_survive_server_restart() -> Result<(), Box<dyn std
         let (status, incidents) = request(port, "GET", "/api/incidents", b"", None)?;
         assert_eq!(status, 200, "{incidents}");
         assert!(incidents.contains("Example"), "{incidents}");
+        let incidents: serde_json::Value = serde_json::from_str(&incidents)?;
+        let rows = incidents.as_array().ok_or("expected incident history")?;
+        let row = rows
+            .iter()
+            .find(|row| row["investigation"] == id)
+            .ok_or("missing persisted receipt case")?;
+        assert_eq!(row["sources"][0]["sha256"], receipt_hash);
         let (status, graph) = request(
             port,
             "GET",

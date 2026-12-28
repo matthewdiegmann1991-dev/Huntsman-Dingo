@@ -1,6 +1,6 @@
 # Credential exposure notice normalization (defensive migration)
 
-This draft implements an offline, **notice-metadata-only** boundary. It is not a credential-testing engine. No account lookups, breach dumps, authentication attempts, network adapters, credential collection, or password/token processing are included.
+This module implements an offline, **notice-metadata-only** boundary. It is not a credential-testing engine. No account lookups, breach dumps, authentication attempts, network adapters, credential collection, or password/token processing are included.
 
 ## Rust contract
 
@@ -8,7 +8,7 @@ This draft implements an offline, **notice-metadata-only** boundary. It is not a
 
 The supplied digest is format-checked and canonicalised only. It must refer to approved notice/report bytes, never a password, token, leaked record, account identifier or credential dump. Source authority, consent, timestamp authenticity and digest-to-document verification are not established by this API. The correlation key contains only the typed source and notice digest, not an account or identity.
 
-This is an intentionally narrowed schema in an unmerged draft: the earlier free-text record shape is not accepted. It is not a migration of existing production data.
+This is an intentionally narrowed schema: the earlier free-text record shape is not accepted. It is not a migration of existing production data.
 
 ## Verification
 

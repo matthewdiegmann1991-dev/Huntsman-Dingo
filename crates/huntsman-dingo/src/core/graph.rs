@@ -34,6 +34,32 @@ pub struct ExpansionResult {
     pub truncated: bool,
 }
 
+// Source labels are hosts, not URLs. A terminal DNS root dot and ASCII case
+// do not identify a second source. Invalid labels cannot establish primacy.
+fn source_identity(raw: &str) -> Option<String> {
+    let host = raw.trim();
+    let host = host.strip_suffix('.').unwrap_or(host);
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        return Some(ip.to_canonical().to_string());
+    }
+    if host.len() > 253 || host.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+        return None;
+    }
+    for label in host.split('.') {
+        if label.is_empty()
+            || label.len() > 63
+            || label.starts_with('-')
+            || label.ends_with('-')
+            || !label
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        {
+            return None;
+        }
+    }
+    Some(host.to_ascii_lowercase())
+}
+
 impl EntityGraph {
     pub fn new() -> Self {
         Self::default()
@@ -49,7 +75,6 @@ impl EntityGraph {
         conflicts_existing: bool,
     ) {
         let rel = relation.trim().to_ascii_lowercase();
-        let host = source_host.trim().to_ascii_lowercase();
         let from_key = from.to_string();
         let to_key = to.to_string();
         let key = (from_key.clone(), to_key.clone(), rel.clone());
@@ -62,7 +87,7 @@ impl EntityGraph {
             has_primary: false,
             contested: false,
         });
-        if !host.is_empty() {
+        if let Some(host) = source_identity(source_host) {
             entry.source_hosts.insert(host);
             // An unattributed observation cannot establish primary evidence.
             entry.has_primary |= is_primary;
@@ -116,13 +141,15 @@ impl EntityGraph {
             }
             if let Some(neighbors) = self.adjacency.get(&node) {
                 for next in neighbors {
-                    if seen.insert(next.clone()) {
-                        if seen.len() > max_nodes {
-                            truncated = true;
-                        } else {
-                            queue.push_back((next.clone(), depth + 1));
-                        }
+                    if seen.contains(next) {
+                        continue;
                     }
+                    if seen.len() == max_nodes {
+                        truncated = true;
+                        break;
+                    }
+                    seen.insert(next.clone());
+                    queue.push_back((next.clone(), depth + 1));
                 }
             }
         }
@@ -134,6 +161,31 @@ impl EntityGraph {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn aliases_and_malformed_sources_cannot_promote_claims() -> Result<(), &'static str> {
+        let a = TypedId::new("fixture", "a")?;
+        let b = TypedId::new("fixture", "b")?;
+        for aliases in [
+            ["EXAMPLE.org.", "example.org"],
+            ["::ffff:192.0.2.1", "192.0.2.1"],
+            ["2001:db8::1", "2001:0db8:0:0:0:0:0:1"],
+        ] {
+            let mut g = EntityGraph::new();
+            for host in aliases {
+                g.add_observation(a.clone(), b.clone(), "link", host, false, false);
+            }
+            for host in [".", "example..org", "user@host", "https://example.org"] {
+                g.add_observation(a.clone(), b.clone(), "link", host, true, false);
+            }
+            assert_eq!(g.edge_state(&a, &b, "link"), Some(ClaimState::Inferred));
+            g.add_observation(a.clone(), b.clone(), "link", "other.org", false, false);
+            assert_eq!(g.edge_state(&a, &b, "link"), Some(ClaimState::Corroborated));
+            g.add_observation(a.clone(), b.clone(), "link", "", false, true);
+            assert_eq!(g.edge_state(&a, &b, "link"), Some(ClaimState::Unresolved));
+        }
+        Ok(())
+    }
 
     #[test]
     fn promotes_corroboration_only_on_distinct_source_hosts() {
