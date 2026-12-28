@@ -50,3 +50,13 @@ No network fetches, crawling, financial attribution or claims of website ownersh
 **Operational limits:** Neither adapter performs live collection or authenticates upstream hashes; the caller must capture and verify original evidence bytes. Graph cloning provides transactional behaviour but can temporarily duplicate memory and is not yet suitable for the project's 128 MiB RSS target at high edge counts. Domain syntax validation is deliberately minimal. The source URL parser still uses a bounded XML DOM, not a streaming XML parser.
 
 **Acceptance:** Four additional tests cover inconsistent source hashes, typed infrastructure observations, malformed IP rollback and capacity rollback. Tests are authored, not executed. No application workspace membership or runtime interface was modified.
+
+## 2026-12-28 batch-ingestion memory improvement
+
+**Source evidence:** Both `ingest.rs` and `infrastructure.rs` previously cloned the complete graph to achieve atomicity. This scales temporary memory with all historical evidence, rather than with the incoming batch.
+
+**Significance:** On memory-constrained Android AArch64 devices, full-graph cloning creates avoidable transient allocations. Atomicity remains necessary so malformed evidence never partially modifies the graph.
+
+**Implementation:** `Graph::insert_batch_atomic` validates all incoming edges and stages only distinct, not-yet-present edges in a `BTreeSet`; capacity is checked before committing. Both ingestion adapters now use this API. Existing single-edge insertion remains available. Two additional regression tests cover atomic rollback and deduplication/capacity.
+
+**Verification boundaries:** Source publication and readback can be verified through GitHub. Cargo compilation, tests, RSS profiling and native Android acceptance have not been executed. The staging set can still be as large as the incoming batch, so this is an asymptotic improvement over full-graph cloning, not a demonstrated 128 MiB acceptance result.
