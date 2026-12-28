@@ -70,3 +70,7 @@ No network fetches, crawling, financial attribution or claims of website ownersh
 **Implementation:** `EvidenceRef.observation_sha256: Option<String>` preserves per-observation identity. Sitemap ingestion sets it to the parser's receipt. Infrastructure ingestion uses `None` until its collectors supply individual record receipts. Receipt values are checked for 64 hexadecimal characters. The ordered graph's exact-edge idempotency remains intact.
 
 **Acceptance:** New regression tests cover two distinct receipts for the same advertised URL, repeat-ingestion idempotency and malformed receipt rejection. The tests are committed but **not executed**. The receipt is only as trustworthy as the upstream parser and original evidence bytes. The graph still does not authenticate external sources or establish ownership.
+
+## Independent CI gate
+
+The repository includes `.github/workflows/sitemap-intelligence.yml` for the isolated crate. It runs `cargo fmt --all -- --check`, `cargo check --all-targets`, `cargo clippy --all-targets -- -D warnings` and `cargo test --all-targets` on GitHub-hosted Linux for relevant pushes and pull requests. The workflow is not a substitute for Android AArch64 native acceptance. At creation time no completed run was verified; source publication is not a test PASS. The experimental crate has no committed lockfile, so the workflow resolves dependencies at run time.
