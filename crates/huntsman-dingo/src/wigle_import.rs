@@ -92,10 +92,39 @@ fn preserve_original(input: &Path, vault: &Path, bytes: &[u8], hash: &str) -> Re
     reject_symlink_components(&target)?;
     match OpenOptions::new().write(true).create_new(true).open(&target) {
         Ok(mut file) => {
-            file.write_all(bytes)?;
-            file.sync_all()?;
-            // Apply read-only permissions only to the object created by this import.
-            set_mode(&target, 0o400)?;
+            // Remove an incomplete object if writing, syncing or permission-setting fails.
+            // Do not leave a truncated hash-named object that blocks future imports.
+            let write_result = (|| -> Result<()> {
+                file.write_all(bytes)?;
+                file.sync_all()?;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    file.set_permissions(fs::Permissions::from_mode(0o400))?;
+                }
+                Ok(())
+            })();
+            if let Err(error) = write_result {
+                // Remove by path only if it still refers to the inode we created.
+                // An attacker able to replace vault entries still requires
+                // descriptor-relative operations for race-free protection.
+                let created = file.metadata();
+                let current = fs::symlink_metadata(&target);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::MetadataExt;
+                    if let (Ok(created), Ok(current)) = (&created, &current) {
+                        if created.dev() == current.dev() && created.ino() == current.ino() {
+                            let _ = fs::remove_file(&target);
+                        }
+                    }
+                }
+                #[cfg(not(unix))]
+                {
+                    let _ = (created, current);
+                }
+                return Err(error);
+            }
         }
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
             // Existing objects must not be chmodded or followed through symlinks.
