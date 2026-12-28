@@ -45,3 +45,17 @@ Deliver and maintain Huntsman-Dingo as a functional, no-root Android AArch64 Ter
 - Keep hosted CI, cross-compiled Android artefacts and on-device Termux execution as distinct evidence surfaces. Do not promote a result from one surface into acceptance of another.
 - Automation is not an active coding agent. Never claim unattended programming is operating unless a connected persistent agent has actually executed and its output is verified.
 - Never assert perpetual execution or self-modification of the underlying model. Persist improvements in repository instructions, tests and workflows that actually run.
+
+## Reusable evidence checks
+- When comparing authorised local CSV snapshots with stable IDs, use the offline
+  Rust snapshot-audit command in docs/snapshot-audit.md. Keep inputs and record-level results
+  private. Select financial mode only for applicable balance data.
+- Start with --summary for counts. Check whether inputs are replays or use
+  disjoint ID sets before interpreting gaps. For a known earlier receipt,
+  bind the next baseline using --prior-sha256. Report affected counts with
+  their eligible or comparable denominators and qualify unknown coverage.
+- For evidence claims, evaluate origin, observation date, validity period,
+  coverage and independent corroboration separately. A missing row alone
+  cannot establish a cause. Distinct hosts may share the same underlying source.
+- When a new failure is reproducible, retain a minimal domain-neutral synthetic
+  regression alongside the relevant tests. Avoid embedding live case records.

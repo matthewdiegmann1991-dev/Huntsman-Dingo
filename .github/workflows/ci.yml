@@ -46,6 +46,12 @@ jobs:
           for f in scripts/*.sh scripts/lib/*.sh; do bash -n "$f"; done
           ! grep -n 'staywatch' scripts/*.sh
 
+      - name: Portable snapshot audit regressions
+        run: |
+          python3 -B -m unittest discover -s scripts/investigations -p "test_snapshot_audit.py" -v
+          status=$(git status --porcelain --untracked-files=all)
+          [[ -z "$status" ]] || { echo "Audit tests changed the checkout" >&2; exit 1; }
+
       - name: Endurance evidence and dashboard regressions
         run: |
           bash scripts/test-endurance-log.sh
@@ -95,6 +101,17 @@ jobs:
           test "$status" = '{"name":"huntsman-dingo","version":"0.1.0","status":"ready","mode":"local-only"}'
           printf 'DOCUMENTED_CLI_STATUS_PASS\n'
           test -x target/verification/release/huntsman-dingo
+
+      - name: Compare Rust release audit reports to host reference and set oracle
+        run: |
+          export HUNTSMAN_AUDIT_BINARY="$CARGO_TARGET_DIR/release/huntsman-dingo"
+          test -x "$HUNTSMAN_AUDIT_BINARY"
+          python3 -B -m unittest discover -s scripts/investigations -p "test_snapshot_audit.py" -v
+
+      - name: Validate offline sitemap reports against independent XML and date fixtures
+        run: |
+          export HUNTSMAN_AUDIT_BINARY="$CARGO_TARGET_DIR/release/huntsman-dingo"
+          python3 -B -m unittest discover -s scripts/investigations -p "test_sitemap_audit.py" -v
 
       - name: Stage release and exercise service restart
         timeout-minutes: 3

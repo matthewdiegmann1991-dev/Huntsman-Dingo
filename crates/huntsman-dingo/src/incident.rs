@@ -602,7 +602,7 @@ struct Breach {
     other: std::collections::BTreeMap<String, serde::de::IgnoredAny>,
 }
 
-fn valid_date(s: &str) -> bool {
+pub(crate) fn valid_date(s: &str) -> bool {
     let b = s.as_bytes();
     if b.len() != 10
         || b[4] != b'-'

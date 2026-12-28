@@ -4,8 +4,11 @@ mod graph_api;
 mod incident;
 mod investigations;
 mod ip_intelligence;
+mod local_evidence;
 mod metrics;
 mod service_identity;
+mod sitemap;
+mod snapshot;
 
 use std::{
     env,
@@ -580,6 +583,8 @@ fn resolve(h: &str) -> Result<Vec<String>, String> {
 }
 fn run(a: &[String]) -> Result<(), String> {
     match a {
+        [c, args @ ..] if c == "sitemap-audit" => sitemap::command(args),
+        [c, args @ ..] if c == "snapshot-audit" => snapshot::command(args),
         [c] if c == "status" => {
             println!("{STATUS}");
             Ok(())
@@ -613,7 +618,7 @@ fn run(a: &[String]) -> Result<(), String> {
             }
             Ok(())
         }
-        _ => Err("usage: huntsman-dingo status | serve [port] | service-identity <pid> <binary> | service-lock-status <lock-dir> | resolve <hostname> | ip-inspect <ip-address> | investigation-create <title> | incident-import-hibp <case-id> | incident-import-owned <case-id> | incident-import-catalogue <case-id> | incident-import-stix <case-id> | incident-import-page <case-id> | incident-import-ecs <case-id> | incident-import-cef <case-id> | incident-import-ocsf <case-id>".into()),
+        _ => Err("usage: huntsman-dingo status | sitemap-audit <file.xml> [later.xml] --as-of <day> [--prior-sha256 <digest>] | snapshot-audit <prior.csv> <later.csv> --cutoff <day> [--id-column <name>] [--financial] [--summary] [--prior-sha256 <digest>] | serve [port] | service-identity <pid> <binary> | service-lock-status <lock-dir> | resolve <hostname> | ip-inspect <ip-address> | investigation-create <title> | incident-import-hibp <case-id> | incident-import-owned <case-id> | incident-import-catalogue <case-id> | incident-import-stix <case-id> | incident-import-page <case-id> | incident-import-ecs <case-id> | incident-import-cef <case-id> | incident-import-ocsf <case-id>".into()),
     }
 }
 fn main() -> ExitCode {
