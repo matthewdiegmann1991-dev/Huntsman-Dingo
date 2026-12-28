@@ -72,6 +72,13 @@ $HOME/.local/bin/huntsman-service start
 
 Open `http://127.0.0.1:8080/` in the Android browser. Stop it with `$HOME/.local/bin/huntsman-service stop`. For an optional full local stack, start the three managed services with `$HOME/.local/bin/huntsman-service stack start`, inspect them with `stack status`, and stop them with `stack stop`. Starting only the main dashboard is the lower-memory default; the stack runs separate processes. Staywatch is an optional external service detected on port `8765`. The separate `dingo_ui` diagnostic console defaults to `18868`.
 
+Optional local metrics are disabled by default. Starting the CLI with
+`HUNTSMAN_METRICS=1 huntsman-dingo serve` enables the aggregate Prometheus
+endpoint on the same loopback listener (`/metrics`). Use only the literal
+loopback host and configured port. Metrics contain fixed counters and latency
+buckets, not query contents or investigation identifiers. No external metrics
+service is required.
+
 Local hosting does not guarantee offline operation. `ip-inspect` is offline. `resolve` uses the system resolver. HSE Node can contact Google DNS and the requested destination during network checks. Keep its default loopback binding.
 
 ## Provenance and limitations
