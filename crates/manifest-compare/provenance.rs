@@ -406,7 +406,7 @@ fn run() -> io::Result<()> {
     } else {
         repo.join(manifest_path)
     };
-    let manifest_assessment = manifest::audit(&repo, &manifest_path, &history_output)?;
+    let manifest_assessment = manifest::audit(&repo, &manifest_path, &history_output, Some(&head))?;
 
     let generated_unix_time = SystemTime::now()
         .duration_since(UNIX_EPOCH)
