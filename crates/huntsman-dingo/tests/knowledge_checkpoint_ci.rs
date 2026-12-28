@@ -58,7 +58,7 @@ fn exact_source() -> TestResult<PathBuf> {
     let source = root.join("../../scripts/knowledge-checkpoint.rs");
     assert_eq!(
         sha256(&source)?,
-        "a641ba902226bbf8f9ed4e194e8eeb3350913716f92124c246592b99d1b6dc09"
+        "e6a20880f073d305e354220b00d77da86e25ad1ca8cf29b0bdd5ac070f1bf62f"
     );
     checked(Command::new("sqlite3").arg("--version"))?;
     Ok(source)
@@ -439,6 +439,8 @@ fn native_runner_preserves_receipts_and_rejects_bad_source_pin() -> TestResult<(
     let results = fs::read_to_string(directory.join("RESULT.tsv"))?;
     let self_test_log = fs::read_to_string(directory.join("logs/self_test.log"))?;
     assert_eq!(self_test_log.matches("TRANSITION=PASS").count(), 2);
+    let unit_log = fs::read_to_string(directory.join("logs/unit_tests.log"))?;
+    assert!(unit_log.contains("concurrent_publication_has_one_winner ... ok"));
     for gate in [
         "input_integrity",
         "unit_tests",

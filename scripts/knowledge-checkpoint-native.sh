@@ -3,7 +3,7 @@
 set -euo pipefail
 umask 077
 
-PIN=0fa231ffc260abfb3a634e61476d29b9a42464c4
+PIN=08c4025f5a209955a4b91c61d850b91464c33b2b
 BASE="https://raw.githubusercontent.com/matthewdiegmann1991-dev/Huntsman-Dingo/$PIN"
 MODE=download
 ROOT=
@@ -18,9 +18,10 @@ case "${1:-}" in
   *) echo "usage: $0 [--download | --local REPOSITORY_ROOT]" >&2; exit 2 ;;
 esac
 
-WORK="$(mktemp -d "${HUNTSMAN_ACCEPTANCE_PARENT:-$HOME}/huntsman-checkpoint-v5.XXXXXXXX")"
+WORK="$(mktemp -d "${HUNTSMAN_ACCEPTANCE_PARENT:-$HOME}/huntsman-checkpoint-v6.XXXXXXXX")"
 cd "$WORK"
-mkdir logs
+mkdir logs tmp
+export TMPDIR="$WORK/tmp"
 printf 'gate\tstatus\texit_code\telapsed_seconds\n' > RESULT.tsv
 PLATFORM=unknown
 COMPLETE=0
@@ -90,6 +91,15 @@ gate architecture uname -m
 if grep -Fxq 'host: aarch64-linux-android' logs/rust_version.log &&
    grep -Fxq 'aarch64' logs/architecture.log; then
   PLATFORM=android-aarch64
+  if [[ -x /system/bin/getprop ]]; then
+    gate android_sdk /system/bin/getprop ro.build.version.sdk
+    sdk="$(cat logs/android_sdk.log)"
+    if [[ ! "$sdk" =~ ^[0-9]+$ || "$sdk" -lt 30 ]]; then
+      printf 'android_api_30	BLOCKED	69	0
+' >> RESULT.tsv
+      exit 69
+    fi
+  fi
 else
   PLATFORM="$(uname -s)-$(uname -m)"
 fi
@@ -102,7 +112,7 @@ else
   gate fixture_download curl -fsS --location --proto '=https' --proto-redir '=https' --max-time 60 "$BASE/crates/huntsman-dingo/tests/fixtures/knowledge_checkpoint.sql" -o fixture.sql
 fi
 cat > INPUTS.sha256 <<'SHA'
-a641ba902226bbf8f9ed4e194e8eeb3350913716f92124c246592b99d1b6dc09  checkpoint.rs
+e6a20880f073d305e354220b00d77da86e25ad1ca8cf29b0bdd5ac070f1bf62f  checkpoint.rs
 486b8c0958bfb35ce49cd31534538483b2a1fcb5d30353873ae671444edce243  fixture.sql
 SHA
 gate input_integrity sha256sum -c INPUTS.sha256
