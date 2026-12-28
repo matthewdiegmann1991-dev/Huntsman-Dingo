@@ -15,7 +15,7 @@ fi
 
 [[ "$(uname -m)" == aarch64 && "$EUID" != 0 ]] || fail 'Rootless Android AArch64 required'
 [[ "${PREFIX:-}" == /data/data/com.termux/files/usr ]] || fail 'Termux prefix required'
-for x in git cargo rustc clang pkg-config curl setsid nohup ps sha256sum mktemp install cmp getprop flock; do
+for x in git cargo rustc clang pkg-config sqlite3 curl setsid nohup ps sha256sum mktemp install cmp getprop flock; do
   command -v "$x" >/dev/null || fail "Missing prerequisite: $x"
 done
 [[ -n "$(getprop ro.build.version.release)" ]] || fail 'Android runtime not detected'
