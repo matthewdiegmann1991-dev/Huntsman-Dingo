@@ -81,6 +81,25 @@ fn reject_symlink_components(path: &Path) -> Result<()> {
     }
     Ok(())
 }
+// Open the final vault component without following a symlink on Linux/Android.
+// Parent-directory replacement still requires descriptor-relative traversal.
+fn read_vault_object(path: &Path) -> Result<Vec<u8>> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        const O_NOFOLLOW: i32 = 0o400000;
+        options.custom_flags(O_NOFOLLOW);
+    }
+    let mut file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err("vault object is not a regular file".into());
+    }
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
 fn preserve_original(input: &Path, vault: &Path, bytes: &[u8], hash: &str) -> Result<PathBuf> {
     reject_symlink_components(vault)?;
     fs::create_dir_all(vault)?;
@@ -132,12 +151,12 @@ fn preserve_original(input: &Path, vault: &Path, bytes: &[u8], hash: &str) -> Re
             if !fs::symlink_metadata(&target)?.file_type().is_file() {
                 return Err("vault object is not a regular file".into());
             }
-            if sha256(&fs::read(&target)?) != hash { return Err("vault collision or modified original".into()); }
+            if sha256(&read_vault_object(&target)?) != hash { return Err("vault collision or modified original".into()); }
         }
         Err(e) => return Err(e.into()),
     }
     reject_symlink_components(&target)?;
-    if sha256(&fs::read(&target)?) != hash { return Err("vault copy failed SHA-256 verification".into()); }
+    if sha256(&read_vault_object(&target)?) != hash { return Err("vault copy failed SHA-256 verification".into()); }
     Ok(target)
 }
 fn init_db(db: &Connection) -> Result<()> {
