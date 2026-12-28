@@ -318,9 +318,6 @@ fn import_sqlite(db:&Connection,hash:&str,path:&Path)->Result<Stats>{
     if check!="ok"{return Err(format!("source SQLite quick_check failed: {check}").into());}
     let mut s=source.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")?;
     let names=s.query_map([],|r|r.get::<_,String>(0))?.collect::<std::result::Result<Vec<_>,_>>()?;drop(s);
-    // Force SQLite temporary storage to files before creating the enrichment index.
-    // TEMP tables otherwise depend on the connection build/default configuration.
-    db.pragma_update(None, "temp_store", "FILE")?;
     db.execute_batch("CREATE TEMP TABLE IF NOT EXISTS wigle_network_enrichment (bssid TEXT PRIMARY KEY, row_json TEXT NOT NULL); DELETE FROM wigle_network_enrichment;")?;
     if names.iter().any(|name| name == "network") {
         let mut network_stmt = source.prepare("SELECT * FROM network")?;
@@ -458,6 +455,9 @@ fn import_path(input:&Path,vault:&Path,db_path:&Path)->Result<Value>{
     if let Some(parent)=db_path.parent().filter(|p|!p.as_os_str().is_empty()){fs::create_dir_all(parent)?;}
     reject_symlink_components(db_path)?;
     let db=Connection::open(db_path)?;set_mode(db_path,0o600)?;init_db(&db)?;
+    // Configure file-backed temporary storage before opening the transaction.
+    // Changing temp_store inside an active transaction can invalidate temp objects.
+    db.pragma_update(None, "temp_store", "FILE")?;
     let tx=db.unchecked_transaction()?;
     tx.execute("INSERT OR IGNORE INTO source_files(source_sha256,original_path,original_name,media_type,byte_length,imported_unix,vault_path) VALUES(?1,?2,?3,?4,?5,?6,?7)",
         params![hash,input.to_string_lossy().to_string(),input.file_name().and_then(|name| name.to_str()).unwrap_or("unknown").to_string(),kind.label(),bytes.len()as i64,now_unix(),vault_path.to_string_lossy().to_string()])?;
