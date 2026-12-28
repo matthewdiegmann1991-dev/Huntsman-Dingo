@@ -26,14 +26,14 @@ impl Planner {
         self.pending.push_back(url);
         Ok(true)
     }
-    pub fn next(&mut self) -> Option<String> {
+    pub fn lease_next(&mut self) -> Option<String> {
         let url = self.pending.pop_front()?;
         self.in_flight.insert(url.clone());
         Some(url)
     }
     /// Registers a successfully parsed sitemap and queues its child sitemaps.
     /// Fails atomically if the declared document or queue limits would be exceeded.
-    /// The caller must supply the exact URL previously returned by next().
+    /// The caller must supply the exact URL previously returned by lease_next().
     pub fn complete(&mut self, parent: &str, inventory: &Inventory) -> Result<usize, Error> {
         if !self.in_flight.contains(parent) || self.visited.contains(parent) {
             return Err(Error::InvalidParent);
@@ -83,17 +83,17 @@ mod tests {
     fn deduplicates_cycles_and_sorts_children() {
         let mut p = Planner::new(3, 3);
         assert_eq!(p.seed("https://example.org/root.xml".into()), Ok(true));
-        assert_eq!(p.next().as_deref(), Some("https://example.org/root.xml"));
+        assert_eq!(p.lease_next().as_deref(), Some("https://example.org/root.xml"));
         assert_eq!(p.complete("https://example.org/root.xml",
             &inventory(&["https://example.org/b.xml","https://example.org/a.xml","https://example.org/root.xml"])), Ok(2));
-        assert_eq!(p.next().as_deref(), Some("https://example.org/a.xml"));
-        assert_eq!(p.next().as_deref(), Some("https://example.org/b.xml"));
+        assert_eq!(p.lease_next().as_deref(), Some("https://example.org/a.xml"));
+        assert_eq!(p.lease_next().as_deref(), Some("https://example.org/b.xml"));
     }
     #[test]
     fn queue_overflow_is_atomic() {
         let mut p = Planner::new(4, 2);
         assert_eq!(p.seed("https://example.org/root.xml".into()), Ok(true));
-        assert_eq!(p.next().as_deref(), Some("https://example.org/root.xml"));
+        assert_eq!(p.lease_next().as_deref(), Some("https://example.org/root.xml"));
         assert_eq!(p.complete("https://example.org/root.xml",
             &inventory(&["https://example.org/a.xml","https://example.org/b.xml"])), Err(Error::TooManyQueued));
         assert_eq!(p.queued_total(), 1);
@@ -104,11 +104,11 @@ mod tests {
         let mut p = Planner::new(2, 2);
         let parent = "https://example.org/root.xml";
         assert_eq!(p.seed(parent.into()), Ok(true));
-        assert_eq!(p.next().as_deref(), Some(parent));
+        assert_eq!(p.lease_next().as_deref(), Some(parent));
         assert_eq!(p.in_flight(), 1);
         assert_eq!(p.retry(parent), Ok(()));
         assert_eq!(p.in_flight(), 0);
-        assert_eq!(p.next().as_deref(), Some(parent));
+        assert_eq!(p.lease_next().as_deref(), Some(parent));
         assert_eq!(p.complete(parent, &inventory(&[])), Ok(0));
         assert_eq!(p.completed(), 1);
     }
@@ -125,7 +125,7 @@ mod tests {
         let mut p = Planner::new(1, 1);
         let parent = "https://example.org/root.xml";
         assert_eq!(p.seed(parent.into()), Ok(true));
-        assert_eq!(p.next().as_deref(), Some(parent));
+        assert_eq!(p.lease_next().as_deref(), Some(parent));
         assert_eq!(p.complete(parent, &inventory(&[])), Ok(0));
         assert_eq!(p.complete(parent, &inventory(&[])), Err(Error::InvalidParent));
     }
