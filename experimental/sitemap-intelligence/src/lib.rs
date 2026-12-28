@@ -1,6 +1,7 @@
 //! Offline sitemap evidence processing. No HTTP requests are made.
 //! Sitemap advertisements are observations, not proof of ownership or payments.
 pub mod correlation;
+pub mod ingest;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use url::Url;
