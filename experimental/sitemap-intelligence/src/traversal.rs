@@ -6,8 +6,7 @@ use std::collections::{BTreeSet, VecDeque};
 pub enum Error {
     TooManyDocuments,
     TooManyQueued,
-    InvalidParent,
-}
+    InvalidParent,}
 #[derive(Debug, Clone)]
 pub struct Planner {
     visited: BTreeSet<String>,
@@ -243,7 +242,11 @@ mod tests {
                         if leased.remove(&url) {
                             assert_eq!(planner.retry(&url), Ok(()), "seed={seed}");
                         } else {
-                            assert_eq!(planner.retry(&url), Err(Error::InvalidParent), "seed={seed}");
+                            assert_eq!(
+                                planner.retry(&url),
+                                Err(Error::InvalidParent),
+                                "seed={seed}"
+                            );
                         }
                     }
                 }
@@ -251,8 +254,11 @@ mod tests {
                 assert_eq!(planner.completed(), completed.len(), "seed={seed}");
                 assert!(planner.completed() <= max_documents, "seed={seed}");
                 assert!(planner.queued_total() <= capacity, "seed={seed}");
-                assert!(planner.pending() + planner.in_flight() + planner.completed()
-                    == planner.queued_total(), "accounting mismatch, seed={seed}");
+                assert!(
+                    planner.pending() + planner.in_flight() + planner.completed()
+                        == planner.queued_total(),
+                    "accounting mismatch, seed={seed}"
+                );
             }
         }
     }
