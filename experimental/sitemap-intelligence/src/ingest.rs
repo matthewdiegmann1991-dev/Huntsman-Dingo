@@ -39,6 +39,7 @@ pub fn ingest_sitemap(
             source_sha256: observation.source_sha256.clone(),
             observed_at: acquired_at.to_owned(),
             source_kind: "sitemap".to_owned(),
+            observation_sha256: Some(observation.receipt_sha256.clone()),
         },
     });
     graph.insert_batch_atomic(edges).map_err(Error::from)
@@ -54,6 +55,18 @@ mod tests {
         let mut graph = Graph::new(2);
         assert_eq!(ingest_sitemap(&mut graph, "https://example.org/sitemap.xml", &inventory, "2026-12-28T00:00:00Z"), Ok(2));
         assert_eq!(graph.len(), 2);
+        assert_eq!(ingest_sitemap(&mut graph, "https://example.org/sitemap.xml", &inventory, "2026-12-28T00:00:00Z"), Ok(0));
+    }
+    #[test]
+    fn retains_duplicate_advertisements_with_distinct_receipts() {
+        let xml = r#"<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://example.org/a</loc><lastmod>2020</lastmod></url><url><loc>https://example.org/a</loc><lastmod>2021</lastmod></url></urlset>"#;
+        let inventory = parse("https://example.org/sitemap.xml", xml.as_bytes(), &Limits::default()).expect("fixture");
+        assert_eq!(inventory.duplicate_urls, 1);
+        let mut graph = Graph::new(2);
+        assert_eq!(ingest_sitemap(&mut graph, "https://example.org/sitemap.xml", &inventory, "2026-12-28T00:00:00Z"), Ok(2));
+        let receipts: std::collections::BTreeSet<_> = graph.edges()
+            .filter_map(|edge| edge.evidence.observation_sha256.as_ref()).collect();
+        assert_eq!(receipts.len(), 2);
         assert_eq!(ingest_sitemap(&mut graph, "https://example.org/sitemap.xml", &inventory, "2026-12-28T00:00:00Z"), Ok(0));
     }
     #[test]
