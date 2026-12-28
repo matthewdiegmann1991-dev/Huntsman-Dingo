@@ -29,6 +29,10 @@ class ComparisonTests(unittest.TestCase):
                 args.append("--financial")
             if "key" in options:
                 args.extend(["--id-column", options["key"]])
+            if options.get("summary"):
+                args.append("--summary")
+            if "prior_sha256" in options:
+                args.extend(["--prior-sha256", options["prior_sha256"]])
             native = subprocess.run(args, capture_output=True, timeout=10, check=False)
         try:
             report = audit.compare(self.a, self.b, "2026-06-30", **options)
@@ -189,3 +193,55 @@ class ComparisonTests(unittest.TestCase):
         result = self.compare()
         self.assertEqual(len(result["missing_ids"]), 2000)
         self.assertEqual(result["cohorts"][0]["reappeared"], 18000)
+
+    def test_detect_replays_and_disjoint_inputs(self):
+        self.b.write_bytes(self.a.read_bytes())
+        self.assertEqual(self.compare(summary=True)["input_relation"], "identical_bytes")
+        self.b.write_text("value,id\ny,02\nx,01\nx,01\n")
+        self.assertEqual(self.compare(summary=True)["input_relation"], "equivalent_records")
+        self.b.write_text("id,value\n03,z\n")
+        result = self.compare(summary=True)
+        self.assertEqual(result["input_relation"], "disjoint_ids")
+        self.assertEqual((result["shared"], result["eligible_absent"]), (0, 2))
+        self.assertEqual(result["coverage"], "UNKNOWN")
+
+    def test_receipt_pin_binds_exact_bytes(self):
+        pin = self.compare()["sources"][0]["sha256"]
+        self.compare(prior_sha256=pin.upper())
+        self.a.write_text("id,value\n02,y\n01,x\n")
+        for digest in (pin, "0" * 63, "!" * 64):
+            with self.subTest(digest=digest), self.assertRaises(ValueError):
+                self.compare(prior_sha256=digest)
+
+    def test_financial_decreases_exclude_moves_but_include_closed_rows(self):
+        h = "id,group,currency,authorised,executed\n"
+        self.a.write_text(h + "a,R,AUD,10,10\nb,R,AUD,10,9\nc,R,AUD,10,8\nd,S,AUD,10,1\n")
+        self.b.write_text(h + "a,R,AUD,10,9.999999999999999999\nb,R,EUR,10,1\nc,S,AUD,10,0\n")
+        result = self.compare(financial=True)
+        self.assertEqual(result["review"]["executed_decrease_ids"], ["a"])
+        self.assertEqual(result["review"]["moved_ids"], ["b", "c"])
+        self.assertEqual(result["summary"]["comparable_balances"], 1)
+        self.assertEqual(result["summary"]["cohorts_all_eligible_absent"], 1)
+        self.assertEqual(result["summary"]["cohorts_with_eligible"], 2)
+        first, second = result["cohorts"]
+        self.assertEqual((first["same_cohort_reappeared"], first["reappeared"]), (0, 2))
+        self.assertTrue(second["all_eligible_absent"])
+        self.assertEqual(self.compare()["review"]["executed_decrease_ids"], [])
+
+    def test_expiry_removed_is_distinct_from_expiry_extended(self):
+        self.a.write_text("id,expiry_date\na,20240101\nb,20240505\nc,20240101\n")
+        self.b.write_text("id,expiry_date\na,\nb,20260630\nc,20240505\n")
+        result = self.compare()
+        self.assertEqual(result["review"]["expiry_removed_ids"], ["a"])
+        self.assertEqual(result["review"]["expired_to_current_window_ids"], ["b"])
+        self.assertEqual(result["retained_expired_ids"], ["c"])
+        self.assertEqual(result["summary"]["cohorts_with_eligible"], 0)
+        self.assertFalse(result["cohorts"][0]["all_eligible_absent"])
+
+    def test_summary_omits_private_fields_and_paths(self):
+        self.a.write_text("id,group,private_header\nprivate_id,private_group,private_value\n")
+        self.b.write_text("id,group,private_header\nother,private_group,changed\n")
+        counts = self.compare(summary=True)
+        self.assertEqual(counts, self.compare()["summary"])
+        for token in ("private", str(self.a), str(self.b), "sha256", "other"):
+            self.assertNotIn(token, json.dumps(counts))

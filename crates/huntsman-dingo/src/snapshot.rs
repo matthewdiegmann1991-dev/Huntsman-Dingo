@@ -242,8 +242,46 @@ struct Stats<'a> {
     total: usize,
     eligible: usize,
     reappeared: usize,
+    same_cohort_reappeared: usize,
+    all_eligible_absent: bool,
     absent: usize,
     absent_ids: Vec<&'a str>,
+}
+
+// The summary deliberately contains no source paths, user-defined headers,
+// group labels, record identifiers or values. Counts can overlap.
+#[derive(Serialize)]
+struct Summary {
+    schema: u8,
+    status: &'static str,
+    coverage: &'static str,
+    cutoff: String,
+    financial: bool,
+    input_relation: &'static str,
+    shared: usize,
+    unchanged: usize,
+    changed: usize,
+    added: usize,
+    missing: usize,
+    eligible: usize,
+    eligible_absent: usize,
+    cohorts_with_eligible: usize,
+    cohorts_all_eligible_absent: usize,
+    moved: usize,
+    retained_expired: usize,
+    expiry_removed: usize,
+    expired_to_current_window: usize,
+    comparable_balances: usize,
+    executed_decreases: usize,
+}
+
+#[derive(Default, Serialize)]
+struct Review<'a> {
+    moved_ids: Vec<&'a str>,
+    expiry_removed_ids: Vec<&'a str>,
+    expired_to_current_window_ids: Vec<&'a str>,
+    executed_decrease_ids: Vec<&'a str>,
+    comparable_balances: usize,
 }
 
 type Counts = BTreeMap<&'static str, usize>;
@@ -265,6 +303,49 @@ struct Report<'a> {
     excluded_from_prior_cohorts: BTreeMap<&'a str, &'static str>,
     retained_expired_ids: Vec<&'a str>,
     cohorts: Vec<Stats<'a>>,
+    review: Review<'a>,
+}
+
+impl Report<'_> {
+    fn summary(&self) -> Summary {
+        let [first, second] = self.sources;
+        let shared = first.unique - self.missing_ids.len();
+        let changed = self.changed_fields.len();
+        let input_relation = if first.sha256 == second.sha256 {
+            "identical_bytes"
+        } else if shared == 0 {
+            "disjoint_ids"
+        } else if changed == 0 && shared == first.unique && shared == second.unique {
+            "equivalent_records"
+        } else {
+            "overlapping_ids"
+        };
+        let active = self.cohorts.iter().filter(|c| c.eligible > 0);
+        let lost = self.cohorts.iter().filter(|c| c.all_eligible_absent);
+        Summary {
+            schema: 1,
+            status: self.status,
+            coverage: self.coverage,
+            cutoff: self.cutoff.to_owned(),
+            financial: self.financial,
+            input_relation,
+            shared,
+            unchanged: shared - changed,
+            changed,
+            added: self.added_ids.len(),
+            missing: self.missing_ids.len(),
+            eligible: self.cohorts.iter().map(|c| c.eligible).sum(),
+            eligible_absent: self.cohorts.iter().map(|c| c.absent).sum(),
+            cohorts_with_eligible: active.count(),
+            cohorts_all_eligible_absent: lost.count(),
+            moved: self.review.moved_ids.len(),
+            retained_expired: self.retained_expired_ids.len(),
+            expiry_removed: self.review.expiry_removed_ids.len(),
+            expired_to_current_window: self.review.expired_to_current_window_ids.len(),
+            comparable_balances: self.review.comparable_balances,
+            executed_decreases: self.review.executed_decrease_ids.len(),
+        }
+    }
 }
 
 fn field<'a>(fields: &[String], row: &'a [String], name: &str) -> Option<&'a str> {
@@ -309,6 +390,7 @@ fn compare<'a>(
         excluded_from_prior_cohorts: BTreeMap::new(),
         retained_expired_ids: Vec::new(),
         cohorts: Vec::new(),
+        review: Review::default(),
     };
     let mut cohorts = BTreeMap::new();
     for (id, row) in &prior.rows {
@@ -336,6 +418,30 @@ fn compare<'a>(
         stats.total += 1;
         let state = validity(fields, row, cutoff);
         *result.validity[0].entry(state).or_default() += 1;
+        // Review every matched ID before filtering eligibility. A balance may
+        // fall even after an order was previously recorded as fully executed.
+        let mut moved = false;
+        if let Some(new) = current {
+            let now = validity(fields, new, cutoff);
+            if field(fields, row, "expiry_date").is_some_and(|v| !v.is_empty())
+                && field(fields, new, "expiry_date") == Some("")
+            {
+                result.review.expiry_removed_ids.push(id);
+            }
+            if state == "expired" && now == "within_expiry" {
+                result.review.expired_to_current_window_ids.push(id);
+            }
+            moved =
+                group != field(fields, new, "group") || currency != field(fields, new, "currency");
+            if moved {
+                result.review.moved_ids.push(id);
+            } else if financial {
+                result.review.comparable_balances += 1;
+                if field(fields, new, "executed") < field(fields, row, "executed") {
+                    result.review.executed_decrease_ids.push(id);
+                }
+            }
+        }
         let settled =
             financial && field(fields, row, "authorised") <= field(fields, row, "executed");
         let reason = match state {
@@ -351,10 +457,14 @@ fn compare<'a>(
         stats.eligible += 1;
         if current.is_some() {
             stats.reappeared += 1;
+            stats.same_cohort_reappeared += usize::from(!moved);
         } else {
             stats.absent += 1;
             stats.absent_ids.push(id);
         }
+    }
+    for stats in cohorts.values_mut() {
+        stats.all_eligible_absent = stats.eligible > 0 && stats.absent == stats.eligible;
     }
     result.cohorts = cohorts.into_values().collect();
     for (id, row) in &later.rows {
@@ -376,10 +486,20 @@ fn execute(args: &[String]) -> Result<()> {
     let mut cutoff = None;
     let mut key = None;
     let mut financial = false;
+    let mut summary = false;
+    let mut prior_hash = None;
     let mut options = rest.iter();
     while let Some(flag) = options.next() {
         match flag.as_str() {
             "--financial" if !financial => financial = true,
+            "--summary" if !summary => summary = true,
+            "--prior-sha256" if prior_hash.is_none() => {
+                let hash = options.next().ok_or("missing prior digest")?;
+                if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return Err("invalid prior digest");
+                }
+                prior_hash = Some(hash.to_ascii_lowercase());
+            }
             "--cutoff" if cutoff.is_none() => {
                 cutoff = Some(day(options.next().ok_or("missing cutoff")?)?);
             }
@@ -391,10 +511,29 @@ fn execute(args: &[String]) -> Result<()> {
     }
     let cutoff = cutoff.ok_or("missing --cutoff")?;
     let before = read(first, key, financial)?;
+    if prior_hash.is_some_and(|hash| hash != before.receipt.sha256) {
+        return Err("prior snapshot digest mismatch");
+    }
     let after = read(second, Some(&before.key), financial)?;
     let report = compare(&before, &after, &cutoff, financial)?;
     let mut out = std::io::stdout().lock();
-    serde_json::to_writer(&mut out, &report).map_err(|_| "cannot write report")?;
+    let counts = report.summary();
+    if summary {
+        serde_json::to_writer(&mut out, &counts)
+    } else {
+        #[derive(Serialize)]
+        struct Detailed<'a> {
+            summary: Summary,
+            #[serde(flatten)]
+            report: Report<'a>,
+        }
+        let detail = Detailed {
+            summary: counts,
+            report,
+        };
+        serde_json::to_writer(&mut out, &detail)
+    }
+    .map_err(|_| "cannot write report")?;
     writeln!(out)
         .and_then(|_| out.flush())
         .map_err(|_| "cannot flush report")

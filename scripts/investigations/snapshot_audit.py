@@ -100,12 +100,32 @@ def validity(row, cutoff):
     return "expired" if row["expiry_date"] < cutoff else "within_expiry"
 
 
-def compare(prior, later, cutoff, key=None, financial=False):
+def compare(prior, later, cutoff, key=None, financial=False, prior_sha256=None, summary=False):
     day = calendar_day(cutoff)
     before, key, fields, first = parse(prior, key.strip().casefold() if key else None, financial)
+    if prior_sha256 is not None:
+        if not re.fullmatch(r"[a-fA-F0-9]{64}", prior_sha256):
+            raise ValueError("invalid prior digest")
+        if first["sha256"] != prior_sha256.lower():
+            raise ValueError("prior snapshot digest mismatch")
     after, _, other_fields, second = parse(later, key, financial)
     if fields != other_fields:
         raise ValueError("snapshot schemas differ")
+    shared = before.keys() & after.keys()
+    moved = {i for i in shared if any(before[i].get(k) != after[i].get(k)
+                                      for k in ("group", "currency"))}
+    comparable = shared - moved if financial else set()
+    review = {
+        "moved_ids": sorted(moved),
+        "comparable_balances": len(comparable),
+        "executed_decrease_ids": sorted(
+            i for i in comparable if after[i]["executed"] < before[i]["executed"]),
+        "expiry_removed_ids": sorted(
+            i for i in shared if before[i].get("expiry_date") and not after[i].get("expiry_date")),
+        "expired_to_current_window_ids": sorted(
+            i for i in shared if validity(before[i], day) == "expired"
+            and validity(after[i], day) == "within_expiry"),
+    }
     cohorts = {}
     changes = {}
     exclusion = {}
@@ -114,6 +134,7 @@ def compare(prior, later, cutoff, key=None, financial=False):
         cohort = (row.get("group"), row.get("currency"))
         stats = cohorts.setdefault(cohort, {"total": 0, "eligible": 0, "reappeared": 0,
                                             "absent": 0, "absent_ids": []})
+        stats.setdefault("same_cohort_reappeared", 0)
         stats["total"] += 1
         if current is not None and row != current:
             changes[identity] = sorted(k for k in fields if row[k] != current[k])
@@ -130,7 +151,19 @@ def compare(prior, later, cutoff, key=None, financial=False):
             stats["absent_ids"].append(identity)
         else:
             stats["reappeared"] += 1
-    return {
+            if identity not in moved:
+                stats["same_cohort_reappeared"] += 1
+    for stats in cohorts.values():
+        stats["all_eligible_absent"] = stats["absent"] == stats["eligible"] > 0
+    relation = "overlapping_ids"
+    if first["sha256"] == second["sha256"]:
+        relation = "identical_bytes"
+    elif before == after:
+        relation = "equivalent_records"
+    elif not shared:
+        relation = "disjoint_ids"
+    result = {
+        "review": review,
         "schema": 1, "status": "PASS", "cutoff": day.isoformat(), "id_column": key,
         "financial": financial, "sources": [first, second],
         "scope": "ID continuity in supplied snapshots only; completeness and cause unknown",
@@ -149,6 +182,26 @@ def compare(prior, later, cutoff, key=None, financial=False):
                     for (g, c), stats in sorted(cohorts.items())],
     }
 
+    counts = {
+        "schema": 1, "status": "PASS", "coverage": "UNKNOWN", "cutoff": day.isoformat(),
+        "financial": financial, "input_relation": relation, "shared": len(shared),
+        "unchanged": len(shared) - len(changes), "changed": len(changes),
+        "added": len(result["added_ids"]), "missing": len(result["missing_ids"]),
+        "eligible": len(before) - len(exclusion),
+        "eligible_absent": len(set(result["missing_ids"]) - exclusion.keys()),
+        "cohorts_with_eligible": sum(s["eligible"] > 0 for s in cohorts.values()),
+        "cohorts_all_eligible_absent": sum(s["all_eligible_absent"] for s in cohorts.values()),
+        "moved": len(moved), "retained_expired": len(result["retained_expired_ids"]),
+        "expiry_removed": len(review["expiry_removed_ids"]),
+        "expired_to_current_window": len(review["expired_to_current_window_ids"]),
+        "comparable_balances": len(comparable),
+        "executed_decreases": len(review["executed_decrease_ids"]),
+    }
+    if summary:
+        return counts
+    result["summary"] = counts
+    return result
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -156,12 +209,14 @@ def main():
     parser.add_argument("later_csv", type=Path)
     parser.add_argument("--cutoff", required=True, help="Inclusive calendar day (YYYY-MM-DD)")
     parser.add_argument("--id-column", help="Stable identifier, auto-detected if unambiguous")
+    parser.add_argument("--summary", action="store_true", help="Only print aggregate counts")
+    parser.add_argument("--prior-sha256", help="Verify an earlier snapshot receipt")
     parser.add_argument("--financial", action="store_true",
                         help="Validate money and restrict eligibility to authorised > executed")
     args = parser.parse_args()
     try:
         report = compare(args.prior_csv, args.later_csv, args.cutoff,
-                         args.id_column, args.financial)
+                         args.id_column, args.financial, args.prior_sha256, args.summary)
     except (OSError, ValueError, csv.Error) as error:
         print(json.dumps({"status": "BLOCKED", "error": str(error)}), file=sys.stderr)
         return 2
