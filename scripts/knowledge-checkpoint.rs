@@ -11,6 +11,8 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const MAX_BYTES: usize = 2 * 1024 * 1024;
 const MAX_OBJECTS: usize = 10_000;
 const MAX_GRAPH_BYTES: u64 = 64 * 1024 * 1024;
+// 10,000 legacy inventory rows of at most roughly 2.2 KiB each.
+const MAX_SQL_OUTPUT: usize = 24 * 1024 * 1024;
 const HEX: &[u8; 16] = b"0123456789abcdef";
 
 fn valid_digest(s: &str) -> bool {
@@ -65,6 +67,15 @@ fn sha256(data: &[u8]) -> Result<String> {
     Ok(digest.to_owned())
 }
 
+fn read_bounded(input: impl Read, limit: usize) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    input.take(limit as u64 + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > limit {
+        return Err("SQLite output budget exceeded".into());
+    }
+    Ok(bytes)
+}
+
 fn sql(db: &Path, statement: &str, readonly: bool) -> Result<String> {
     let mut cmd = Command::new("sqlite3");
     cmd.args(["-init", "/dev/null", "-batch", "-bail", "-noheader", "-separator", "\t"]);
@@ -80,13 +91,27 @@ fn sql(db: &Path, statement: &str, readonly: bool) -> Result<String> {
     let mut stdin = child.stdin.take().ok_or("missing SQLite stdin")?;
     let input = format!(".timeout 5000\nPRAGMA foreign_keys=ON;\nPRAGMA trusted_schema=OFF;\nPRAGMA cache_size=-2048;\n{statement}\n");
     // Statements with large BLOBs only return at most one short result.
-    stdin.write_all(input.as_bytes())?;
+    if let Err(error) = stdin.write_all(input.as_bytes()) {
+        drop(stdin);
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(error.into());
+    }
     drop(stdin);
-    let output = child.wait_with_output()?;
-    if !output.status.success() {
+    let output = match child.stdout.take().ok_or("missing SQLite stdout").and_then(|out| {
+        read_bounded(out, MAX_SQL_OUTPUT).map_err(|_| "SQLite output read failed or budget exceeded")
+    }) {
+        Ok(output) => output,
+        Err(error) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(error.into());
+        }
+    };
+    if !child.wait()?.success() {
         return Err("SQLite command failed".into());
     }
-    Ok(String::from_utf8(output.stdout)?)
+    Ok(String::from_utf8(output)?)
 }
 
 fn one(db: &Path, query: &str) -> Result<String> {
@@ -170,11 +195,23 @@ fn audit(db: &Path) -> Result<()> {
         return Err("missing generation-007 receipt".into());
     }
     let imports = count(db, "snapshot_import_receipt")?;
-    if one(db, "SELECT count(*) FROM snapshot_import_receipt WHERE length(parent_sha256)<>64 OR parent_sha256 GLOB '*[^0-9a-f]*' OR assurance<>'LOCAL_INTEGRITY_ONLY' OR inserted NOT IN (0,1);")? != "0" {
+    if one(db, "SELECT count(*) FROM snapshot_import_receipt WHERE typeof(sequence)<>'integer' OR typeof(parent_sha256)<>'text' OR length(parent_sha256)<>64 OR parent_sha256 GLOB '*[^0-9a-f]*' OR typeof(artifact_sha256)<>'text' OR length(artifact_sha256)<>64 OR artifact_sha256 GLOB '*[^0-9a-f]*' OR typeof(assurance)<>'text' OR assurance<>'LOCAL_INTEGRITY_ONLY' OR typeof(inserted)<>'integer' OR inserted NOT IN (0,1);")? != "0" {
         return Err("invalid snapshot import receipt".into());
     }
     if one(db, "SELECT count(*) FROM (SELECT artifact_sha256 FROM snapshot_import_receipt WHERE inserted=1 GROUP BY artifact_sha256 HAVING count(*)>1);")? != "0" {
         return Err("contradictory insertion history".into());
+    }
+    // A valid append-only sequence begins at 1, with no gaps or negative IDs.
+    if one(db, "SELECT CASE WHEN count(*)=0 THEN 0 WHEN min(sequence)=1 AND max(sequence)=count(*) AND count(DISTINCT sequence)=count(*) THEN 0 ELSE 1 END FROM snapshot_import_receipt;")? != "0" {
+        return Err("non-contiguous import receipt sequence".into());
+    }
+    // Every local object requires exactly one first-insertion receipt. Merely
+    // having a matching content hash or a later duplicate event is insufficient.
+    if one(db, "WITH history AS (SELECT artifact_sha256, sum(inserted) AS inserts, min(sequence) AS first_event, min(CASE WHEN inserted=1 THEN sequence END) AS first_insert FROM snapshot_import_receipt GROUP BY artifact_sha256) SELECT count(*) FROM local_artifact a LEFT JOIN history h ON h.artifact_sha256=a.sha256 WHERE h.first_event IS NULL OR h.inserts IS NULL OR h.inserts<>1 OR h.first_insert IS NULL OR h.first_insert<>h.first_event;")? != "0" {
+        return Err("missing or out-of-order first insertion receipt".into());
+    }
+    if one(db, "SELECT count(*) FROM snapshot_import_receipt r LEFT JOIN local_artifact a ON a.sha256=r.artifact_sha256 WHERE a.sha256 IS NULL;")? != "0" {
+        return Err("receipt has no local artifact".into());
     }
     println!("AUDIT=PASS snapshot_receipts={imports} legacy_objects={legacy} local_objects={local} preservation_receipts={receipts} source_authenticity=UNKNOWN");
     Ok(())
@@ -442,6 +479,12 @@ mod tests {
         assert!(copy_pinned(&source, &stage.0.join("wrong"), &"0".repeat(64)).is_err());
         fs::write(stage.0.join("source-wal"), b"test").unwrap();
         assert!(require_sealed(&source).is_err());
+    }
+    #[test]
+    fn bounded_output() {
+        assert_eq!(read_bounded(io::Cursor::new(b"abc"), 3).unwrap(), b"abc");
+        assert!(read_bounded(io::Cursor::new(b"abcd"), 3).is_err());
+        assert!(read_bounded(io::Cursor::new(b""), 0).unwrap().is_empty());
     }
     #[test]
     fn known_sha256() {

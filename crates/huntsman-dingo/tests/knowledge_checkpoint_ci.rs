@@ -58,7 +58,7 @@ fn exact_source() -> TestResult<PathBuf> {
     let source = root.join("../../scripts/knowledge-checkpoint.rs");
     assert_eq!(
         sha256(&source)?,
-        "29bf5dd5f99c021f11c714d122f4badb84f64d4eb8dec5c33c7286a960766646"
+        "be98a5b41c4bdc4e24135499fb0a31841408e8c8c5b0843f84bb4417541b2ec9"
     );
     checked(Command::new("sqlite3").arg("--version"))?;
     Ok(source)
@@ -320,5 +320,79 @@ fn enforces_artifact_bounds_and_preserves_existing_outputs() -> TestResult<()> {
     }
     assert_eq!(sha256(&parent)?, digest);
     assert_eq!(sha256(&artifact)?, artifact_digest);
+    Ok(())
+}
+
+#[test]
+fn rejects_incomplete_or_reordered_import_history() -> TestResult<()> {
+    const OBJECT: &str = "INSERT INTO local_artifact VALUES('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',3,X'616263','2000-01-01T00:00:00Z','UNKNOWN');";
+    const RECEIPT: &str = "INSERT INTO snapshot_import_receipt VALUES(1,printf('%064d',0),'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',1,'2000-01-01T00:00:00Z','LOCAL_INTEGRITY_ONLY');";
+    let scratch = Scratch::new()?;
+    let binary = build_release(&scratch, &exact_source()?)?;
+    let cases = [
+        (
+            "orphan",
+            "",
+            false,
+            "missing or out-of-order first insertion receipt",
+        ),
+        (
+            "duplicate-only",
+            "UPDATE snapshot_import_receipt SET inserted=0;",
+            true,
+            "missing or out-of-order first insertion receipt",
+        ),
+        (
+            "out-of-order",
+            "UPDATE snapshot_import_receipt SET sequence=2;
+             INSERT INTO snapshot_import_receipt SELECT 1,parent_sha256,artifact_sha256,0,recorded_utc,assurance FROM snapshot_import_receipt WHERE sequence=2;",
+            true,
+            "missing or out-of-order first insertion receipt",
+        ),
+        (
+            "gap",
+            "UPDATE snapshot_import_receipt SET sequence=2;",
+            true,
+            "non-contiguous import receipt sequence",
+        ),
+        (
+            "negative",
+            "UPDATE snapshot_import_receipt SET sequence=-1;",
+            true,
+            "non-contiguous import receipt sequence",
+        ),
+    ];
+    for (name, mutation, has_receipt, diagnostic) in cases {
+        let path = scratch.0.join(format!("{name}.sqlite"));
+        fixture(&path)?;
+        {
+            let db = rusqlite::Connection::open(&path)?;
+            db.execute_batch(OBJECT)?;
+            if has_receipt {
+                db.execute_batch(RECEIPT)?;
+            }
+            db.execute_batch(mutation)?;
+            let integrity: String = db.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
+            assert_eq!(integrity, "ok", "{name}");
+        }
+        let digest = sha256(&path)?;
+        rejected(
+            Command::new(&binary).arg("audit").arg(&path).arg(&digest),
+            diagnostic,
+        )?;
+        assert_eq!(sha256(&path)?, digest);
+    }
+    // Positive control: a first insertion followed by a duplicate is valid.
+    let good = scratch.0.join("valid-history.sqlite");
+    fixture(&good)?;
+    {
+        let db = rusqlite::Connection::open(&good)?;
+        db.execute_batch(OBJECT)?;
+        db.execute_batch(RECEIPT)?;
+        db.execute_batch("INSERT INTO snapshot_import_receipt SELECT 2,parent_sha256,artifact_sha256,0,recorded_utc,assurance FROM snapshot_import_receipt WHERE sequence=1;")?;
+    }
+    let digest = sha256(&good)?;
+    checked(Command::new(&binary).arg("audit").arg(&good).arg(&digest))?;
+    assert_eq!(sha256(&good)?, digest);
     Ok(())
 }
