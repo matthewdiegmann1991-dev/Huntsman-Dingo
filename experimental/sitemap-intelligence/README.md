@@ -74,3 +74,13 @@ No network fetches, crawling, financial attribution or claims of website ownersh
 ## Independent CI gate
 
 The repository includes `.github/workflows/sitemap-intelligence.yml` for the isolated crate. It runs `cargo fmt --all -- --check`, `cargo check --all-targets`, `cargo clippy --all-targets -- -D warnings` and `cargo test --all-targets` on GitHub-hosted Linux for relevant pushes and pull requests. The workflow is not a substitute for Android AArch64 native acceptance. At creation time no completed run was verified; source publication is not a test PASS. The experimental crate has no committed lockfile, so the workflow resolves dependencies at run time.
+
+## Sitemap index traversal planning
+
+**Evidence and significance:** The sitemap parser supports both `urlset` and `sitemapindex`, but an index can advertise further sitemap documents, including cycles, duplicates and out-of-scope hosts. A single-document parser cannot report hierarchy coverage.
+
+**Application:** `traversal::Planner` queues advertised child-sitemap URLs in deterministic order, deduplicates URLs, tracks completed documents and enforces cumulative document and queued-URL caps. It does not fetch URLs or silently claim exhaustive discovery. Three unit tests cover cycles, deterministic ordering, atomic capacity rejection and repeated completion.
+
+**Security boundary:** Callers must separately enforce host allowlists, robots policy, network timeouts, response size limits, redirect policy and the legitimacy of each collection. Advertisements are untrusted and do not imply ownership. The planner does not authenticate document bytes or prove coverage of unadvertised resources. Its `next` and `complete` API assumes sequential, correctly paired calls; concurrent collectors need a separate lease/retry model.
+
+**Acceptance:** Source committed and readback pending. CI execution, Android native tests and real-site hierarchy coverage are not established.
