@@ -4,7 +4,7 @@ This draft implements an offline, **notice-metadata-only** boundary. It is not a
 
 ## Rust contract
 
-`huntsman_dingo::credential_exposure` distinguishes caller-reported status from evidence assurance. Only fixed scope/source/kind/status enums, a canonical UTC timestamp and a SHA-256 digest of an approved notice are accepted. There are no free-text descriptions, source URLs, subject/account identifiers or secret fields. JSON rejects unknown fields. The normalizer rejects affirmative authentication claims and does not treat negative observations as proof. All normalized receipts retain `reported_unverified` assurance.
+`huntsman_dingo::credential_exposure` distinguishes caller-reported status from evidence assurance. Only fixed scope/source/kind/status enums, a canonical UTC timestamp and a SHA-256 digest of an approved notice are accepted. There are no free-text descriptions, source URLs, subject/account identifiers or secret fields. The bounded `normalize_json` entry point accepts at most 1,024 bytes, rejects unknown fields, and returns only redacted error classes. The normalizer rejects affirmative authentication claims and does not treat negative observations as proof. All normalized receipts retain `reported_unverified` assurance.
 
 The supplied digest is format-checked and canonicalised only. It must refer to approved notice/report bytes, never a password, token, leaked record, account identifier or credential dump. Source authority, consent, timestamp authenticity and digest-to-document verification are not established by this API. The correlation key contains only the typed source and notice digest, not an account or identity.
 
