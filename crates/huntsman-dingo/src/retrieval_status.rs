@@ -100,18 +100,19 @@ mod tests {
     }
 
     #[test]
-    fn inconsistent_evidence_never_supports_claims() {
+    fn inconsistent_evidence_never_supports_claims() -> Result<(), serde_json::Error> {
         for input in [
             r#"{"status":"readable","bytes_received":null,"readable_chars":4,"extraction_complete":true}"#,
             r#"{"status":"readable","bytes_received":10,"readable_chars":0,"extraction_complete":true}"#,
             r#"{"status":"readable","bytes_received":0,"readable_chars":4,"extraction_complete":true}"#,
             r#"{"status":"readable","bytes_received":10,"readable_chars":4,"extraction_complete":false}"#,
         ] {
-            let outcome: RetrievalOutcome = serde_json::from_str(input).unwrap();
+            let outcome: RetrievalOutcome = serde_json::from_str(input)?;
             assert!(!outcome.supports_content_claims());
         }
         assert!(!RetrievalOutcome::classify(Some(0), 4, true).supports_content_claims());
         assert!(RetrievalOutcome::classify(Some(10), 4, true).supports_content_claims());
+        Ok(())
     }
 
     #[test]
