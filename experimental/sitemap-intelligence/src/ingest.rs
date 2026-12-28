@@ -7,6 +7,7 @@ use url::Url;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
     InvalidSourceUrl,
+    InconsistentSourceHash,
     Graph(GraphError),
 }
 impl From<GraphError> for Error {
@@ -27,6 +28,9 @@ pub fn ingest_sitemap(
         return Err(Error::InvalidSourceUrl);
     }
     let host = source.host_str().ok_or(Error::InvalidSourceUrl)?.to_ascii_lowercase();
+    if inventory.observations.iter().any(|observation| observation.source_sha256 != inventory.source_sha256) {
+        return Err(Error::InconsistentSourceHash);
+    }
     let mut candidate = graph.clone();
     let mut added = 0usize;
     for observation in &inventory.observations {
@@ -63,6 +67,14 @@ mod tests {
         let inventory = parse("https://example.org/sitemap.xml", XML.as_bytes(), &Limits::default()).expect("fixture");
         let mut graph = Graph::new(1);
         assert_eq!(ingest_sitemap(&mut graph, "https://example.org/sitemap.xml", &inventory, "2026-12-28T00:00:00Z"), Err(Error::Graph(GraphError::CapacityExceeded)));
+        assert!(graph.is_empty());
+    }
+    #[test]
+    fn rejects_inconsistent_source_hash_atomically() {
+        let mut inventory = parse("https://example.org/sitemap.xml", XML.as_bytes(), &Limits::default()).expect("fixture");
+        inventory.observations[1].source_sha256 = "0".repeat(64);
+        let mut graph = Graph::new(2);
+        assert_eq!(ingest_sitemap(&mut graph, "https://example.org/sitemap.xml", &inventory, "2026-12-28T00:00:00Z"), Err(Error::InconsistentSourceHash));
         assert!(graph.is_empty());
     }
     #[test]
