@@ -259,13 +259,19 @@ pub mod live {
         TooLarge,
     }
     impl From<reqwest::Error> for LiveError {
-        fn from(e: reqwest::Error) -> Self { Self::Transport(e) }
+        fn from(e: reqwest::Error) -> Self {
+            Self::Transport(e)
+        }
     }
     impl From<std::io::Error> for LiveError {
-        fn from(e: std::io::Error) -> Self { Self::Io(e) }
+        fn from(e: std::io::Error) -> Self {
+            Self::Io(e)
+        }
     }
     impl From<super::Error> for LiveError {
-        fn from(e: super::Error) -> Self { Self::Parse(e) }
+        fn from(e: super::Error) -> Self {
+            Self::Parse(e)
+        }
     }
 
     pub fn allowed(url: &str) -> bool {
@@ -284,7 +290,9 @@ pub mod live {
             if let Some((key, value)) = line.split_once(':') {
                 if key.trim().eq_ignore_ascii_case("sitemap") {
                     let value = value.trim();
-                    if allowed(value) { out.insert(value.to_owned()); }
+                    if allowed(value) {
+                        out.insert(value.to_owned());
+                    }
                 }
             }
         }
@@ -292,7 +300,9 @@ pub mod live {
     }
 
     fn fetch(client: &Client, url: &str, limit: usize) -> Result<Vec<u8>, LiveError> {
-        if !allowed(url) { return Err(LiveError::InvalidScope); }
+        if !allowed(url) {
+            return Err(LiveError::InvalidScope);
+        }
         let response = client.get(url).send()?;
         if !response.status().is_success() {
             return Err(LiveError::Http(response.status().as_u16()));
@@ -302,7 +312,9 @@ pub mod live {
         }
         let mut bytes = Vec::new();
         response.take((limit as u64).saturating_add(1)).read_to_end(&mut bytes)?;
-        if bytes.len() > limit { return Err(LiveError::TooLarge); }
+        if bytes.len() > limit {
+            return Err(LiveError::TooLarge);
+        }
         Ok(bytes)
     }
 
