@@ -27,6 +27,9 @@ pub struct EvidenceRef {
     pub observed_at: String,
     /// Distinguishes independently acquired evidence streams.
     pub source_kind: String,
+    /// Distinguishes observations within the same acquired document.
+    /// None is appropriate for source-level DNS/TLS records without per-record receipts.
+    pub observation_sha256: Option<String>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Edge {
@@ -67,6 +70,7 @@ fn valid_relation(edge: &Edge) -> bool {
 }
 fn validate(edge: &Edge) -> Result<(), Error> {
     if !valid_hex(&edge.evidence.source_sha256, 64)
+        || edge.evidence.observation_sha256.as_ref().is_some_and(|v| !valid_hex(v, 64))
         || edge.evidence.observed_at.is_empty()
         || edge.evidence.observed_at.len() > 64
         || edge.evidence.source_kind.is_empty()
@@ -127,7 +131,7 @@ impl Graph {
 mod tests {
     use super::*;
     fn evidence() -> EvidenceRef {
-        EvidenceRef { source_sha256: "a".repeat(64), observed_at: "2026-12-28T10:44:29Z".into(), source_kind: "dns".into() }
+        EvidenceRef { source_sha256: "a".repeat(64), observed_at: "2026-12-28T10:44:29Z".into(), source_kind: "dns".into(), observation_sha256: None }
     }
     fn edge() -> Edge {
         Edge { from: Subject::Host("example.org".into()), relation: Relation::ResolvesTo,
@@ -183,6 +187,25 @@ mod tests {
         third.to = Subject::Ip("192.0.2.13".into());
         assert_eq!(graph.insert_batch_atomic([third]), Err(Error::CapacityExceeded));
         assert_eq!(graph.len(), 2);
+    }
+    #[test]
+    fn distinct_receipts_are_not_collapsed() {
+        let mut graph = Graph::new(2);
+        let mut first = edge();
+        first.evidence.observation_sha256 = Some("b".repeat(64));
+        let mut second = first.clone();
+        second.evidence.observation_sha256 = Some("c".repeat(64));
+        assert_eq!(graph.insert_batch_atomic([first.clone(), second]), Ok(2));
+        assert_eq!(graph.insert(first), Ok(false));
+        assert_eq!(graph.len(), 2);
+    }
+    #[test]
+    fn malformed_receipt_is_rejected() {
+        let mut graph = Graph::new(1);
+        let mut invalid = edge();
+        invalid.evidence.observation_sha256 = Some("not-a-hash".into());
+        assert_eq!(graph.insert(invalid), Err(Error::InvalidEvidence));
+        assert!(graph.is_empty());
     }
     #[test]
     fn fingerprint_is_not_a_host() {
