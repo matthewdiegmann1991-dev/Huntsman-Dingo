@@ -13,17 +13,17 @@ fail() { printf 'BLOCKED: %s\n' "$*" >&2; exit 77; }
 # Skip package operations on configured devices, including offline retries.
 prerequisites_ready() {
   local tool
-  for tool in git cargo rustc clang pkg-config curl sha256sum mktemp flock llvm-readelf make ps setsid nohup install cmp awk grep sed; do
+  for tool in git cargo rustc clang pkg-config sqlite3 curl sha256sum mktemp flock llvm-readelf make ps setsid nohup install cmp awk grep sed; do
     command -v "$tool" >/dev/null || return 1
   done
   pkg-config --exists sqlite3
 }
 if ! prerequisites_ready; then
   command -v pkg >/dev/null || fail 'Termux package manager unavailable'
-  pkg install -y git rust clang pkg-config libsqlite curl coreutils procps util-linux make llvm diffutils gawk grep sed ||
+  pkg install -y git rust clang pkg-config libsqlite sqlite curl coreutils procps util-linux make llvm diffutils gawk grep sed ||
     fail 'Unable to install Termux build prerequisites'
 fi
-for tool in git bash cargo rustc clang pkg-config curl sha256sum mktemp flock getprop llvm-readelf make ps setsid nohup install cmp awk grep sed; do
+for tool in git bash cargo rustc clang pkg-config sqlite3 curl sha256sum mktemp flock getprop llvm-readelf make ps setsid nohup install cmp awk grep sed; do
   command -v "$tool" >/dev/null || fail "Missing prerequisite: $tool"
 done
 pkg-config --exists sqlite3 || fail 'SQLite development files unavailable; install libsqlite'

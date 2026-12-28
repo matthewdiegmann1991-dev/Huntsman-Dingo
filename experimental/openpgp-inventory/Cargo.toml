@@ -1,0 +1,11 @@
+[package]
+name = "huntsman-openpgp-inventory"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Offline parser for GnuPG colon-format public-key metadata"
+
+[workspace]
+
+[lints.rust]
+unsafe_code = "forbid"

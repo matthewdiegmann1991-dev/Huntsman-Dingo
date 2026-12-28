@@ -79,6 +79,7 @@ run_prereqs() {
       case "$PREREQ_MODE" in
         ready|sqlite) return 0 ;;
         missing_cmp) [[ "$2" != cmp ]] ;;
+        missing_sqlite_cli) [[ "$2" != sqlite3 ]] ;;
         *) [[ "$2" == pkg ]] ;;
       esac
     }
@@ -99,12 +100,15 @@ grep -Fq 'Unable to install Termux build prerequisites' "$tmp/prereq.out" ||
 run_prereqs success
 [[ "$(wc -l < "$prereq_log")" -eq 1 ]] ||
   { echo 'FAIL: successful prerequisite setup not invoked exactly once'; exit 1; }
-for mode in missing_cmp sqlite; do
+for mode in missing_cmp sqlite missing_sqlite_cli; do
   : > "$prereq_log"
   run_prereqs "$mode"
   [[ "$(wc -l < "$prereq_log")" -eq 1 ]]
   grep -Eq '(^| )diffutils( |$)' "$prereq_log"
   grep -Eq '(^| )libsqlite( |$)' "$prereq_log"
+  if [[ $mode == missing_sqlite_cli ]]; then
+    grep -Eq '(^| )sqlite( |$)' "$prereq_log" || { echo 'FAIL: missing SQLite CLI not installed'; exit 1; }
+  fi
 done
 first="$(dirname "$bootstrap")/first-install-termux.sh"
 [[ "$(sed -n 's/^ *pkg install -y //p' "$bootstrap")" == "$(sed -n 's/^ *pkg install -y //p' "$first")" ]]
