@@ -273,7 +273,15 @@ fn inventory_rows(
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 if declared_removed.contains(path) {
-                    (path.to_owned(), None, "manifest_declared_removal")
+                    let classification = if head
+                        .and_then(|inventory| inventory.files.get(path))
+                        .is_some_and(|observation| observation["state"] == "present_blob")
+                    {
+                        "manifest_declared_removal_head_present"
+                    } else {
+                        "manifest_declared_removal"
+                    };
+                    (path.to_owned(), None, classification)
                 } else if lineage.deleted.contains(path) {
                     (path.to_owned(), None, "historical_deletion_observed")
                 } else if let Some(candidate) = lineage
@@ -637,6 +645,21 @@ mod tests {
             assert_eq!(rows[0]["head_observation"]["sha256"], committed);
             assert_eq!(rows[1]["head_observation"]["state"], "absent");
             assert_eq!(rows[1]["classification"], "match");
+
+            // A local deletion does not establish a committed removal.
+            std::fs::remove_file(repo.join("tracked.txt"))?;
+            std::fs::write(&manifest, serde_json::to_vec(&json!({
+                "files":[{"path":"tracked.txt","sha256":committed}],
+                "derived_workspace":{"current_file_hashes":[],"removed_lockfiles":["tracked.txt"]}
+            })).map_err(io::Error::other)?)?;
+            let report = audit(&repo, &manifest, &history, Some(&pinned))?;
+            let row = &report["original_inventory"]["entries"][0];
+            assert_eq!(
+                row["classification"],
+                "manifest_declared_removal_head_present"
+            );
+            assert_eq!(row["head_observation"]["sha256"], committed);
+            assert!(row["actual_sha256"].is_null());
             Ok(())
         })();
         let cleanup = std::fs::remove_dir_all(&root);
