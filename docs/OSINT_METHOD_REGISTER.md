@@ -54,3 +54,7 @@ Status: source excerpts retrieved; original bytes, record-level validation, code
 ## Implementation increment — bounded documentary BFS
 
 Status: IMPLEMENTED (candidate, not accepted). Historical packages 001–040 and 081–120. `crates/huntsman-dingo/src/evidence_traversal.rs` introduced in `077ba9fbd686a80dd1f8911fe863c7805cf3a56a`; library export in `9f2d73312b66581c9d3d71887193ec697f3205ce`. Standard library only; deterministic sorted adjacency, visited-node suppression, depth and node caps, conservative truncation indicator. Caller owns input graph; input graph memory and edge-processing time are not bounded by this API. Unit test covers cycles, shared references, ordering and limits. Test command: `cargo test -p huntsman-dingo evidence_traversal`. Execution UNKNOWN; native acceptance UNKNOWN; merge pending. Full existing graph overlap audit and DFS remain pending.
+
+## Implementation increment — edge inspection budget
+
+Candidate commit `711356b96d702885c3e7b6842aec2ea8d847f6fd`, source blob `8f27a4a46c0c40aa8d923acdda7f356a7b4d9613`. `breadth_first_budgeted` adds explicit edge inspection cap and measured count, including duplicate/cycle edges. Existing BFS delegates with usize::MAX for compatibility. Tests cover zero, partial and exact budgets. Input graph memory remains caller-owned; node and edge caps are not wall-clock or RSS guarantees. Exact source read-back PASS; compilation, tests, native acceptance UNKNOWN. No additional historical IDs claimed. DFS and typed provenance remain pending.
