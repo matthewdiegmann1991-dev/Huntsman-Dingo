@@ -267,8 +267,15 @@ fn insert_observation(db: &Connection, hash: &str, table: &str, index: u64, row:
     Ok(inserted)
 }
 fn insert_route(db: &Connection, hash: &str, index: u64, row: &BTreeMap<String,String>) -> Result<bool> {
-    let latitude = number(row, &["lat", "latitude"]).filter(|v| (-90.0..=90.0).contains(v));
-    let longitude = number(row, &["lon", "longitude"]).filter(|v| (-180.0..=180.0).contains(v));
+    let latitude = number(row, &["lat", "latitude"]);
+    let longitude = number(row, &["lon", "longitude"]);
+    let valid_geo = latitude.is_some_and(|v| (-90.0..=90.0).contains(&v))
+        && longitude.is_some_and(|v| (-180.0..=180.0).contains(&v));
+    let (latitude, longitude) = if valid_geo {
+        (latitude, longitude)
+    } else {
+        (None, None)
+    };
     let raw = serde_json::to_string(row)?;
     let inserted = db.execute("INSERT OR IGNORE INTO routes(source_sha256,source_record,run_id,latitude,longitude,altitude_m,accuracy_m,time_raw,wifi_visible,cell_visible,bt_visible,raw_json)
         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
@@ -475,10 +482,38 @@ fn import_xml(db:&Connection,hash:&str,bytes:&[u8],kind:Kind)->Result<Stats>{
     }Ok(st)
 }
 
+// Path equality is insufficient: distinct hard links may name the same inode.
+// This is a preflight check, not protection against concurrent path replacement.
+fn reject_database_alias(source: &Path, destination: &Path) -> Result<()> {
+    let destination_meta = match fs::symlink_metadata(destination) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+    if !destination_meta.is_file() {
+        return Err("derived database is not a regular file".into());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let source_meta = fs::metadata(source)?;
+        if source_meta.dev() == destination_meta.dev()
+            && source_meta.ino() == destination_meta.ino()
+        {
+            return Err("derived database must not alias source or vault object".into());
+        }
+    }
+    if source.canonicalize()? == destination.canonicalize()? {
+        return Err("derived database must not alias source or vault object".into());
+    }
+    Ok(())
+}
+
 fn import_path(input:&Path,vault:&Path,db_path:&Path)->Result<Value>{
     let before=fs::metadata(input)?;if !before.is_file(){return Err("input must be a regular file".into());}
     if before.len()>MAX_INPUT{return Err("input exceeds 512 MiB safety limit".into());}
-    if input.canonicalize().ok()==db_path.canonicalize().ok()&&db_path.exists(){return Err("derived database must not be the source file".into());}
+    reject_symlink_components(db_path)?;
+    reject_database_alias(input, db_path)?;
     let file=File::open(input)?;let mut bytes=Vec::with_capacity(before.len()as usize);file.take(MAX_INPUT+1).read_to_end(&mut bytes)?;
     if bytes.len()as u64!=before.len(){return Err("input size changed while reading".into());}
     let after=fs::metadata(input)?;if after.len()!=before.len()||after.modified().ok()!=before.modified().ok(){return Err("input changed during acquisition".into());}
@@ -486,6 +521,8 @@ fn import_path(input:&Path,vault:&Path,db_path:&Path)->Result<Value>{
     reject_symlink_components(db_path)?;
     if let Some(parent)=db_path.parent().filter(|p|!p.as_os_str().is_empty()){fs::create_dir_all(parent)?;}
     reject_symlink_components(db_path)?;
+    reject_database_alias(input, db_path)?;
+    reject_database_alias(&vault_path, db_path)?;
     // Never change permissions on a pre-existing database or special file.
     // An existing database may have permissions managed by its owner.
     let db_existed = match fs::symlink_metadata(db_path) {
@@ -536,16 +573,24 @@ mod tests{
     fn route_coordinates_outside_geographic_bounds_are_not_normalised() {
         let db = Connection::open_in_memory().expect("in-memory database");
         init_db(&db).expect("schema");
-        let mut row = BTreeMap::new();
-        row.insert("lat".into(), "91".into());
-        row.insert("lon".into(), "181".into());
-        assert!(insert_route(&db, "fixture", 1, &row).expect("insert route"));
-        let (lat, lon): (Option<f64>, Option<f64>) = db.query_row(
-            "SELECT latitude, longitude FROM routes WHERE source_sha256 = ?1",
-            ["fixture"],
-            |record| Ok((record.get(0)?, record.get(1)?)),
-        ).expect("stored coordinates");
-        assert_eq!((lat, lon), (None, None));
+        for (index, latitude, longitude, expected) in [
+            (1, "91", "153", (None, None)),
+            (2, "-27", "181", (None, None)),
+            (3, "-27.4", "153.0", (Some(-27.4), Some(153.0))),
+            (4, "-90", "180", (Some(-90.0), Some(180.0))),
+        ] {
+            let mut row = BTreeMap::new();
+            row.insert("lat".into(), latitude.into());
+            row.insert("lon".into(), longitude.into());
+            assert!(insert_route(&db, "fixture", index, &row).expect("insert route"));
+            let (lat, lon, raw): (Option<f64>, Option<f64>, String) = db.query_row(
+                "SELECT latitude, longitude, raw_json FROM routes WHERE source_sha256 = ?1 AND source_record = ?2",
+                params!["fixture", index as i64],
+                |record| Ok((record.get(0)?, record.get(1)?, record.get(2)?)),
+            ).expect("stored coordinates");
+            assert_eq!((lat, lon), expected);
+            assert_eq!(serde_json::from_str::<BTreeMap<String, String>>(&raw).expect("raw row"), row);
+        }
     }
     #[cfg(unix)]
     #[test]
@@ -620,6 +665,45 @@ mod tests{
         assert_eq!(route_count, 1);
         drop(derived);
         fs::remove_file(path).expect("remove source fixture");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn database_hardlinks_cannot_modify_source_or_preserved_vault_object() -> Result<()> {
+        struct Scratch(PathBuf);
+        impl Drop for Scratch {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "wigle-hardlink-{}-{nonce}",
+            std::process::id()
+        ));
+        fs::create_dir(&root)?;
+        let _scratch = Scratch(root.clone());
+        let source = root.join("source.sqlite3");
+        let database = root.join("derived.sqlite3");
+        let vault = root.join("vault");
+        {
+            let db = Connection::open(&source)?;
+            db.execute_batch("CREATE TABLE fixture(value INTEGER);")?;
+        }
+        let original = fs::read(&source)?;
+        fs::hard_link(&source, &database)?;
+        let error = import_path(&source, &vault, &database).expect_err("source alias rejected");
+        assert!(error.to_string().contains("must not alias"));
+        assert_eq!(fs::read(&source)?, original);
+        assert!(!vault.exists(), "source alias must fail before vault creation");
+        fs::remove_file(&database)?;
+        let saved = preserve_original(&source, &vault, &original, &sha256(&original))?;
+        fs::hard_link(&saved, &database)?;
+        let error = import_path(&source, &vault, &database).expect_err("vault alias rejected");
+        assert!(error.to_string().contains("must not alias"));
+        assert_eq!(fs::read(&saved)?, original);
+        assert_eq!(fs::read(&source)?, original);
+        Ok(())
     }
 
     #[test]
