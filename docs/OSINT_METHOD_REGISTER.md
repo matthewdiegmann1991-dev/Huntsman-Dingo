@@ -58,3 +58,7 @@ Status: IMPLEMENTED (candidate, not accepted). Historical packages 001–040 and
 ## Implementation increment — edge inspection budget
 
 Candidate commit `711356b96d702885c3e7b6842aec2ea8d847f6fd`, source blob `8f27a4a46c0c40aa8d923acdda7f356a7b4d9613`. `breadth_first_budgeted` adds explicit edge inspection cap and measured count, including duplicate/cycle edges. Existing BFS delegates with usize::MAX for compatibility. Tests cover zero, partial and exact budgets. Input graph memory remains caller-owned; node and edge caps are not wall-clock or RSS guarantees. Exact source read-back PASS; compilation, tests, native acceptance UNKNOWN. No additional historical IDs claimed. DFS and typed provenance remain pending.
+
+## Implementation increment — iterative budgeted DFS
+
+Candidate commit `59af0e5a1fe1bffbd1f1a81912cb2c67d05e785b`, source blob `6aa23da870a2034f6d0426190ffef13d4a7b22a3`. `depth_first_budgeted` uses an explicit stack of borrowed sorted adjacency iterators, first-visit deduplication, node/depth/edge caps and edge counts. Tests specify DFS order, cycle handling, exact and partial edge budgets, zero nodes. First-visit depth semantics can omit descendants reachable through a later shorter path; use BFS for shortest-depth coverage. Caller owns graph storage. Exact source read-back PASS; compiler/test/native acceptance UNKNOWN. Common strategy interface and provenance-aware graph semantics pending. No new historical IDs claimed.
