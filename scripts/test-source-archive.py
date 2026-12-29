@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 
 SCRIPT = pathlib.Path(__file__).with_name("archive-verified-source.py")
@@ -35,17 +36,20 @@ class ArchiveTests(unittest.TestCase):
                         "--ref", self.commit, "--output", str(self.path)],
                        check=True, capture_output=True)
 
-    def rewrite_manifest(self, edit, mode=None):
+    def rewrite_member(self, member, edit, mode=None):
         changed = self.root / "changed.zip"
         with zipfile.ZipFile(self.path) as original, zipfile.ZipFile(changed, "w") as result:
             for info in original.infolist():
                 data = original.read(info.filename)
-                if info.filename == "MANIFEST.json":
+                if info.filename == member:
                     data = edit(data)
                     if mode is not None:
                         info.external_attr = mode << 16
                 result.writestr(info, data)
         return changed
+
+    def rewrite_manifest(self, edit, mode=None):
+        return self.rewrite_member("MANIFEST.json", edit, mode)
 
     def test_valid_archive(self):
         self.assertEqual(archive.verify(self.repo, self.commit, self.path), 1)
@@ -77,6 +81,33 @@ class ArchiveTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Manifest file mode"):
             archive.verify(self.repo, self.commit, self.rewrite_manifest(
                 lambda x: x, stat.S_IFLNK | 0o777))
+
+    def test_wrong_entry_size_rejected_before_payload_read(self):
+        changed = self.rewrite_member("source/sample.txt", lambda data: data * 4096)
+        with mock.patch.object(zipfile.ZipFile, "open",
+                               side_effect=AssertionError("untrusted payload opened")):
+            with self.assertRaisesRegex(ValueError, "Archive entry size mismatch"):
+                archive.verify(self.repo, self.commit, changed)
+
+    def test_oversized_manifest_rejected_before_payload_read(self):
+        changed = self.rewrite_manifest(lambda data: data + b" " * (128 * 1024))
+        with mock.patch.object(zipfile.ZipFile, "open",
+                               side_effect=AssertionError("untrusted payload opened")):
+            with self.assertRaisesRegex(ValueError, "Manifest size exceeds bound"):
+                archive.verify(self.repo, self.commit, changed)
+
+    def test_crc_still_checked(self):
+        changed = self.root / "crc.zip"
+        with zipfile.ZipFile(self.path) as original, zipfile.ZipFile(changed, "w") as result:
+            for info in original.infolist():
+                data = original.read(info.filename)
+                info.compress_type = zipfile.ZIP_STORED
+                result.writestr(info, data)
+        payload = changed.read_bytes()
+        self.assertIn(b"synthetic source\n", payload)
+        changed.write_bytes(payload.replace(b"synthetic source\n", b"corrupted source\n", 1))
+        with self.assertRaisesRegex(ValueError, "ZIP CRC verification failed"):
+            archive.verify(self.repo, self.commit, changed)
 
     def test_verify_existing_archive_cli(self):
         result = subprocess.run([sys.executable, str(SCRIPT), "--repo", str(self.repo),
