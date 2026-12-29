@@ -112,3 +112,19 @@ Candidate command in `crates/huntsman-dingo/src/bin/corporate_registry.rs`. From
 - LEI, ISIN, CUSIP and ABN use checksums. ICA accepts the restricted 51–58 prefix range and checks the nine digits. BIC, CIK and UK company numbers receive structural checks only. UK support covers numeric, two-letter and R plus seven-digit forms. Prefix allocation and national registration remain unverified.
 - A valid identifier cannot establish current status, ownership, a payment or a corporate relationship. Preserve raw evidence alongside normalised keys. This command performs no network requests, reads no credential files and has no persistent side effects.
 - This is a standalone Cargo binary. No root-level source copy, shell installer or default CLI change is required. Roll back by reverting this addition. Hosted checks and physical Termux acceptance are recorded separately on PR #150.
+
+## Corporate relationship evidence audit
+
+Run `cargo run --locked -p huntsman-dingo --bin corporate_intel < claims.tsv` from the workspace root. The standalone Rust source also supports direct rustc testing. No remote calls or credentials are used.
+
+Supply UTF-8 tab-separated observations without a header. Each row has six fields in order.
+
+1. Subject ID and then counterparty ID, both local, case-sensitive ASCII keys of 1–128 bytes using letters, digits, colon, underscore, full stop or hyphen. Resolve aliases before import.
+2. Relation. Use `equity` from holder to investee, `parent` from child to reporting parent, `subsidiary` from filing issuer to listed subsidiary, or `bottler` from bottler to brand company.
+3. Effective date in YYYY-MM-DD.
+4. Stake in whole basis points (0–10000) for equity only. Use a dash for unknown or inapplicable. Never infer a percentage from a parent or subsidiary listing.
+5. Source document SHA-256 in hexadecimal. Keep original documents and locators locally. Only digest syntax is checked.
+
+The JSON summary groups by ordered IDs, relation and date. Within a group, each distinct stake and digest pair is one observation. Repetition is counted separately. Two or more distinct known stakes flag the group for review. Unknown and zero differ. Multiple documents do not establish independent corroboration. No relationship is certified. Process a single consistent share class and accounting basis per input.
+
+Limits are 4 MiB and 10,000 rows. Empty or malformed inputs fail without printing source data. Run `cargo test --locked -p huntsman-dingo --bin corporate_intel` for synthetic regressions. No database changes. Native Termux testing and RSS measurement remain pending.
