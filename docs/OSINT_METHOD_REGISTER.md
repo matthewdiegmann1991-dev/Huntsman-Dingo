@@ -94,3 +94,12 @@ Acceptance fixtures for existing groups only. Freeze inputs by retrieval date. L
 - **331–370, 371–410.** [Publisher disclosure](https://www.mdpi.com/2072-6643/12/12/3678) identifies Sabra support. [Crossref](https://api.crossref.org/works/10.3390/nu12123678) omitted funder and [OpenAlex](https://api.openalex.org/works/W3110437527) returned an empty funders array. Keep missing, empty, explicit negative and disclosed support distinct. Bind PMID 33260594, PMC7760696 and the DOI to one work. Record citation counts by index and observation time. Never sum cross-index counts.
 
 Test offline using bounded Rust readers, checked counters, disk-backed keys and interrupted page replay. Reject snapshot changes within a run. No mandatory third-party accounts or paid dependencies.
+
+## Offline recall audit command — implementation candidate
+
+Run `cargo run --locked -p huntsman-dingo --bin recall_audit < pages.json` from the workspace root. Supply complete openFDA enforcement JSON response objects for one query in skip order, separated by whitespace. Use local files only. The program does not contact a service or change source records. Its stdout is one JSON summary with pages, last_updated, recall_numbers, events and input_sha256. The digest covers the entire byte stream including separators. Record query, ordering and retrieval time separately.
+
+- Accept at most 4 MiB and 10,000 records. Reject gaps, overlapping offsets, duplicate recall numbers, changed dates or totals, invalid IDs, malformed input and incomplete results. A single valid zero-total page is distinct from an API error.
+- Count unique event_id strings separately from recall_number strings. Identifiers remain case-sensitive. Use the same query and sort order for every page. Metadata checks cannot detect mixed queries or changes with the same date and total. The digest is a local integrity receipt only.
+- Focused test command is `cargo test --locked -p huntsman-dingo --bin recall_audit`. Regression fixtures are synthetic. The independent offline reference grouped 26 records into three events with frequencies 20, 5 and 1. Tests include page drift, repeated rows, truncated data, invalid fields and the exact byte boundary.
+- Candidate path is `crates/huntsman-dingo/src/bin/recall_audit.rs`. No new dependency, database migration or change to the default binary. Remove the standalone binary to roll back. Native Termux execution and RSS measurement remain pending. See PR #150 for revision-specific CI evidence. No additional historical IDs claimed.
