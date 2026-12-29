@@ -16,7 +16,7 @@ use local_tools::{http_status, local_tools};
 use std::{
     env,
     io::{Read, Write},
-    net::{TcpListener, TcpStream, ToSocketAddrs},
+    net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs},
     process::ExitCode,
     time::{Duration, Instant},
 };
