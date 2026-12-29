@@ -79,6 +79,9 @@ jobs:
       - name: Native ELF header fixture regression
         run: bash scripts/test-elf-check.sh
 
+      - name: Hosted ELF extent regression
+        run: python3 -B scripts/test-android-elf.py
+
       - name: Native installed binding fixture regression
         run: bash scripts/test-install-binding.sh
 
