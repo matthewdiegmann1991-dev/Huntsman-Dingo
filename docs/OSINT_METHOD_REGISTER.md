@@ -84,3 +84,13 @@ Evidence anchors
 - https://rga.lis.virginia.gov/Published/2017/RD347/PDF
 - https://www.vsu.edu/files/docs/agriculture/agricultural-research-station/vsu-ag-research-impact-statements-2015.pdf
 - https://www.fda.gov/inspections-compliance-enforcement-and-criminal-investigations/warning-letters/sabra-dipping-company-llc-615938-09192022
+
+## 2026-12-29 — public API reconciliation cases
+
+Acceptance fixtures for existing groups only. Freeze inputs by retrieval date. Live data can change. Runtime support and device acceptance remain unverified.
+
+- **001–040, 121–160.** Page by stable snapshot and check total, duplicate IDs and missing pages before aggregation. For [openFDA](https://api.fda.gov/food/enforcement.json?search=recalling_firm:%22Sabra%20Dipping%22&limit=100) on this run, 26 distinct recall numbers grouped into events 70934 (5), 75765 (20) and 87614 (1). Cross-check row counts against event buckets. Keep warning letters in a separate namespace. Never map a failed lookup to an empty population.
+- **081–120.** [GLEIF](https://api.gleif.org/api/v1/lei-records/FJSUNZKFNQ5YPJ5OT455/direct-children) snapshot 2026-12-28 16:00 UTC returned 39 direct children. [Exhibit 21](https://www.sec.gov/Archives/edgar/data/77476/000007747626000007/pepsico202510-kexhibit21.htm) has 585 rows as of 2025-12-27. Unicode NFKD, case folding and alphanumeric retention give 31 candidate names. Registry transliterations add two Israeli SodaStream candidates. Preserve original scripts, jurisdiction, date and entity form. Never collapse Ltd and B.V. or infer absence from a different population.
+- **331–370, 371–410.** [Publisher disclosure](https://www.mdpi.com/2072-6643/12/12/3678) identifies Sabra support. [Crossref](https://api.crossref.org/works/10.3390/nu12123678) omitted funder and [OpenAlex](https://api.openalex.org/works/W3110437527) returned an empty funders array. Keep missing, empty, explicit negative and disclosed support distinct. Bind PMID 33260594, PMC7760696 and the DOI to one work. Record citation counts by index and observation time. Never sum cross-index counts.
+
+Test offline using bounded Rust readers, checked counters, disk-backed keys and interrupted page replay. Reject snapshot changes within a run. No mandatory third-party accounts or paid dependencies.
