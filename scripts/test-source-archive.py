@@ -26,7 +26,9 @@ class ArchiveTests(unittest.TestCase):
         self.repo.mkdir()
         subprocess.run(["git", "-C", str(self.repo), "init", "-q"], check=True)
         (self.repo / "sample.txt").write_text("synthetic source\n")
-        subprocess.run(["git", "-C", str(self.repo), "add", "sample.txt"], check=True)
+        (self.repo / "second.txt").write_text("independent fixture\n")
+        subprocess.run(["git", "-C", str(self.repo), "add", "sample.txt",
+                        "second.txt"], check=True)
         subprocess.run(["git", "-C", str(self.repo), "-c", "user.name=Fixture",
                         "-c", "user.email=fixture@example.invalid",
                         "commit", "-qm", "fixture"], check=True)
@@ -52,7 +54,7 @@ class ArchiveTests(unittest.TestCase):
         return self.rewrite_member("MANIFEST.json", edit, mode)
 
     def test_valid_archive(self):
-        self.assertEqual(archive.verify(self.repo, self.commit, self.path), 1)
+        self.assertEqual(archive.verify(self.repo, self.commit, self.path), 2)
 
     def test_wrong_repository_label_rejected(self):
         def change(data):
@@ -107,6 +109,53 @@ class ArchiveTests(unittest.TestCase):
         self.assertIn(b"synthetic source\n", payload)
         changed.write_bytes(payload.replace(b"synthetic source\n", b"corrupted source\n", 1))
         with self.assertRaisesRegex(ValueError, "ZIP CRC verification failed"):
+            archive.verify(self.repo, self.commit, changed)
+
+    def test_metamorphic_equivalent_representations(self):
+        # Transport details may vary without changing pinned Git contents.
+        for reverse, stored, reformat in (
+            (True, False, False),
+            (False, True, False),
+            (False, False, True),
+            (True, True, True),
+        ):
+            with self.subTest(reverse=reverse, stored=stored, reformat=reformat):
+                changed = self.root / "equivalent.zip"
+                with (zipfile.ZipFile(self.path) as original,
+                      zipfile.ZipFile(changed, "w") as result):
+                    infos = original.infolist()
+                    for info in reversed(infos) if reverse else infos:
+                        data = original.read(info)
+                        if stored:
+                            info.compress_type = zipfile.ZIP_STORED
+                        if reformat and info.filename == "MANIFEST.json":
+                            record = json.loads(data)
+                            record["files"].reverse()
+                            data = json.dumps(record, sort_keys=True,
+                                              separators=(",", ":")).encode()
+                        result.writestr(info, data)
+                self.assertEqual(archive.verify(self.repo, self.commit, changed), 2)
+
+    def test_metamorphic_same_size_content_change_rejected(self):
+        changed = self.rewrite_member("source/sample.txt",
+                                      lambda data: bytes([data[0] ^ 1]) + data[1:])
+        with self.assertRaisesRegex(ValueError, "Archive entry mismatch"):
+            archive.verify(self.repo, self.commit, changed)
+
+    def test_metamorphic_file_mode_change_rejected(self):
+        changed = self.rewrite_member("source/sample.txt", lambda data: data,
+                                      stat.S_IFREG | 0o755)
+        with self.assertRaisesRegex(ValueError, "Archive entry mode mismatch"):
+            archive.verify(self.repo, self.commit, changed)
+
+    def test_metamorphic_missing_member_rejected(self):
+        changed = self.root / "missing.zip"
+        with (zipfile.ZipFile(self.path) as original,
+              zipfile.ZipFile(changed, "w") as result):
+            for info in original.infolist():
+                if info.filename != "source/sample.txt":
+                    result.writestr(info, original.read(info))
+        with self.assertRaisesRegex(ValueError, "Archive membership mismatch"):
             archive.verify(self.repo, self.commit, changed)
 
     def test_verify_existing_archive_cli(self):
