@@ -61,7 +61,7 @@ fn audit(input: impl Read) -> Result<Summary, &'static str> {
     if data.is_empty() || data.len() > MAX_BYTES {
         return Err("empty or oversized input");
     }
-    let mut groups = BTreeMap::new();
+    let mut groups: BTreeMap<_, Group> = BTreeMap::new();
     let mut summary = Summary::default();
     for line in data.lines() {
         if summary.rows == MAX_ROWS {
@@ -78,7 +78,8 @@ fn audit(input: impl Read) -> Result<Summary, &'static str> {
         if fields.next().is_some() || !valid_id(from) || !valid_id(to) || from == to {
             return Err("invalid field count or entity ID");
         }
-        if !matches!(relation, "equity" | "parent" | "subsidiary" | "bottler") || !valid_date(date) {
+        if !matches!(relation, "equity" | "parent" | "subsidiary" | "bottler") || !valid_date(date)
+        {
             return Err("invalid relation or effective date");
         }
         if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -96,7 +97,7 @@ fn audit(input: impl Read) -> Result<Summary, &'static str> {
             _ => return Err("invalid or inapplicable stake"),
         };
         let key = (from, to, relation, date);
-        let group = groups.entry(key).or_insert_with(Group::default);
+        let group = groups.entry(key).or_default();
         summary.rows += 1;
         if !group.observations.insert((bps, hash.to_ascii_lowercase())) {
             summary.repeats += 1;
@@ -116,7 +117,10 @@ fn run() -> Result<(), &'static str> {
     writeln!(
         io::stdout().lock(),
         r#"{{"rows":{},"groups":{},"repeats":{},"conflicts":{}}}"#,
-        s.rows, s.groups, s.repeats, s.conflicts
+        s.rows,
+        s.groups,
+        s.repeats,
+        s.conflicts
     )
     .map_err(|_| "output failed")
 }
