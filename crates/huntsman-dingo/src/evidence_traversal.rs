@@ -15,20 +15,43 @@ pub fn breadth_first(
     max_nodes: usize,
     max_depth: usize,
 ) -> Traversal {
-    if max_nodes == 0 {
-        return Traversal {
-            visited: Vec::new(),
-            truncated: true,
-        };
-    }
-    let mut seen = BTreeSet::from([root]);
-    let mut queue = VecDeque::from([(root, 0usize)]);
+    breadth_first_budgeted(graph, root, max_nodes, max_depth, usize::MAX).traversal
+}
+
+/// Traversal with an explicit edge-inspection budget.
+#[derive(Debug, PartialEq, Eq)]
+pub struct BudgetedTraversal {
+    pub traversal: Traversal,
+    pub edges_examined: usize,
+}
+
+/// Breadth-first traversal that bounds both discovered nodes and inspected edges.
+/// Already discovered nodes are retained when the edge budget is exhausted.
+pub fn breadth_first_budgeted(
+    graph: &BTreeMap<usize, BTreeSet<usize>>,
+    root: usize,
+    max_nodes: usize,
+    max_depth: usize,
+    max_edges: usize,
+) -> BudgetedTraversal {
     let mut visited = Vec::new();
-    let mut truncated = false;
+    let mut edges_examined = 0;
+    let mut truncated = max_nodes == 0;
+    let mut seen = BTreeSet::new();
+    let mut queue = VecDeque::new();
+    if max_nodes > 0 {
+        seen.insert(root);
+        queue.push_back((root, 0usize));
+    }
     while let Some((node, depth)) = queue.pop_front() {
         visited.push(node);
         if let Some(neighbours) = graph.get(&node) {
             for &next in neighbours {
+                if edges_examined == max_edges {
+                    truncated = true;
+                    break;
+                }
+                edges_examined += 1;
                 if seen.contains(&next) {
                     continue;
                 }
@@ -41,12 +64,35 @@ pub fn breadth_first(
             }
         }
     }
-    Traversal { visited, truncated }
+    BudgetedTraversal {
+        traversal: Traversal { visited, truncated },
+        edges_examined,
+    }
 }
+
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn edge_budget_counts_duplicate_and_cycle_edges() {
+        let graph = BTreeMap::from([
+            (1, BTreeSet::from([1, 2, 3])),
+            (2, BTreeSet::from([1])),
+        ]);
+        let limited = breadth_first_budgeted(&graph, 1, 10, 10, 2);
+        assert_eq!(limited.edges_examined, 2);
+        assert_eq!(limited.traversal.visited, vec![1, 2]);
+        assert!(limited.traversal.truncated);
+        let full = breadth_first_budgeted(&graph, 1, 10, 10, 4);
+        assert_eq!(full.edges_examined, 4);
+        assert!(!full.traversal.truncated);
+        assert_eq!(full.traversal.visited, vec![1, 2, 3]);
+        let empty = breadth_first_budgeted(&graph, 1, 10, 10, 0);
+        assert_eq!(empty.edges_examined, 0);
+        assert!(empty.traversal.truncated);
+    }
 
     #[test]
     fn cycles_and_shared_references_are_visited_once() {
