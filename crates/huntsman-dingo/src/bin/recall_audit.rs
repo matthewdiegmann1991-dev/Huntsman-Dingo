@@ -82,7 +82,9 @@ fn audit(reader: impl Read) -> Result<Summary, &'static str> {
             let number = row.recall_number;
             let event = row.event_id;
             if !(1..=64).contains(&number.len())
-                || !number.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                || !number
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
                 || !number.bytes().any(|b| b.is_ascii_digit())
                 || !(1..=32).contains(&event.len())
                 || !event.bytes().all(|b| b.is_ascii_digit())
