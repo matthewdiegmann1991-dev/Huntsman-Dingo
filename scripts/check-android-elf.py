@@ -34,6 +34,7 @@ def verify(readelf: str, path: Path) -> int:
         raise RuntimeError(f"{path.name}: expected AArch64")
 
     program_headers = output(readelf, "-lW", path)
+    file_length = path.stat().st_size
     loads = 0
     for line in program_headers.splitlines():
         fields = line.split()
@@ -44,9 +45,19 @@ def verify(readelf: str, path: Path) -> int:
         try:
             offset = int(fields[1], 16)
             virtual_address = int(fields[2], 16)
+            file_size = int(fields[4], 16)
+            memory_size = int(fields[5], 16)
             alignment = int(fields[-1], 16)
         except ValueError as error:
             raise RuntimeError(f"{path.name}: invalid PT_LOAD number: {line}") from error
+        # ELF gABI: nonempty file-backed bytes must exist, and the
+        # memory image may be larger (zero-filled), never smaller.
+        if not 0 <= file_size <= memory_size:
+            raise RuntimeError(f"{path.name}: PT_LOAD file size exceeds memory size")
+        if offset < 0 or virtual_address < 0:
+            raise RuntimeError(f"{path.name}: invalid PT_LOAD offset/vaddr")
+        if file_size and offset + file_size > file_length:
+            raise RuntimeError(f"{path.name}: PT_LOAD file extent exceeds file length")
         if alignment < MIN_ALIGNMENT or alignment & (alignment - 1):
             raise RuntimeError(
                 f"{path.name}: PT_LOAD alignment {alignment} is not a power of two >= 16384"
