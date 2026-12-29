@@ -50,3 +50,7 @@ Evidence and refinement of existing packages (not additional counted capabilitie
 - IDs 371–410: https://www.oecd.org/en/publications/restoring-public-finances_fbcf9161-en/full-report/research-and-development_5936512a.html — corroborates general commercialisation-linked repayment mechanism, not individual liabilities.
 
 Status: source excerpts retrieved; original bytes, record-level validation, code audit and implementation pending. No new unique capability count claimed. Next query: compare public corporate reporting exception distributions by jurisdiction and legal form using matched snapshot dates and explicit denominators; validate against synthetic fixtures before any bulk ingestion.
+
+## Implementation increment — bounded documentary BFS
+
+Status: IMPLEMENTED (candidate, not accepted). Historical packages 001–040 and 081–120. `crates/huntsman-dingo/src/evidence_traversal.rs` introduced in `077ba9fbd686a80dd1f8911fe863c7805cf3a56a`; library export in `9f2d73312b66581c9d3d71887193ec697f3205ce`. Standard library only; deterministic sorted adjacency, visited-node suppression, depth and node caps, conservative truncation indicator. Caller owns input graph; input graph memory and edge-processing time are not bounded by this API. Unit test covers cycles, shared references, ordering and limits. Test command: `cargo test -p huntsman-dingo evidence_traversal`. Execution UNKNOWN; native acceptance UNKNOWN; merge pending. Full existing graph overlap audit and DFS remain pending.
