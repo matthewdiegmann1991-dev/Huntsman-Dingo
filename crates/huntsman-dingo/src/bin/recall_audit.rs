@@ -209,4 +209,31 @@ mod tests {
         bytes.push(b' ');
         assert!(audit(bytes.as_slice()).is_err());
     }
+
+    #[test]
+    fn skewed_event_counts_and_exact_input_hash() {
+        let mut data = String::from(
+            r#"{"meta":{"last_updated":"2024-03-01","results":{"skip":0,"limit":100,"total":26}},"results":["#,
+        );
+        for i in 0..26 {
+            if i > 0 {
+                data.push(',');
+            }
+            let event = match i {
+                0..=19 => 1,
+                20..=24 => 2,
+                _ => 3,
+            };
+            data.push_str(&format!(
+                r#"{{"recall_number":"R-{i}","event_id":"{event}"}}"#
+            ));
+        }
+        data.push_str("]}");
+        let summary = audit(data.as_bytes()).expect("valid synthetic page");
+        assert_eq!((summary.recall_numbers, summary.events), (26, 3));
+        assert_eq!(
+            summary.input_sha256,
+            "071aa4ca671456ca97483edef9b91ff36644e01fefa442d04827b1de37a1b08d"
+        );
+    }
 }
