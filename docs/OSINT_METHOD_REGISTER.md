@@ -33,3 +33,20 @@ For each technique record stable ID, source URL, retrieval date, evidence hash w
 ## Next implementation candidate
 
 Deterministic bounded traversal of supplied public-document references with cycle suppression, stable ordering and explicit truncation reporting. Inspect existing graph functionality first; test synthetic cycles, duplicate edges, depth and node limits. No network probing required.
+
+## Research increment 2026-12-29 — corporate relationship semantics
+
+Search queries (web search, 2026-12-29; exact retrieval time and original document hashes unavailable):
+- site:oecd.org Israel innovation policy evaluation grants patents additionality research development
+- site:gleif.org level 2 relationship reporting exceptions accounting consolidation beneficial ownership
+- site:wipo.int patent assignment ownership inventorship licensing patent register limitations
+
+Evidence and refinement of existing packages (not additional counted capabilities):
+- IDs 081–120, 291–330: https://www.gleif.org/en/lei-data/access-and-use-lei-data/level-2-data-reporting-exceptions-2-1-format — retain explicit non-consolidating, non-public and no-LEI exceptions. Accounting consolidation is not beneficial ownership. Test missing vs explicit exception semantics.
+- IDs 081–120, 331–370: https://www.gleif.org/media/pages/lei-data/access-and-use-lei-data/level-2-data-reporting-exceptions-2-1-format/027c900a85-1796633445/2026-09-30_state-transition-validation-rules_2.8.6-final.pdf — version 2.8.6 parentage validation; detect inconsistent ultimate parents, incompatible exceptions and invalid identifier states. Test synthetic cycles and contradictory chains.
+- IDs 121–160: https://www.gleif.org/en/newsroom/blog/transforming-data-into-opportunities-metric-of-the-month-level-2-understanding — October 2025 complete parent information 2,892,126 (93.13%); qualifying parent relationship records 135,451. Distinct metrics; do not equate reporting completeness with ownership coverage.
+- IDs 291–330: https://www.gleif.org/en/lei-data/gleif-golden-copy/download-the-golden-copy/ — snapshot/delta ingestion lead; bulk files not acquired.
+- IDs 371–410: https://www.wipo.int/en/web/business/assignment-licensing — assignment transfers title, licensing grants usage rights; distinguish inventorship, ownership and contractual rights. Test typed edges without inferred ownership.
+- IDs 371–410: https://www.oecd.org/en/publications/restoring-public-finances_fbcf9161-en/full-report/research-and-development_5936512a.html — corroborates general commercialisation-linked repayment mechanism, not individual liabilities.
+
+Status: source excerpts retrieved; original bytes, record-level validation, code audit and implementation pending. No new unique capability count claimed. Next query: compare public corporate reporting exception distributions by jurisdiction and legal form using matched snapshot dates and explicit denominators; validate against synthetic fixtures before any bulk ingestion.
