@@ -49,6 +49,11 @@ cat > "$base/bin/cargo" <<'SH'
 #!/bin/bash
 set -eu
 dir="$CARGO_TARGET_DIR/aarch64-linux-android/release"
+if [[ $FAULT == misleading_blocker && $1 == test ]]; then
+ printf 'BLOCKED: earlier diagnostic, not the current failure\n'
+ printf 'error: synthetic test failed\n' >&2
+ exit 101
+fi
 if [[ $1 == build ]]; then
  mkdir -p "$dir"
  for n in huntsman-dingo manifest-compare provenance-audit hse-node doctor dingo_ui xtask; do
@@ -99,7 +104,7 @@ elif [[ $* == *--ignored* ]]; then
 fi
 SH
 chmod +x "$base/bin"/*
-for spec in valid:0 no_artifact:77 ambiguous:77 wrong_source:77 outside:77 missing:2 elf:1 smoke:8 mutate:1 dirty:1 changed:1 short:1 mismatch:1 orphan:1 fail:101; do
+for spec in valid:0 no_artifact:77 ambiguous:77 wrong_source:77 outside:77 missing:2 misleading_blocker:101 elf:1 smoke:8 mutate:1 dirty:1 changed:1 short:1 mismatch:1 orphan:1 fail:101; do
  FAULT=${spec%:*}
  expected=${spec#*:}
  export FAULT
@@ -119,6 +124,10 @@ for spec in valid:0 no_artifact:77 ambiguous:77 wrong_source:77 outside:77 missi
  run=$(sed -n 's/^RUN=//p' "$base/output"|tail -1)
  [[ "$run" == "$HOME"/.local/state/huntsman-dingo/native-validation/* ]]
  (cd "$run"; sha256sum -c SHA256SUMS >/dev/null)
+ case $FAULT in
+   misleading_blocker) grep -Fxq 'result=FAIL' "$run/result.txt" || { cat "$run/result.txt"; exit 1; };;
+   missing) grep -Fxq 'result=BLOCKED' "$run/result.txt";;
+ esac
  if [[ $FAULT == valid ]]; then
    echo tamper >> "$run/runtime.log"
    if (cd "$run"; sha256sum -c SHA256SUMS >/dev/null 2>&1); then exit 1; fi

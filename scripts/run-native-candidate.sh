@@ -86,7 +86,16 @@ if ((rc == 0)) && [[ $mode == full ]]; then
 fi
 result=FAIL
 if ((rc == 0)); then result=PASS
-elif ((rc == 77)) || grep -q '^BLOCKED:' "$RUN/$last_log.log"; then result=BLOCKED
+elif ((rc == 77)); then result=BLOCKED
+elif [[ $stage == build ]]; then
+  # The canonical build checker exits 2 with a terminal BLOCKED diagnostic
+  # for unmet prerequisites. Earlier Cargo output is not a blocker receipt.
+  if ((rc == 2)) && [[ $(tail -n 1 -- "$RUN/candidate.log") == BLOCKED:* ]]; then
+    result=BLOCKED
+  fi
+elif grep -q '^BLOCKED:' "$RUN/$last_log.log"; then
+  # Preserve the separate runtime checker's existing classification contract.
+  result=BLOCKED
 fi
 printf 'mode=%s\nstage=%s\nexit=%s\nfinished=%s\nresult=%s\n' \
   "$mode" "$stage" "$rc" "$(date -Is)" "$result" > "$RUN/result.txt"
