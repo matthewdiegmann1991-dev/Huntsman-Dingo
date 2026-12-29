@@ -11,6 +11,12 @@ import subprocess
 import tempfile
 import zipfile
 
+MANIFEST_METADATA = {
+    "schema": "huntsman-source-archive-v1",
+    "repository": "matthewdiegmann1991-dev/Huntsman-Dingo",
+    "scope": "all tracked files; no Git history or untracked files",
+}
+
 MODES = {
     "100644": stat.S_IFREG | 0o644,
     "100755": stat.S_IFREG | 0o755,
@@ -58,6 +64,15 @@ def write_entry(z, name, content, mode):
     z.writestr(info, content, compresslevel=6)
 
 
+def unique_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"Duplicate JSON key: {key}")
+        result[key] = value
+    return result
+
+
 def verify(repo, commit, archive):
     expected = {}
     for path, mode, oid in entries(repo, commit):
@@ -76,7 +91,14 @@ def verify(repo, commit, archive):
             raise ValueError("Archive membership mismatch")
         if z.testzip() is not None:
             raise ValueError("ZIP CRC verification failed")
-        manifest = json.loads(z.read("MANIFEST.json"))
+        info = z.getinfo("MANIFEST.json")
+        if info.create_system != 3 or info.external_attr >> 16 != MODES["100644"]:
+            raise ValueError("Manifest file mode mismatch")
+        manifest = json.loads(z.read(info), object_pairs_hook=unique_json_object)
+        if not isinstance(manifest, dict) or any(
+            manifest.get(k) != v for k, v in MANIFEST_METADATA.items()
+        ):
+            raise ValueError("Manifest metadata mismatch")
         if manifest["commit"] != commit:
             raise ValueError("Archive revision mismatch")
         records = manifest["files"]
@@ -97,16 +119,33 @@ def verify(repo, commit, archive):
     return len(expected)
 
 
+def print_receipt(output, commit, count):
+    checksum = hashlib.sha256()
+    with output.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            checksum.update(chunk)
+    print(f"ARCHIVE={output}\nCOMMIT={commit}\nFILES={count}"
+          f"\nSHA256={checksum.hexdigest()}\nVERIFICATION=PASS")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=pathlib.Path,
                         default=pathlib.Path(__file__).resolve().parent.parent)
     parser.add_argument("--ref", default="HEAD")
-    parser.add_argument("--output", type=pathlib.Path)
+    operation = parser.add_mutually_exclusive_group()
+    operation.add_argument("--output", type=pathlib.Path)
+    operation.add_argument("--verify", type=pathlib.Path,
+                           help="Verify an existing ZIP against the selected local Git commit")
     args = parser.parse_args()
     repo = args.repo.resolve()
-    commit = git(repo, "rev-parse", "--verify",
+    commit = git(repo, "rev-parse", "--verify", "--end-of-options",
                  f"{args.ref}^{{commit}}").decode().strip()
+    if args.verify is not None:
+        existing = args.verify.absolute()
+        count = verify(repo, commit, existing)
+        print_receipt(existing, commit, count)
+        return
     output = args.output or pathlib.Path.cwd() / f"HUNTSMAN-DINGO-{commit}.zip"
     output = output.absolute()
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -126,10 +165,8 @@ def main():
                                "sha256": digest(data), "git_mode": mode,
                                "git_blob": oid})
             manifest = {
-                "schema": "huntsman-source-archive-v1",
-                "repository": "matthewdiegmann1991-dev/Huntsman-Dingo",
+                **MANIFEST_METADATA,
                 "commit": commit,
-                "scope": "all tracked files; no Git history or untracked files",
                 "created_utc": datetime.datetime.now(
                     datetime.timezone.utc).isoformat(),
                 "files": ledger,
@@ -142,12 +179,7 @@ def main():
         os.link(temporary, output)
     finally:
         temporary.unlink(missing_ok=True)
-    checksum = hashlib.sha256()
-    with output.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            checksum.update(chunk)
-    print(f"ARCHIVE={output}\nCOMMIT={commit}\nFILES={count}"
-          f"\nSHA256={checksum.hexdigest()}\nVERIFICATION=PASS")
+    print_receipt(output, commit, count)
 
 
 if __name__ == "__main__":
