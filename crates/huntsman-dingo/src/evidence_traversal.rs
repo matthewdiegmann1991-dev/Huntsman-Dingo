@@ -70,7 +70,6 @@ pub fn breadth_first_budgeted(
     }
 }
 
-
 /// Depth-first traversal of supplied references with explicit resource budgets.
 /// A node is expanded only on its first visit; depth limits apply to that path.
 pub fn depth_first_budgeted(
@@ -128,10 +127,7 @@ mod tests {
 
     #[test]
     fn depth_first_order_and_limits() {
-        let graph = BTreeMap::from([
-            (1, BTreeSet::from([2, 3])),
-            (2, BTreeSet::from([1, 4])),
-        ]);
+        let graph = BTreeMap::from([(1, BTreeSet::from([2, 3])), (2, BTreeSet::from([1, 4]))]);
         let full = depth_first_budgeted(&graph, 1, 4, 2, 4);
         assert_eq!(full.traversal.visited, vec![1, 2, 4, 3]);
         assert_eq!(full.edges_examined, 4);
@@ -140,15 +136,17 @@ mod tests {
         assert_eq!(partial.traversal.visited, vec![1, 2]);
         assert!(partial.traversal.truncated);
         assert_eq!(partial.edges_examined, 2);
-        assert!(depth_first_budgeted(&graph, 1, 0, 2, 4).traversal.visited.is_empty());
+        assert!(
+            depth_first_budgeted(&graph, 1, 0, 2, 4)
+                .traversal
+                .visited
+                .is_empty()
+        );
     }
 
     #[test]
     fn edge_budget_counts_duplicate_and_cycle_edges() {
-        let graph = BTreeMap::from([
-            (1, BTreeSet::from([1, 2, 3])),
-            (2, BTreeSet::from([1])),
-        ]);
+        let graph = BTreeMap::from([(1, BTreeSet::from([1, 2, 3])), (2, BTreeSet::from([1]))]);
         let limited = breadth_first_budgeted(&graph, 1, 10, 10, 2);
         assert_eq!(limited.edges_examined, 2);
         assert_eq!(limited.traversal.visited, vec![1, 2]);
