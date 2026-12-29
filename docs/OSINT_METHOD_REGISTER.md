@@ -103,3 +103,12 @@ Run `cargo run --locked -p huntsman-dingo --bin recall_audit < pages.json` from 
 - Count unique event_id strings separately from recall_number strings. Identifiers remain case-sensitive. Use the same query and sort order for every page. Metadata checks cannot detect mixed queries or changes with the same date and total. The digest is a local integrity receipt only.
 - Focused test command is `cargo test --locked -p huntsman-dingo --bin recall_audit`. Regression fixtures are synthetic. The independent offline reference grouped 26 records into three events with frequencies 20, 5 and 1. Tests include page drift, repeated rows, truncated data, invalid fields and the exact byte boundary.
 - Candidate path is `crates/huntsman-dingo/src/bin/recall_audit.rs`. No new dependency, database migration or change to the default binary. Remove the standalone binary to roll back. Native Termux execution and RSS measurement remain pending. See PR #150 for revision-specific CI evidence. No additional historical IDs claimed.
+
+## Offline corporate identifier checks
+
+Candidate command in `crates/huntsman-dingo/src/bin/corporate_registry.rs`. From the workspace root run `cargo run --locked -p huntsman-dingo --bin corporate_registry -- cik CIK77476`. Expect canonical CIK `0000077476`. Use `cargo test --locked -p huntsman-dingo --bin corporate_registry` for isolated regression tests.
+
+- Provide one scheme and one identifier. Quote grouped numbers. Inputs are capped at 128 bytes per argument. Output contains the canonical value, scheme and validation method. Invalid input exits unsuccessfully without echoing it.
+- LEI, ISIN, CUSIP and ABN use checksums. ICA accepts the restricted 51–58 prefix range and checks the nine digits. BIC, CIK and UK company numbers receive structural checks only. UK support covers numeric, two-letter and R plus seven-digit forms. Prefix allocation and national registration remain unverified.
+- A valid identifier cannot establish current status, ownership, a payment or a corporate relationship. Preserve raw evidence alongside normalised keys. This command performs no network requests, reads no credential files and has no persistent side effects.
+- This is a standalone Cargo binary. No root-level source copy, shell installer or default CLI change is required. Roll back by reverting this addition. Hosted checks and physical Termux acceptance are recorded separately on PR #150.
