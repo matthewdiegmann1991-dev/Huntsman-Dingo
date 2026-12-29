@@ -73,6 +73,15 @@ def unique_json_object(pairs):
     return result
 
 
+def read_checked_member(archive, info):
+    try:
+        # ZipFile.read validates CRC at end of member; avoid a redundant
+        # decompression pass through every source file.
+        return archive.read(info)
+    except zipfile.BadZipFile as exc:
+        raise ValueError("ZIP CRC verification failed") from exc
+
+
 def verify(repo, commit, archive):
     expected = {}
     for path, mode, oid in entries(repo, commit):
@@ -89,12 +98,25 @@ def verify(repo, commit, archive):
             set(expected) | {"MANIFEST.json"}
         ):
             raise ValueError("Archive membership mismatch")
-        if z.testzip() is not None:
-            raise ValueError("ZIP CRC verification failed")
+        # Preflight all member sizes against trusted Git bytes before opening
+        # any compressed payload. Bound the manifest relative to the expected
+        # ledger, allowing canonical indentation and modest metadata overhead.
+        for name, (record, mode) in expected.items():
+            info = z.getinfo(name)
+            if info.file_size != record["bytes"]:
+                raise ValueError(f"Archive entry size mismatch: {name}")
+            if info.create_system != 3 or info.external_attr >> 16 != mode:
+                raise ValueError(f"Archive entry mode mismatch: {name}")
         info = z.getinfo("MANIFEST.json")
         if info.create_system != 3 or info.external_attr >> 16 != MODES["100644"]:
             raise ValueError("Manifest file mode mismatch")
-        manifest = json.loads(z.read(info), object_pairs_hook=unique_json_object)
+        ledger_size = len(json.dumps(
+            [record for record, _ in expected.values()], indent=2
+        ).encode("utf-8"))
+        if info.file_size > 64 * 1024 + 2 * ledger_size:
+            raise ValueError("Manifest size exceeds bound")
+        manifest = json.loads(read_checked_member(z, info),
+                              object_pairs_hook=unique_json_object)
         if not isinstance(manifest, dict) or any(
             manifest.get(k) != v for k, v in MANIFEST_METADATA.items()
         ):
@@ -107,7 +129,7 @@ def verify(repo, commit, archive):
             raise ValueError("Manifest membership mismatch")
         for name, (record, mode) in expected.items():
             info = z.getinfo(name)
-            data = z.read(name)
+            data = read_checked_member(z, info)
             if (
                 by_name[name] != record
                 or info.create_system != 3
