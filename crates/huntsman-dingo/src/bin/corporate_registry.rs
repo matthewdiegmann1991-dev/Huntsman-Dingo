@@ -61,7 +61,7 @@ fn luhn(s: &[u8]) -> bool {
             push(n / 10);
         }
     }
-    sum % 10 == 0
+    sum.is_multiple_of(10)
 }
 
 fn cusip(s: &[u8]) -> bool {
@@ -79,7 +79,7 @@ fn cusip(s: &[u8]) -> bool {
         };
         sum += digit_sum(if i % 2 == 0 { n } else { 2 * n });
     }
-    sum % 10 == 0
+    sum.is_multiple_of(10)
 }
 
 fn abn(s: &[u8]) -> bool {
@@ -88,7 +88,7 @@ fn abn(s: &[u8]) -> bool {
         return false;
     }
     let sum: u32 = s.iter().zip(WEIGHTS).map(|(&b, w)| value(b) * w).sum();
-    (sum - WEIGHTS[0]) % 89 == 0
+    (sum - WEIGHTS[0]).is_multiple_of(89)
 }
 
 fn validate(kind: &str, input: &str) -> Option<Identifier> {
@@ -126,9 +126,7 @@ fn validate(kind: &str, input: &str) -> Option<Identifier> {
             "luhn"
         }
         "cusip" if cusip(s) => "cusip",
-        "ica" if s.len() == 9 && s[0] == b'5' && (b'1'..=b'8').contains(&s[1]) && luhn(s) => {
-            "luhn"
-        }
+        "ica" if s.len() == 9 && s[0] == b'5' && (b'1'..=b'8').contains(&s[1]) && luhn(s) => "luhn",
         "abn" if abn(s) => "mod89",
         "bic" if matches!(s.len(), 8 | 11) && letters(&s[..6]) && alnum(&s[6..]) => "format",
         "cik" => {
@@ -174,7 +172,9 @@ fn main() -> ExitCode {
     if run().is_some() {
         ExitCode::SUCCESS
     } else {
-        eprintln!("corporate_registry: expected a valid lei|isin|cusip|ica|abn|bic|cik|uk and value");
+        eprintln!(
+            "corporate_registry: expected a valid lei|isin|cusip|ica|abn|bic|cik|uk and value"
+        );
         ExitCode::FAILURE
     }
 }
