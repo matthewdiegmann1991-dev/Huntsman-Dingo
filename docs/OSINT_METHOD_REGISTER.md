@@ -62,3 +62,25 @@ Candidate commit `711356b96d702885c3e7b6842aec2ea8d847f6fd`, source blob `8f27a4
 ## Implementation increment — iterative budgeted DFS
 
 Candidate commit `59af0e5a1fe1bffbd1f1a81912cb2c67d05e785b`, source blob `6aa23da870a2034f6d0426190ffef13d4a7b22a3`. `depth_first_budgeted` uses an explicit stack of borrowed sorted adjacency iterators, first-visit deduplication, node/depth/edge caps and edge counts. Tests specify DFS order, cycle handling, exact and partial edge budgets, zero nodes. First-visit depth semantics can omit descendants reachable through a later shorter path; use BFS for shortest-depth coverage. Caller owns graph storage. Exact source read-back PASS; compiler/test/native acceptance UNKNOWN. Common strategy interface and provenance-aware graph semantics pending. No new historical IDs claimed.
+
+## 2026-12-29 — Sabra and Obela public accounting fixtures
+
+These are acceptance cases within existing groups. No new historical IDs or runtime support claimed. Direct inspection of the candidate traversal module confirmed budgeted BFS and DFS. Repository search returned zero hits even for the evidence control, so broader implementation coverage remains unknown.
+
+- **081–120 and 121–160.** Model one project with multiple instruments. Index by jurisdiction, programme, project ID, effective date and report vintage. For Virginia 2013-70181, COF reports USD 350,000 and 250 jobs, VIP reports USD 500,000 and 140 jobs. Both target 140 jobs and USD 86m. Preserve both observations and flag their difference. Reject a 390-job sum, a last-write overwrite and a duplicate VIP payout on reimport. A FY2016 milestone row lacks a stable ID in the extracted table. Keep that match provisional.
+- **121–160 and 331–370.** Store exclusions with each denominator. Block an all-approvals success rate from VIP alone. Some failed, unpaid approvals are omitted. Store verification rules by programme and date. Repeated VEDP reports share a source family.
+- **331–370 and 371–410.** Compare amounts by party, component, currency, scale, tax basis and event date using checked integer units. Seller USD 240.8m including loan assignment plus USD 3m equals USD 243.8m. Buyer Sabra-only USD 241m is rounding-compatible. Keep buyer USD 122m remeasurement separate from seller NIS 406m less NIS 50m. Reject adding the loan again.
+- **081–120.** A reported 2014 end to a chickpea partnership coexists with processing research described in a 2015 publication. Preserve the conflict by topic and observation date. A later grant cannot prove a renewed commercial relationship. FDA 615938 links a warning and close-out, with neither establishing current status.
+
+Local acceptance pending. Stream records into bounded batches with disk-backed keys, retain original row locators, test shuffled imports and rollback, then measure RSS on rootless AArch64 Termux. No mandatory network or paid service.
+
+Evidence anchors
+
+- https://www.vedp.org/sites/default/files/2019-02/COF%20Post%20Performance%20Period%20Report%2012-31-18%20for%20Website%201-31-19.pdf
+- https://www.vedp.org/sites/default/files/2025-10/VIP%20Performance%20Report%2006-30-2025%20for%20Website.pdf
+- https://rga.lis.virginia.gov/Published/2016/RD475/PDF
+- https://ir.strauss-group.com/wp-content/uploads/2024/08/Reporting-Package-FY-2024-ENG.pdf
+- https://www.sec.gov/Archives/edgar/data/77476/000007747625000007/pep-20241228.htm
+- https://rga.lis.virginia.gov/Published/2017/RD347/PDF
+- https://www.vsu.edu/files/docs/agriculture/agricultural-research-station/vsu-ag-research-impact-statements-2015.pdf
+- https://www.fda.gov/inspections-compliance-enforcement-and-criminal-investigations/warning-letters/sabra-dipping-company-llc-615938-09192022
