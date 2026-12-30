@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import json
 import pathlib
+import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -65,16 +66,47 @@ if inventory.exists():
                 if not (ROOT / item).is_file():
                     error(f"missing referenced {field}: {item}")
 
+def unique_object(pairs):
+    record = {}
+    for key, value in pairs:
+        if key in record:
+            raise ValueError(f"duplicate JSON key: {key}")
+        record[key] = value
+    return record
+
+
+def validate_build_record(record, index: int) -> None:
+    if not isinstance(record, dict):
+        error(f"build record must be an object: line {index}")
+        return
+    required = ("git_sha", "command", "exit_code", "status")
+    missing = [field for field in required if field not in record]
+    if missing:
+        error(f"build record missing {', '.join(missing)}: line {index}")
+        return
+    sha = record["git_sha"]
+    if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}", sha):
+        error(f"invalid full commit SHA: line {index}")
+    for field in ("command", "status"):
+        if not isinstance(record[field], str) or not record[field].strip():
+            error(f"invalid {field}: line {index}")
+    code = record["exit_code"]
+    if code is not None and type(code) is not int:
+        error(f"exit code must be integer or null: line {index}")
+    if record["status"] in ("PASS", "PASS_REPORTED") and (
+        type(code) is not int or code != 0
+    ):
+        error(f"pass status requires integer exit code zero: line {index}")
+
+
 results = BASE / "BUILD-RESULTS.jsonl"
 if results.exists():
     for index, line in enumerate(results.read_text(encoding="utf-8").splitlines(), 1):
         if line.strip():
             try:
-                record = json.loads(line)
-                for field in ("git_sha", "command", "exit_code", "status"):
-                    if field not in record:
-                        error(f"build record missing {field}: line {index}")
-            except json.JSONDecodeError as exc:
+                record = json.loads(line, object_pairs_hook=unique_object)
+                validate_build_record(record, index)
+            except ValueError as exc:
                 error(f"invalid JSONL line {index}: {exc}")
 
 if ERRORS:
