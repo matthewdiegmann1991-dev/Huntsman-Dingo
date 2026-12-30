@@ -176,6 +176,7 @@ For an already cached native build candidate, Cargo's standard
 `CARGO_NET_OFFLINE=true` can be supplied explicitly; missing dependencies
 then block the gate rather than triggering downloads.
 
+Full and standalone endurance acceptance require `jq`; build-only verification does not.
 The original build-only mode still accepts a commit ID without `--full`.
 For standalone endurance use `bash scripts/verify-endurance.sh "$EXPECTED_SHA"`.
 The Linux release gate runs `cargo run --locked -p xtask -- gate full`, then

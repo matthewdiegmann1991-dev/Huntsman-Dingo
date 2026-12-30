@@ -104,6 +104,30 @@ elif [[ $* == *--ignored* ]]; then
 fi
 SH
 chmod +x "$base/bin"/*
+# An absent full-runtime prerequisite must stop before any Cargo invocation.
+# A restricted PATH is used rather than assuming the host has no jq.
+mkdir "$base/no-jq"
+for tool in bash git sha256sum mktemp flock tail date dirname mkdir cmp curl setsid nohup ps awk stat install sed grep tee head chmod rm cat mv realpath cp cut tr sort env wc basename readlink touch sleep; do
+  ln -s "$(command -v "$tool")" "$base/no-jq/$tool"
+done
+export FAULT=valid
+if PATH="$base/bin:$base/no-jq" bash -c 'command -v jq >/dev/null'; then
+  echo 'Fixture PATH unexpectedly contains jq' >&2; exit 1
+fi
+rc=0
+PATH="$base/bin:$base/no-jq" bash scripts/run-native-candidate.sh --full "$sha" >"$base/no-jq.log" 2>&1 || rc=$?
+echo "SYNTHETIC case=missing_jq exit=$rc expected=77"
+[[ $rc == 77 ]] && grep -Fxq 'BLOCKED: Missing jq' "$base/no-jq.log" &&
+  ! grep -q ' RUN cargo ' "$base/no-jq.log" && [[ ! -e "$HOME/.local/state/huntsman-dingo/native-validation" ]] || { tail -20 "$base/no-jq.log"; exit 1; }
+rc=0
+PATH="$base/bin:$base/no-jq" bash scripts/run-native-candidate.sh "$sha" >"$base/no-jq-build.log" 2>&1 || rc=$?
+echo "SYNTHETIC case=build_without_jq exit=$rc expected=0"
+[[ $rc == 0 ]] && grep -Fxq 'result=PASS' "$base/no-jq-build.log" || { tail -20 "$base/no-jq-build.log"; exit 1; }
+rc=0
+PATH="$base/bin:$base/no-jq" bash scripts/verify-endurance.sh "$sha" >"$base/no-jq-endurance.log" 2>&1 || rc=$?
+echo "SYNTHETIC case=standalone_without_jq exit=$rc expected=77"
+[[ $rc == 77 ]] && grep -Fxq 'BLOCKED: Missing prerequisite: jq' "$base/no-jq-endurance.log" &&
+  grep -Fxq 'RESULT=BLOCKED' "$base/no-jq-endurance.log" || { tail -20 "$base/no-jq-endurance.log"; exit 1; }
 for spec in valid:0 no_artifact:77 ambiguous:77 wrong_source:77 outside:77 missing:2 misleading_blocker:101 elf:1 smoke:8 mutate:1 dirty:1 changed:1 short:1 mismatch:1 orphan:1 fail:101; do
  FAULT=${spec%:*}
  expected=${spec#*:}
