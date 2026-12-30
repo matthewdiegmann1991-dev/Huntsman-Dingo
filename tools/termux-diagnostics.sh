@@ -7,11 +7,11 @@ umask 077
 
 endpoint="${1:-http://127.0.0.1:18865}"
 case "$endpoint" in
-  http://127.0.0.1:*|http://localhost:*|http://\[::1\]:*) ;;
+  http://127.0.0.1:*) ;;
   *) printf 'FAIL endpoint must be loopback HTTP\n' >&2; exit 2 ;;
 esac
-# Reject userinfo, fragments, queries, extra paths and shell metacharacters.
-if [[ ! "$endpoint" =~ ^http://(127[.]0[.]0[.]1|localhost|\[::1\]):[0-9]{1,5}$ ]]; then
+# Match the Rust HTTP Host contract: numeric IPv4 loopback only.\n# Reject userinfo, fragments, queries, extra paths and shell metacharacters.
+if [[ ! "$endpoint" =~ ^http://127[.]0[.]0[.]1:[0-9]{1,5}$ ]]; then
   printf 'FAIL invalid endpoint syntax\n' >&2
   exit 2
 fi
