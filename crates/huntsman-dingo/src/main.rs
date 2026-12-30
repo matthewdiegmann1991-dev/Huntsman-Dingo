@@ -572,7 +572,7 @@ fn handle(mut s: TcpStream, port: u16) -> std::io::Result<()> {
             let mut fields = query.split('&');
             let first = fields.next().unwrap_or("");
             let value = first.strip_prefix("ip=");
-            if fields.next().is_some() || value.is_none() || first.len() > 48 {
+            if fields.next().is_some() || value.is_none() || first.len() > 60 {
                 send(
                     &mut s,
                     "400 Bad Request",
@@ -581,7 +581,10 @@ fn handle(mut s: TcpStream, port: u16) -> std::io::Result<()> {
                 )
             } else {
                 let started = Instant::now();
-                let result = ip_intelligence::inspect(value.unwrap_or(""));
+                // The mobile UI encodes colons. Decode only those, once.
+                let raw = value.unwrap_or("");
+                let address = raw.replace("%3A", ":").replace("%3a", ":");
+                let result = ip_intelligence::inspect(&address);
                 metrics::record_module(result.is_ok(), started.elapsed());
                 match result {
                     Ok(body) => send(&mut s, "200 OK", "application/json", &body),
@@ -928,6 +931,13 @@ mod tests {
 
         for (query, expected) in [
             ("ip=192.0.2.1", "200 OK"),
+            ("ip=::1", "200 OK"),
+            ("ip=%3A%3a1", "200 OK"),
+            ("ip=%3A%3Affff%3A192.0.2.1", "200 OK"),
+            ("ip=ffff%3Affff%3Affff%3Affff%3Affff%3Affff%3A255.255.255.255", "200 OK"),
+            ("ip=%253A%253A1", "400 Bad Request"),
+            ("ip=%3A%3A1%26extra=1", "400 Bad Request"),
+            ("ip=%3A%3", "400 Bad Request"),
             ("ip=example.com", "400 Bad Request"),
             ("ip=127.0.0.1&extra=1", "400 Bad Request"),
             ("ip=", "400 Bad Request"),
