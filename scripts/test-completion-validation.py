@@ -124,6 +124,48 @@ class CompletionReceiptTests(unittest.TestCase):
     def test_noncanonical_status(self):
         self.row(1, status="PASS ", exit_code=1)
 
+    def feature(self, **changes):
+        data = json.loads(self.inventory.read_text())
+        data["features"][0].update(changes)
+        self.inventory.write_text(json.dumps(data))
+
+    def outside_file(self):
+        outside = tempfile.TemporaryDirectory()
+        self.addCleanup(outside.cleanup)
+        path = pathlib.Path(outside.name) / "synthetic.txt"
+        path.write_text("test-only evidence")
+        return path
+
+    def test_absolute_source_reference(self):
+        self.feature(source_files=[str(self.outside_file())])
+        self.row(1)
+
+    def test_parent_source_reference(self):
+        outside = self.outside_file()
+        self.feature(source_files=[f"../{outside.parent.name}/{outside.name}"])
+        self.row(1)
+
+    def test_symlink_source_reference(self):
+        root = pathlib.Path(self.temp.name)
+        (root / "outside-link").symlink_to(self.outside_file())
+        self.feature(test_files=["outside-link"])
+        self.row(1)
+
+    def test_nonarray_verified_evidence(self):
+        self.feature(verification_status="VERIFIED", evidence="synthetic", evidence_sha="a" * 40)
+        self.row(1)
+
+    def test_blank_verified_evidence(self):
+        self.feature(verification_status="VERIFIED", evidence=["  "], evidence_sha="a" * 40)
+        self.row(1)
+
+    def test_valid_internal_reference(self):
+        root = pathlib.Path(self.temp.name)
+        (root / "fixture.txt").write_text("test-only evidence")
+        self.feature(source_files=["fixture.txt"], verification_status="VERIFIED",
+                     evidence=["fixture.txt"], evidence_sha="a" * 40)
+        self.row(0)
+
 
 if __name__ == "__main__":
     unittest.main()
