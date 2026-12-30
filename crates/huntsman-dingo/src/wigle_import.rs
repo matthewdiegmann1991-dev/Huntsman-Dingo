@@ -166,6 +166,15 @@ fn init_db(db: &Connection) -> Result<()> {
 fn field<'a>(row: &'a BTreeMap<String,String>, names: &[&str]) -> Option<&'a str> {
     names.iter().find_map(|n| row.get(&n.to_ascii_lowercase()).map(String::as_str)).filter(|s| !s.is_empty())
 }
+fn coordinate_pair(lat: Option<f64>, lon: Option<f64>) -> (Option<f64>, Option<f64>) {
+    match (lat, lon) {
+        (Some(y), Some(x)) if (-90.0..=90.0).contains(&y) && (-180.0..=180.0).contains(&x) => {
+            (Some(y), Some(x))
+        }
+        _ => (None, None),
+    }
+}
+
 fn number(row: &BTreeMap<String,String>, names: &[&str]) -> Option<f64> {
     field(row,names)?.trim().parse::<f64>().ok().filter(|n| n.is_finite())
 }
@@ -241,7 +250,7 @@ fn insert_observation(db: &Connection, hash: &str, table: &str, index: u64, row:
     let inserted = insert_raw(db,hash,table,index,&raw)?;
     let lat = number(row,&["currentlatitude","latitude","lat"]);
     let lon = number(row,&["currentlongitude","longitude","lon","lng"]);
-    let valid_geo = lat.is_some_and(|v| (-90.0..=90.0).contains(&v)) && lon.is_some_and(|v| (-180.0..=180.0).contains(&v));
+    let (lat, lon) = coordinate_pair(lat, lon);
     let first = field(row,&["firstseen","first_seen","timestamp","time","datetime","observed_at","lasttime"]);
     let accuracy_m = number(row,&["accuracymeters","accuracy_m"]).or_else(|| if table == "location" { number(row,&["accuracy"]) } else { None });
     let key = format!("{table}:{index}");
@@ -256,8 +265,8 @@ fn insert_observation(db: &Connection, hash: &str, table: &str, index: u64, row:
             raw_address.and_then(normalize_bssid),
             field(row,&["ssid","networkname"]),field(row,&["authmode","auth_mode","capabilities","security"]),
             first,utc_candidate(first),field(row,&["channel"]),number(row,&["frequency","frequency_mhz","freq"]),
-            number(row,&["rssi","level","signal","signalstrength"]),kind,scope,if valid_geo {lat} else {None},
-            if valid_geo {lon} else {None},number(row,&["altitudemeters","altitude","ele"]),
+            number(row,&["rssi","level","signal","signalstrength"]),kind,scope,lat,
+            lon,number(row,&["altitudemeters","altitude","ele"]),
             accuracy_m,number(row,&["hdop"]),field(row,&["rcois"]),
             field(row,&["mfgrid","manufacturerid","manufacturer_id"]),field(row,&["type","recordtype"]),raw])?;
     if let Some(fingerprint) = observation_fingerprint(row, table) {
@@ -309,12 +318,11 @@ fn insert_route(db: &Connection, hash: &str, index: u64, row: &BTreeMap<String,S
     // Preserve the original record while refusing invalid normalized coordinates.
     let latitude = number(row, &["lat", "latitude"]);
     let longitude = number(row, &["lon", "longitude"]);
-    let valid_geo = latitude.is_some_and(|v| (-90.0..=90.0).contains(&v))
-        && longitude.is_some_and(|v| (-180.0..=180.0).contains(&v));
+    let (latitude, longitude) = coordinate_pair(latitude, longitude);
     let inserted = db.execute("INSERT OR IGNORE INTO routes(source_sha256,source_record,run_id,latitude,longitude,altitude_m,accuracy_m,time_raw,wifi_visible,cell_visible,bt_visible,raw_json)
         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
-        params![hash,index as i64,field(row,&["run_id","runid"]),if valid_geo { latitude } else { None },
-            if valid_geo { longitude } else { None },number(row,&["altitude","altitudemeters"]),
+        params![hash,index as i64,field(row,&["run_id","runid"]),latitude,
+            longitude,number(row,&["altitude","altitudemeters"]),
             number(row,&["accuracy","accuracymeters"]),field(row,&["time","timestamp"]),
             field(row,&["wifi_visible","wifivisible"]),field(row,&["cell_visible","cellvisible"]),
             field(row,&["bt_visible","btvisible"]),raw])? > 0;
@@ -510,18 +518,36 @@ mod tests{
     }
     #[test]fn malformed_csv_rejected(){assert!(csv_records(b"a,b\n\"open,x").is_err());assert!(csv_records(b"a,b\nx\"y,z").is_err());}
     #[test]
-    fn invalid_route_coordinates_are_not_normalised() {
+    fn routes_and_observations_preserve_raw_rows_and_validate_pairs() {
         let db = Connection::open_in_memory().expect("in-memory database");
-        db.execute_batch("CREATE TABLE routes(source_sha256 TEXT, source_record INTEGER, run_id TEXT, latitude REAL, longitude REAL, altitude_m REAL, accuracy_m REAL, time_raw TEXT, wifi_visible TEXT, cell_visible TEXT, bt_visible TEXT, raw_json TEXT, UNIQUE(source_sha256, source_record));").expect("route schema");
-        for (index, lat, lon, expected) in [(1, "91", "153", false), (2, "-27", "181", false), (3, "-27.4", "153.0", true)] {
+        init_db(&db).expect("schema");
+        for (index, lat, lon, expected) in [
+            (1, "91", "153", (None, None)),
+            (2, "-27", "181", (None, None)),
+            (3, "-27.4", "153.0", (Some(-27.4), Some(153.0))),
+            (4, "-90", "-180", (Some(-90.0), Some(-180.0))),
+            (5, "90", "180", (Some(90.0), Some(180.0))),
+            (6, "-90.001", "0", (None, None)),
+            (7, "0", "-180.001", (None, None)),
+            (8, "NaN", "1", (None, None)),
+            (9, "1", "inf", (None, None)),
+            (10, "", "1", (None, None)),
+            (11, "0", "0", (Some(0.0), Some(0.0))),
+        ] {
             let mut row = BTreeMap::new();
             row.insert("lat".into(), lat.into());
             row.insert("lon".into(), lon.into());
             assert!(insert_route(&db, "fixture", index, &row).expect("insert route"));
-            let (stored_lat, stored_lon): (Option<f64>, Option<f64>) = db.query_row("SELECT latitude, longitude FROM routes WHERE source_record=?1", [index as i64], |r| Ok((r.get(0)?, r.get(1)?))).expect("read route");
-            assert_eq!(stored_lat.is_some() && stored_lon.is_some(), expected);
-            let raw: String = db.query_row("SELECT raw_json FROM routes WHERE source_record=?1", [index as i64], |r| r.get(0)).expect("raw preserved");
-            assert!(raw.contains(lat) && raw.contains(lon));
+            insert_observation(&db, "fixture", "csv", index, &row).expect("insert observation");
+            for table in ["routes", "observations"] {
+                let sql = format!("SELECT latitude, longitude, raw_json FROM {table} WHERE source_record=?1");
+                let (lat, lon, raw): (Option<f64>, Option<f64>, String) = db
+                    .query_row(&sql, [index as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                    .expect("stored row");
+                assert_eq!((lat, lon), expected, "{table} row {index}");
+                let original: BTreeMap<String, String> = serde_json::from_str(&raw).expect("raw row");
+                assert_eq!(original, row);
+            }
         }
     }
     #[test]fn invalid_coordinates_not_normalised(){let mut m=BTreeMap::new();m.insert("latitude".into(),"91".into());assert!(!number(&m,&["latitude"]).is_some_and(|v|(-90.0..=90.0).contains(&v)));}
