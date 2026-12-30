@@ -30,7 +30,7 @@ run_expect 0 http://127.0.0.1:18865
 grep -q '^http_status=PASS$' "$tmp/output"
 grep -q 'http://127.0.0.1:18865/api/status' "$tmp/curl-args"
 grep -q -- '--noproxy \*' "$tmp/curl-args"
-for endpoint in 'http://example.com:18865' 'https://127.0.0.1:18865' 'http://127.0.0.1:0' 'http://127.0.0.1:65536' 'http://127.0.0.1:18865/path' 'http://127.0.0.1:18865?token=x' 'http://127.0.0.1:18865@evil.test'; do
+for endpoint in 'http://localhost:18865' 'http://[::1]:18865' 'http://example.com:18865' 'https://127.0.0.1:18865' 'http://127.0.0.1:0' 'http://127.0.0.1:65536' 'http://127.0.0.1:18865/path' 'http://127.0.0.1:18865?token=x' 'http://127.0.0.1:18865@evil.test'; do
   rm -f "$tmp/curl-args"
   run_expect 2 "$endpoint"
   if [[ -e "$tmp/curl-args" ]]; then
