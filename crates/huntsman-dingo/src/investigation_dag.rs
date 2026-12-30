@@ -84,7 +84,7 @@ pub fn compile(tasks: &[Task], max_tasks: usize, budget: u64) -> Result<Plan, Pl
             if total_cost > budget {
                 return Err(PlanError::BudgetExceeded);
             }
-            done.insert(id.as_str());
+            done.insert(id.clone());
         }
         batches.push(ready);
     }
