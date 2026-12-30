@@ -84,6 +84,20 @@ for filename, headers in CSV_HEADERS.items():
             if row.get("parity_status") in ("PARITY", "EXCEEDS") and not row.get("evidence_sha"):
                 error(f"parity without evidence: {filename}:{line}")
 
+def repository_file(value) -> bool:
+    """Require a relative reference whose resolved file remains in this checkout."""
+    if not isinstance(value, str) or not value.strip():
+        return False
+    relative = pathlib.Path(value)
+    if relative.is_absolute() or ".." in relative.parts:
+        return False
+    try:
+        resolved = (ROOT / relative).resolve(strict=True)
+        return resolved.is_relative_to(ROOT) and resolved.is_file()
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
 def validate_inventory(path: pathlib.Path) -> None:
     try:
         data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_object)
@@ -112,8 +126,14 @@ def validate_inventory(path: pathlib.Path) -> None:
         evidence_sha = feature.get("evidence_sha", "")
         if evidence_sha and not full_sha(evidence_sha):
             error(f"invalid feature evidence SHA: {feature_id}")
+        evidence = feature.get("evidence", [])
+        valid_evidence = isinstance(evidence, list) and all(
+            isinstance(reference, str) and reference.strip() for reference in evidence
+        )
+        if not valid_evidence:
+            error(f"invalid feature evidence references: {feature_id}")
         if feature.get("verification_status") == "VERIFIED" and (
-            not feature.get("evidence") or not full_sha(evidence_sha)
+            not valid_evidence or not evidence or not full_sha(evidence_sha)
         ):
             error(f"feature verified without valid evidence reference: {feature_id}")
         for field in ("source_files", "test_files"):
@@ -122,8 +142,8 @@ def validate_inventory(path: pathlib.Path) -> None:
                 error(f"invalid referenced {field}: {feature_id}")
                 continue
             for item in items:
-                if not isinstance(item, str) or not (ROOT / item).is_file():
-                    error(f"missing referenced {field}: {item}")
+                if not repository_file(item):
+                    error(f"invalid or missing repository {field}: {feature_id}")
 
 
 inventory = BASE / "FEATURE-INVENTORY.json"
