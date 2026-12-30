@@ -35,14 +35,13 @@ pub fn assess(claims: &[Claim<'_>]) -> Result<Vec<Assessment>, &'static str> {
     if claims.len() > MAX_CLAIMS {
         return Err("too many claims");
     }
-    let mut groups: BTreeMap<(&str, &str), BTreeMap<&str, BTreeMap<&str, bool>>> =
-        BTreeMap::new();
+    type Origins<'a> = BTreeMap<&'a str, bool>;
+    type Values<'a> = BTreeMap<&'a str, Origins<'a>>;
+    let mut groups: BTreeMap<(&str, &str), Values<'_>> = BTreeMap::new();
     for claim in claims {
-        if [
-            claim.subject, claim.predicate, claim.value, claim.origin,
-        ]
-        .iter()
-        .any(|field| field.is_empty() || field.len() > MAX_FIELD_BYTES)
+        if [claim.subject, claim.predicate, claim.value, claim.origin]
+            .iter()
+            .any(|field| field.is_empty() || field.len() > MAX_FIELD_BYTES)
         {
             return Err("invalid claim field");
         }
@@ -128,13 +127,20 @@ mod tests {
         ])
         .expect("bounded input");
         assert_eq!(result.len(), 2);
-        assert!(result.iter().all(|item| item.conflicts && item.status == "CONFLICTED"));
+        assert!(
+            result
+                .iter()
+                .all(|item| item.conflicts && item.status == "CONFLICTED")
+        );
     }
 
     #[test]
     fn unverified_sources_do_not_become_verified() {
-        let result = assess(&[claim("100", "mirror-a", false), claim("100", "mirror-b", false)])
-            .expect("bounded input");
+        let result = assess(&[
+            claim("100", "mirror-a", false),
+            claim("100", "mirror-b", false),
+        ])
+        .expect("bounded input");
         assert_eq!(result[0].status, "UNVERIFIED");
     }
 
