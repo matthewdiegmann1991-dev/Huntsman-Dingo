@@ -4,9 +4,22 @@
 set -eu
 umask 077
 
-if [ "$(uname -m)" != "aarch64" ]; then
-    printf 'BLOCKED: expected Android AArch64; got %s\n' "$(uname -m)"
-    exit 2
+set -o pipefail
+unset PYTHONOPTIMIZE
+WIGLE_TEST_MODE=native
+case "$#:${1-}" in
+    0:) ;;
+    1:--host) WIGLE_TEST_MODE=host ;;
+    *) printf 'Usage: bash %s [--host]\n' "$0" >&2; exit 2 ;;
+esac
+export WIGLE_TEST_MODE
+if [ "$WIGLE_TEST_MODE" = native ]; then
+    if [ "$(uname -m)" != aarch64 ] || [ ! -x /system/bin/getprop ] ||
+        [ -z "$(/system/bin/getprop ro.build.version.sdk)" ] ||
+        ! rustc -vV | grep -qx 'host: aarch64-linux-android'; then
+        echo 'BLOCKED: native Android AArch64 required. Use --host for separate host validation.' >&2
+        exit 2
+    fi
 fi
 if [ ! -f Cargo.toml ] || [ ! -d crates/huntsman-dingo ]; then
     printf 'BLOCKED: run this script from the Huntsman-Dingo repository root\n'
@@ -19,9 +32,15 @@ tmp="$(mktemp -d "$HOME/wigle-smoke.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT INT TERM
 mkdir -m 700 "$tmp/fixtures" "$tmp/vault"
 
-printf 'Building native importer for %s...\n' "$(uname -m)"
-cargo build --locked --release -p huntsman-dingo --bin wigle-import
-bin="$PWD/target/release/wigle-import"
+bin=$(cargo build --locked --release -p huntsman-dingo --bin wigle-import --message-format=json-render-diagnostics |
+    python3 -c '
+import json, sys
+paths = [entry["executable"] for entry in map(json.loads, sys.stdin)
+         if entry.get("reason") == "compiler-artifact"
+         and entry["target"]["name"] == "wigle-import" and entry.get("executable")]
+if len(paths) != 1:
+    sys.exit("Expected one wigle-import executable from Cargo")
+print(paths[0])')
 test -x "$bin"
 
 cat > "$tmp/fixtures/sample.csv" <<'CSV'
@@ -126,9 +145,11 @@ assert gpx_fields == (-27.4, 153.0, 22.0, "2026-12-26T01:02:03Z", 0.8, None), gp
 before = json.loads((root / "counts-before.json").read_text())
 after = {t: db.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in before}
 assert after == before, (before, after)
+import os, platform
 print(json.dumps({
     "status": "PASS",
-    "architecture": "aarch64",
+    "architecture": platform.machine(),
+    "validation_mode": os.environ["WIGLE_TEST_MODE"],
     "formats": ["SQLite", "CSV", "KML", "GPX"],
     "source_files": 4,
     "sqlite_integrity": "ok",

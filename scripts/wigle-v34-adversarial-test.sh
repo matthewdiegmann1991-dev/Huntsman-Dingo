@@ -7,18 +7,38 @@ umask 077
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-test "$(uname -m)" = "aarch64" || {
-  printf 'BLOCKED: native Android AArch64 required; got %s\n' "$(uname -m)" >&2
-  exit 2
-}
+set -o pipefail
+unset PYTHONOPTIMIZE
+WIGLE_TEST_MODE=native
+case "$#:${1-}" in
+    0:) ;;
+    1:--host) WIGLE_TEST_MODE=host ;;
+    *) printf 'Usage: bash %s [--host]\n' "$0" >&2; exit 2 ;;
+esac
+export WIGLE_TEST_MODE
+if [ "$WIGLE_TEST_MODE" = native ]; then
+    if [ "$(uname -m)" != aarch64 ] || [ ! -x /system/bin/getprop ] ||
+        [ -z "$(/system/bin/getprop ro.build.version.sdk)" ] ||
+        ! rustc -vV | grep -qx 'host: aarch64-linux-android'; then
+        echo 'BLOCKED: native Android AArch64 required. Use --host for separate host validation.' >&2
+        exit 2
+    fi
+fi
 command -v cargo >/dev/null 2>&1 || { echo 'BLOCKED: cargo unavailable' >&2; exit 2; }
 command -v python3 >/dev/null 2>&1 || { echo 'BLOCKED: python3 unavailable' >&2; exit 2; }
 
-cargo build --locked --release -p huntsman-dingo --bin wigle-import
-BIN="$ROOT/target/release/wigle-import"
-test -x "$BIN"
+bin=$(cargo build --locked --release -p huntsman-dingo --bin wigle-import --message-format=json-render-diagnostics |
+    python3 -c '
+import json, sys
+paths = [entry["executable"] for entry in map(json.loads, sys.stdin)
+         if entry.get("reason") == "compiler-artifact"
+         and entry["target"]["name"] == "wigle-import" and entry.get("executable")]
+if len(paths) != 1:
+    sys.exit("Expected one wigle-import executable from Cargo")
+print(paths[0])')
+test -x "$bin"
 
-python3 - "$BIN" <<'PY'
+python3 - "$bin" <<'PY'
 import csv
 import hashlib
 import json
@@ -99,9 +119,11 @@ with tempfile.TemporaryDirectory(prefix="wigle-v34-adversarial-") as td:
         assert len(objects) == 1, f"vault object missing/ambiguous: {name}"
         assert hashlib.sha256(objects[0].read_bytes()).hexdigest() == digest, f"vault hash mismatch: {name}"
 
+    import os, platform
     print(json.dumps({
         "status": "PASS",
-        "architecture": "aarch64",
+        "architecture": platform.machine(),
+        "validation_mode": os.environ["WIGLE_TEST_MODE"],
         "synthetic_exports": len(records),
         "ble_records_preserved": ble_count,
         "all_observations_preserved": observation_count,

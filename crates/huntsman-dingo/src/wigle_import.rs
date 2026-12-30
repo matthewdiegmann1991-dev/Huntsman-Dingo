@@ -8,7 +8,7 @@ use std::{
     error::Error,
     ffi::OsString,
     fs::{self, File, OpenOptions},
-    io::{Read, Write},
+    io::Read,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -25,9 +25,6 @@ impl Kind {
 }
 #[derive(Default)]
 struct Stats { rows: u64, inserted: u64, tables: u64, routes: u64 }
-struct CsvDocument { headers: Vec<String>, rows: Vec<Vec<String>>, metadata: BTreeMap<String,String> }
-struct SqliteTableData { columns: Vec<String>, rows: Vec<BTreeMap<String,String>> }
-
 pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
     let args: Vec<OsString> = args.collect();
     if args.len() < 5 { return Err("usage: wigle-import INPUT --vault PRIVATE_DIR --db DERIVED.sqlite3".into()); }
@@ -45,7 +42,11 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
 }
 
 fn sha256(bytes: &[u8]) -> String {
-    digest(&SHA256, bytes).as_ref().iter().map(|b| format!("{b:02x}")).collect()
+    digest_hex(digest(&SHA256, bytes))
+}
+
+fn digest_hex(value: ring::digest::Digest) -> String {
+    value.as_ref().iter().map(|b| format!("{b:02x}")).collect()
 }
 #[cfg(unix)]
 fn set_mode(path: &Path, mode: u32) -> Result<()> {
@@ -67,21 +68,88 @@ fn detect(path: &Path, bytes: &[u8]) -> Result<Kind> {
         _ => Err("unsupported input: expected SQLite signature or .csv/.kml/.gpx extension".into()),
     }
 }
+#[cfg(unix)]
+fn check_vault_handle(path: &Path, file: &File, directory: bool) -> Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let entry = fs::symlink_metadata(path)?;
+    let opened = file.metadata()?;
+    if (entry.dev(), entry.ino()) != (opened.dev(), opened.ino())
+        || (directory && !opened.is_dir())
+        || (!directory && (!opened.is_file() || opened.nlink() != 1))
+    {
+        return Err("vault destination is linked, replaced or has an invalid type".into());
+    }
+    Ok(())
+}
+
+fn stream_hash(reader: impl Read, length: u64) -> Result<String> {
+    let mut context = ring::digest::Context::new(&SHA256);
+    let mut buffer = [0; 16 * 1024];
+    let mut limited = reader.take(length + 1);
+    loop {
+        let count = limited.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        context.update(&buffer[..count]);
+    }
+    if limited.limit() != 1 {
+        return Err("unexpected evidence length".into());
+    }
+    Ok(digest_hex(context.finish()))
+}
+
+#[cfg(test)]
 fn preserve_original(input: &Path, vault: &Path, bytes: &[u8], hash: &str) -> Result<PathBuf> {
+    preserve_reader(input, vault, bytes, bytes.len() as u64, hash)
+}
+
+fn preserve_reader(input: &Path, vault: &Path, reader: impl Read, length: u64, hash: &str) -> Result<PathBuf> {
+    #[cfg(unix)]
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+
     fs::create_dir_all(vault)?;
-    set_mode(vault, 0o700)?;
+    if !fs::symlink_metadata(vault)?.is_dir() {
+        return Err("vault must be a directory, not a symbolic link".into());
+    }
+    #[cfg(unix)]
+    let directory = File::open(vault)?;
+    #[cfg(unix)]
+    {
+        check_vault_handle(vault, &directory, true)?;
+        directory.set_permissions(fs::Permissions::from_mode(0o700))?;
+    }
     let ext = input.extension().and_then(|s| s.to_str())
         .filter(|s| !s.is_empty() && s.len() <= 12 && s.bytes().all(|b| b.is_ascii_alphanumeric())).unwrap_or("bin");
     let target = vault.join(format!("{hash}.{ext}"));
-    match OpenOptions::new().write(true).create_new(true).open(&target) {
-        Ok(mut file) => { file.write_all(bytes)?; file.sync_all()?; }
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            if sha256(&fs::read(&target)?) != hash { return Err("vault collision or modified original".into()); }
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    match options.open(&target) {
+        Ok(mut file) => {
+            std::io::copy(&mut reader.take(length + 1), &mut file)?;
+            file.sync_all()?;
         }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(e) => return Err(e.into()),
     }
-    set_mode(&target, 0o400)?;
-    if sha256(&fs::read(&target)?) != hash { return Err("vault copy failed SHA-256 verification".into()); }
+    let entry = fs::symlink_metadata(&target)?;
+    if !entry.is_file() || entry.len() != length {
+        return Err("invalid vault object type or size".into());
+    }
+    let mut file = File::open(&target)?;
+    #[cfg(unix)]
+    check_vault_handle(&target, &file, false)?;
+    if stream_hash(&mut file, length)? != hash {
+        return Err("vault collision or modified original".into());
+    }
+    #[cfg(unix)]
+    {
+        check_vault_handle(vault, &directory, true)?;
+        check_vault_handle(&target, &file, false)?;
+        file.set_permissions(fs::Permissions::from_mode(0o400))?;
+    }
     Ok(target)
 }
 fn init_db(db: &Connection) -> Result<()> {
@@ -166,6 +234,15 @@ fn init_db(db: &Connection) -> Result<()> {
 fn field<'a>(row: &'a BTreeMap<String,String>, names: &[&str]) -> Option<&'a str> {
     names.iter().find_map(|n| row.get(&n.to_ascii_lowercase()).map(String::as_str)).filter(|s| !s.is_empty())
 }
+fn coordinate_pair(lat: Option<f64>, lon: Option<f64>) -> (Option<f64>, Option<f64>) {
+    match (lat, lon) {
+        (Some(y), Some(x)) if (-90.0..=90.0).contains(&y) && (-180.0..=180.0).contains(&x) => {
+            (Some(y), Some(x))
+        }
+        _ => (None, None),
+    }
+}
+
 fn number(row: &BTreeMap<String,String>, names: &[&str]) -> Option<f64> {
     field(row,names)?.trim().parse::<f64>().ok().filter(|n| n.is_finite())
 }
@@ -178,7 +255,7 @@ fn utc_candidate(raw: Option<&str>) -> Option<String> {
     else { None }
 }
 fn insert_raw(db: &Connection, hash: &str, table: &str, index: u64, raw: &str) -> Result<bool> {
-    Ok(db.execute("INSERT OR IGNORE INTO source_rows(source_sha256,source_table,source_record,raw_json) VALUES(?1,?2,?3,?4)",
+    Ok(db.prepare_cached("INSERT OR IGNORE INTO source_rows(source_sha256,source_table,source_record,raw_json) VALUES(?1,?2,?3,?4)")?.execute(
         params![hash,table,index as i64,raw])? > 0)
 }
 fn normalize_bssid(raw: &str) -> Option<String> {
@@ -241,23 +318,23 @@ fn insert_observation(db: &Connection, hash: &str, table: &str, index: u64, row:
     let inserted = insert_raw(db,hash,table,index,&raw)?;
     let lat = number(row,&["currentlatitude","latitude","lat"]);
     let lon = number(row,&["currentlongitude","longitude","lon","lng"]);
-    let valid_geo = lat.is_some_and(|v| (-90.0..=90.0).contains(&v)) && lon.is_some_and(|v| (-180.0..=180.0).contains(&v));
+    let (lat, lon) = coordinate_pair(lat, lon);
     let first = field(row,&["firstseen","first_seen","timestamp","time","datetime","observed_at","lasttime"]);
     let accuracy_m = number(row,&["accuracymeters","accuracy_m"]).or_else(|| if table == "location" { number(row,&["accuracy"]) } else { None });
     let key = format!("{table}:{index}");
     let raw_address = field(row,&["mac","bssid","address","macaddress"]);
     let kind = address_kind(table, row);
     let scope = raw_address.and_then(mac_address_scope);
-    db.execute(
+    db.prepare_cached(
         "INSERT OR IGNORE INTO observations(source_sha256,record_key,source_table,source_record,network_id,bssid,bssid_normalized,ssid,auth_mode,first_seen_raw,first_seen_utc,channel,frequency_mhz,rssi_dbm,address_kind,mac_address_scope,latitude,longitude,altitude_m,accuracy_m,hdop,rcois,mfgr_id,record_type,raw_json)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25)",
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25)")?.execute(
         params![hash,key,table,index as i64,
             field(row,&["networkid","network_id","netid"]),field(row,&["mac","bssid","address","macaddress"]),
             raw_address.and_then(normalize_bssid),
             field(row,&["ssid","networkname"]),field(row,&["authmode","auth_mode","capabilities","security"]),
             first,utc_candidate(first),field(row,&["channel"]),number(row,&["frequency","frequency_mhz","freq"]),
-            number(row,&["rssi","level","signal","signalstrength"]),kind,scope,if valid_geo {lat} else {None},
-            if valid_geo {lon} else {None},number(row,&["altitudemeters","altitude","ele"]),
+            number(row,&["rssi","level","signal","signalstrength"]),kind,scope,lat,
+            lon,number(row,&["altitudemeters","altitude","ele"]),
             accuracy_m,number(row,&["hdop"]),field(row,&["rcois"]),
             field(row,&["mfgrid","manufacturerid","manufacturer_id"]),field(row,&["type","recordtype"]),raw])?;
     if let Some(fingerprint) = observation_fingerprint(row, table) {
@@ -271,7 +348,6 @@ fn insert_observation(db: &Connection, hash: &str, table: &str, index: u64, row:
                 field(row,&["serviceuuids","service_uuids","services"]),field(row,&["manufacturerdata","manufacturer_data","mfgdata"]),
                 field(row,&["localname","local_name","devicename"]),raw])?;
     }
-    refresh_observation_matches(db)?;
     Ok(inserted)
 }
 // Match only observations with explicit UTC timestamps accepted by SQLite's ISO-8601 parser.
@@ -306,80 +382,169 @@ fn refresh_observation_matches(db: &Connection) -> Result<()> {
 
 fn insert_route(db: &Connection, hash: &str, index: u64, row: &BTreeMap<String,String>) -> Result<bool> {
     let raw = serde_json::to_string(row)?;
+    // Preserve the original record while refusing invalid normalized coordinates.
+    let latitude = number(row, &["lat", "latitude"]);
+    let longitude = number(row, &["lon", "longitude"]);
+    let (latitude, longitude) = coordinate_pair(latitude, longitude);
     let inserted = db.execute("INSERT OR IGNORE INTO routes(source_sha256,source_record,run_id,latitude,longitude,altitude_m,accuracy_m,time_raw,wifi_visible,cell_visible,bt_visible,raw_json)
         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
-        params![hash,index as i64,field(row,&["run_id","runid"]),number(row,&["lat","latitude"]),
-            number(row,&["lon","longitude"]),number(row,&["altitude","altitudemeters"]),
+        params![hash,index as i64,field(row,&["run_id","runid"]),latitude,
+            longitude,number(row,&["altitude","altitudemeters"]),
             number(row,&["accuracy","accuracymeters"]),field(row,&["time","timestamp"]),
             field(row,&["wifi_visible","wifivisible"]),field(row,&["cell_visible","cellvisible"]),
             field(row,&["bt_visible","btvisible"]),raw])? > 0;
     Ok(inserted)
 }
 
-fn csv_records(bytes: &[u8]) -> Result<CsvDocument> {
-    let data = bytes.strip_prefix(&[0xef,0xbb,0xbf]).unwrap_or(bytes);
-    let input = std::str::from_utf8(data)?;
-    let mut records=Vec::new(); let mut row=Vec::new(); let mut cell=String::new();
-    let mut quoted=false; let mut after=false; let mut chars=input.chars().peekable();
-    while let Some(ch)=chars.next() {
+const MAX_CSV_RECORD: usize = 4 * 1024 * 1024;
+const MAX_CSV_FIELDS: usize = 4096;
+
+fn csv_reader(mut input: impl Read) -> Result<impl Iterator<Item = std::io::Result<u8>>> {
+    let mut prefix = Vec::new();
+    input.by_ref().take(3).read_to_end(&mut prefix)?;
+    if prefix == [0xef, 0xbb, 0xbf] {
+        prefix.clear();
+    }
+    Ok(std::io::BufReader::new(std::io::Cursor::new(prefix).chain(input)).bytes())
+}
+
+fn next_csv_record(
+    input: &mut std::iter::Peekable<impl Iterator<Item = std::io::Result<u8>>>,
+) -> Result<Option<Vec<String>>> {
+    let mut row = Vec::new();
+    let mut cell = Vec::new();
+    let mut quoted = false;
+    let mut closed = false;
+    let mut size = 0;
+    while let Some(byte) = input.next() {
+        let byte = byte?;
+        size += 1;
+        if size > MAX_CSV_RECORD {
+            return Err("CSV record exceeds 4 MiB".into());
+        }
         if quoted {
-            match ch { '"' if chars.peek()==Some(&'"') => { chars.next(); cell.push('"'); }, '"' => {quoted=false;after=true;}, _=>cell.push(ch) }
-        } else if after {
-            match ch {
-                ','=>{row.push(std::mem::take(&mut cell));after=false;}
-                '\n'|'\r'=>{row.push(std::mem::take(&mut cell));records.push(std::mem::take(&mut row));after=false;if ch=='\r'&&chars.peek()==Some(&'\n'){chars.next();}}
-                ' '|'\t'=>{}
-                _=>return Err("invalid character after closing CSV quote".into())
+            if byte != b'"' {
+                cell.push(byte);
+            } else if matches!(input.peek(), Some(Ok(b'"'))) {
+                input.next().transpose()?;
+                size += 1;
+                if size > MAX_CSV_RECORD {
+                    return Err("CSV record exceeds 4 MiB".into());
+                }
+                cell.push(b'"');
+            } else {
+                quoted = false;
+                closed = true;
             }
-        } else {
-            match ch {
-                '"' if cell.is_empty()=>quoted=true,
-                '"'=>return Err("quote inside unquoted CSV field".into()),
-                ','=>row.push(std::mem::take(&mut cell)),
-                '\n'|'\r'=>{row.push(std::mem::take(&mut cell));records.push(std::mem::take(&mut row));if ch=='\r'&&chars.peek()==Some(&'\n'){chars.next();}}
-                _=>cell.push(ch)
+            continue;
+        }
+        match byte {
+            b',' | b'\r' | b'\n' => {
+                row.push(String::from_utf8(std::mem::take(&mut cell))?);
+                if byte != b',' {
+                    if byte == b'\r' && matches!(input.peek(), Some(Ok(b'\n'))) {
+                        input.next().transpose()?;
+                    }
+                    return Ok(Some(row));
+                }
+                if row.len() >= MAX_CSV_FIELDS {
+                    return Err("CSV record exceeds 4096 fields".into());
+                }
+                closed = false;
             }
+            b' ' | b'\t' if closed => {}
+            _ if closed => return Err("invalid character after closing CSV quote".into()),
+            b'"' if cell.is_empty() => quoted = true,
+            b'"' => return Err("quote inside unquoted CSV field".into()),
+            _ => cell.push(byte),
         }
     }
-    if quoted{return Err("unterminated CSV quote".into());}
-    if !cell.is_empty()||!row.is_empty()||after{row.push(cell);records.push(row);}
-    if records.is_empty(){return Err("CSV has no records".into());}
-    let meta_idx=usize::from(records[0].first().is_some_and(|s|s.starts_with("WigleWifi-")));
-    let mut meta=BTreeMap::new();
-    if meta_idx==1 {
-        meta.insert("format".into(),records[0][0].clone());
-        for item in records[0].iter().skip(1){if let Some((k,v))=item.split_once('='){meta.insert(k.to_ascii_lowercase(),v.to_string());}}
+    if quoted {
+        return Err("unterminated CSV quote".into());
     }
-    if records.len()<=meta_idx{return Err("CSV has no column header".into());}
-    let headers:Vec<String>=records[meta_idx].iter().map(|s|s.trim().to_ascii_lowercase()).collect();
-    let unique:BTreeSet<_>=headers.iter().collect();
-    if unique.len()!=headers.len(){return Err("CSV contains duplicate column names".into());}
-    Ok(CsvDocument { headers, rows: records.into_iter().skip(meta_idx+1).collect(), metadata: meta })
+    if size == 0 {
+        return Ok(None);
+    }
+    row.push(String::from_utf8(cell)?);
+    Ok(Some(row))
 }
-fn import_csv(db:&Connection,hash:&str,bytes:&[u8])->Result<Stats>{
-    let doc=csv_records(bytes)?;let headers=doc.headers;let rows=doc.rows;let meta=doc.metadata;let mut st=Stats::default();
-    if !meta.is_empty(){insert_raw(db,hash,"csv_metadata",0,&serde_json::to_string(&meta)?)?;}
-    for(i,cells)in rows.iter().enumerate(){
-        if cells.iter().all(String::is_empty){continue;}
-        let mut map=BTreeMap::new();
-        for(n,h)in headers.iter().enumerate(){map.insert(h.clone(),cells.get(n).cloned().unwrap_or_default());}
-        for(n,v)in cells.iter().skip(headers.len()).enumerate(){map.insert(format!("_extra_{}",n+1),v.clone());}
-        st.rows+=1;if insert_observation(db,hash,"csv",(i+1)as u64,&map)?{st.inserted+=1;}
-    }Ok(st)
+
+fn import_csv(db: &Connection, hash: &str, reader: impl Read) -> Result<Stats> {
+    let mut input = csv_reader(reader)?.peekable();
+    let mut headers = next_csv_record(&mut input)?.ok_or("CSV has no records")?;
+    if headers.first().is_some_and(|s| s.starts_with("WigleWifi-")) {
+        let mut meta = BTreeMap::new();
+        meta.insert("format".to_owned(), headers[0].clone());
+        for item in headers.iter().skip(1) {
+            if let Some((key, value)) = item.split_once('=') {
+                meta.insert(key.to_ascii_lowercase(), value.to_owned());
+            }
+        }
+        insert_raw(db, hash, "csv_metadata", 0, &serde_json::to_string(&meta)?)?;
+        headers = next_csv_record(&mut input)?.ok_or("CSV has no column header")?;
+    }
+    for header in &mut headers {
+        *header = header.trim().to_ascii_lowercase();
+    }
+    if headers.iter().collect::<BTreeSet<_>>().len() != headers.len() {
+        return Err("CSV contains duplicate column names".into());
+    }
+    let mut stats = Stats::default();
+    let mut index = 0;
+    while let Some(cells) = next_csv_record(&mut input)? {
+        index += 1;
+        if cells.iter().all(String::is_empty) {
+            continue;
+        }
+        let mut row = SourceRow::new();
+        let mut values = cells.into_iter();
+        for name in &headers {
+            row.insert(name.clone(), values.next().unwrap_or_default());
+        }
+        for (n, value) in values.enumerate() {
+            if row.insert(format!("_extra_{}", n + 1), value).is_some() {
+                return Err("CSV extra field conflicts with named column".into());
+            }
+        }
+        stats.rows += 1;
+        if insert_observation(db, hash, "csv", index, &row)? {
+            stats.inserted += 1;
+        }
+    }
+    Ok(stats)
 }
 
 fn val(v:ValueRef<'_>)->String{
     match v{ValueRef::Null=>String::new(),ValueRef::Integer(x)=>x.to_string(),ValueRef::Real(x)=>x.to_string(),
         ValueRef::Text(x)=>String::from_utf8_lossy(x).into_owned(),ValueRef::Blob(x)=>format!("hex:{}",x.iter().map(|b|format!("{b:02x}")).collect::<String>())}
 }
-fn read_table(source:&Connection,table:&str)->Result<SqliteTableData>{
-    let esc=table.replace('"',"\"\"");
-    let mut stmt=source.prepare(&format!("SELECT * FROM \"{esc}\""))?;
-    let names:Vec<String>=stmt.column_names().iter().map(|s|s.to_ascii_lowercase()).collect();
-    let mut rows=Vec::new();let mut cursor=stmt.query([])?;
-    while let Some(r)=cursor.next()?{let mut map=BTreeMap::new();for(i,n)in names.iter().enumerate(){map.insert(n.clone(),val(r.get_ref(i)?));}rows.push(map);}
-    Ok(SqliteTableData { columns: names, rows })
+type SourceRow = BTreeMap<String, String>;
+
+fn scan_table(
+    source: &Connection,
+    table: &str,
+    mut visit: impl FnMut(u64, SourceRow) -> Result<()>,
+) -> Result<(Vec<String>, u64)> {
+    let escaped = table.replace('"', "\"\"");
+    let mut stmt = source.prepare(&format!("SELECT * FROM \"{escaped}\""))?;
+    let columns: Vec<_> = stmt.column_names().iter().map(|s| s.to_ascii_lowercase()).collect();
+    let mut cursor = stmt.query([])?;
+    let mut count = 0;
+    while let Some(row) = cursor.next()? {
+        let mut fields = SourceRow::new();
+        for (index, name) in columns.iter().enumerate() {
+            fields.insert(name.clone(), val(row.get_ref(index)?));
+        }
+        count += 1;
+        visit(count, fields)?;
+    }
+    Ok((columns, count))
 }
+
+fn network_key(address: &str) -> String {
+    normalize_bssid(address).unwrap_or_else(|| address.to_ascii_lowercase())
+}
+
 fn import_sqlite(db:&Connection,hash:&str,path:&Path)->Result<Stats>{
     let source=Connection::open_with_flags(path,OpenFlags::SQLITE_OPEN_READ_ONLY|OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
     source.pragma_update(None,"query_only","ON")?;
@@ -387,106 +552,289 @@ fn import_sqlite(db:&Connection,hash:&str,path:&Path)->Result<Stats>{
     if check!="ok"{return Err(format!("source SQLite quick_check failed: {check}").into());}
     let mut s=source.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")?;
     let names=s.query_map([],|r|r.get::<_,String>(0))?.collect::<std::result::Result<Vec<_>,_>>()?;drop(s);
-    let network=if names.iter().any(|n|n=="network"){read_table(&source,"network")?.rows.into_iter().filter_map(|r|{
-        let raw_bssid=field(&r,&["bssid","mac"])?;let b=normalize_bssid(raw_bssid).unwrap_or_else(||raw_bssid.to_ascii_lowercase());Some((b,r))
-    }).collect::<BTreeMap<_,_>>()}else{BTreeMap::new()};
-    let mut st=Stats::default();
-    for table in names{
-        let data=read_table(&source,&table)?;let cols=data.columns;let rows=data.rows;
-        db.execute("INSERT OR REPLACE INTO source_tables(source_sha256,table_name,columns_json,row_count) VALUES(?1,?2,?3,?4)",
-            params![hash,table,serde_json::to_string(&cols)?,rows.len()as i64])?;
-        st.tables+=1;
-        for(i,rawrow)in rows.iter().enumerate(){
-            let n=(i+1)as u64;st.rows+=1;
-            let raw=serde_json::to_string(rawrow)?;
-            if insert_raw(db,hash,&table,n,&raw)?{st.inserted+=1;}
-            if table=="route"{if insert_route(db,hash,n,rawrow)?{st.routes+=1;}continue;}
-            let mut merged=rawrow.clone();
-            if table=="location"{
-                if let Some(raw_bssid)=field(rawrow,&["bssid"]){let b=normalize_bssid(raw_bssid).unwrap_or_else(||raw_bssid.to_ascii_lowercase());
-                    if let Some(net)=network.get(&b){for(k,v)in net{if !v.is_empty(){merged.entry(k.clone()).or_insert_with(||v.clone());}}}
+    // A private temporary SQLite database keeps the lookup out of the evidence schema.
+    let mut index = Connection::open("")?;
+    index.execute_batch("PRAGMA cache_size=-1024; CREATE TABLE networks(id TEXT PRIMARY KEY, data TEXT NOT NULL) WITHOUT ROWID;")?;
+    if names.iter().any(|name| name == "network") {
+        let tx = index.transaction()?;
+        {
+            let mut put = tx.prepare("INSERT OR REPLACE INTO networks VALUES(?1,?2)")?;
+            scan_table(&source, "network", |_, row| {
+                if let Some(address) = field(&row, &["bssid", "mac"]) {
+                    put.execute(params![network_key(address), serde_json::to_string(&row)?])?;
+                }
+                Ok(())
+            })?;
+        }
+        tx.commit()?;
+    }
+    let mut lookup = index.prepare("SELECT data FROM networks WHERE id=?1")?;
+    let mut stats = Stats::default();
+    for table in names {
+        let (columns, count) = scan_table(&source, &table, |n, mut row| {
+            stats.rows += 1;
+            if insert_raw(db, hash, &table, n, &serde_json::to_string(&row)?)? {
+                stats.inserted += 1;
+            }
+            if table == "route" {
+                if insert_route(db, hash, n, &row)? {
+                    stats.routes += 1;
+                }
+                return Ok(());
+            }
+            if table == "location" {
+                if let Some(address) = field(&row, &["bssid"]) {
+                    let mut matches = lookup.query([network_key(address)])?;
+                    if let Some(found) = matches.next()? {
+                        let data: String = found.get(0)?;
+                        for (key, value) in serde_json::from_str::<SourceRow>(&data)? {
+                            if !value.is_empty() {
+                                row.entry(key).or_insert(value);
+                            }
+                        }
+                    }
                 }
             }
-            let _ = insert_observation(db,hash,&table,n,&merged)?;
-        }
-    }Ok(st)
+            insert_observation(db, hash, &table, n, &row)?;
+            Ok(())
+        })?;
+        db.execute("INSERT OR REPLACE INTO source_tables(source_sha256,table_name,columns_json,row_count) VALUES(?1,?2,?3,?4)",
+            params![hash, table, serde_json::to_string(&columns)?, count])?;
+        stats.tables += 1;
+    }
+    Ok(stats)
 }
 
-fn attrs(open:&str)->BTreeMap<String,String>{
-    let mut out=BTreeMap::new();let b=open.as_bytes();let mut i=open.find(char::is_whitespace).unwrap_or(open.len());
-    while i<b.len(){
-        while i<b.len()&&(b[i].is_ascii_whitespace()||b[i]==b'/'||b[i]==b'>'){i+=1;}
-        let start=i;while i<b.len()&&(b[i].is_ascii_alphanumeric()||b"_-:".contains(&b[i])){i+=1;}
-        if start==i{i+=1;continue;}
-        let key=open[start..i].rsplit(':').next().unwrap_or("").to_ascii_lowercase();
-        while i<b.len()&&b[i].is_ascii_whitespace(){i+=1;}
-        if b.get(i)!=Some(&b'='){continue;}i+=1;
-        while i<b.len()&&b[i].is_ascii_whitespace(){i+=1;}
-        let Some(&q)=b.get(i)else{break;};if q!=b'\''&&q!=b'"'{continue;}i+=1;let v=i;
-        while i<b.len()&&b[i]!=q{i+=1;}if i<=b.len(){out.insert(key,decode_xml(&open[v..i]));}i=i.saturating_add(1);
-    }out
+const XML_LIMIT: usize = 4 * 1024 * 1024;
+
+fn xml_group(kind: Kind, name: &str) -> Option<usize> {
+    match (kind, name) {
+        (Kind::Kml, "Placemark") | (Kind::Gpx, "wpt") => Some(0),
+        (Kind::Gpx, "trkpt") => Some(1),
+        (Kind::Gpx, "rtept") => Some(2),
+        _ => None,
+    }
 }
-fn decode_xml(s:&str)->String{s.replace("&amp;","&").replace("&lt;","<").replace("&gt;",">").replace("&quot;","\"").replace("&apos;","'")}
-fn tag_text(body:&str,tag:&str)->Option<String>{
-    let open=format!("<{tag}");let p=body.find(&open)?;let gt=body[p..].find('>')?+p+1;let close=format!("</{tag}>");let end=body[gt..].find(&close)?+gt;
-    let v=body[gt..end].trim();if v.is_empty(){None}else{Some(decode_xml(v))}
+
+#[derive(Default)]
+struct XmlRecord {
+    fields: SourceRow,
+    depth: usize,
+    size: usize,
+    data_key: Option<String>,
+    text: String,
 }
-fn blocks<'a>(input:&'a str,tag:&str)->Vec<(BTreeMap<String,String>,&'a str)>{
-    let mut out=Vec::new();let open=format!("<{tag}");let close=format!("</{tag}>");let mut p=0;
-    while let Some(rel)=input[p..].find(&open){
-        let start=p+rel;let boundary=input.as_bytes().get(start+open.len()).copied();
-        if boundary.is_some_and(|b|b.is_ascii_alphanumeric()||b==b'_'||b==b'-'){p=start+open.len();continue;}
-        let Some(g)=input[start..].find('>')else{break;};let gt=start+g;let opening=&input[start..=gt];let a=attrs(opening);
-        if opening.trim_end().ends_with("/>"){out.push((a,""));p=gt+1;continue;}
-        let Some(e)=input[gt+1..].find(&close)else{break;};let end=gt+1+e;out.push((a,&input[gt+1..end]));p=end+close.len();
-    }out
-}
-fn import_xml(db:&Connection,hash:&str,bytes:&[u8],kind:Kind)->Result<Stats>{
-    let xml=std::str::from_utf8(bytes)?;let upper=xml.to_ascii_uppercase();
-    if upper.contains("<!DOCTYPE")||upper.contains("<!ENTITY"){return Err("DTD/entity declarations are rejected".into());}
-    let mut st=Stats::default();
-    if kind==Kind::Kml{
-        for(n,(mut map,body))in blocks(xml,"Placemark").into_iter().enumerate(){
-            if let Some(v)=tag_text(body,"name"){map.insert("name".into(),v);}
-            if let Some(v)=tag_text(body,"description"){map.insert("description".into(),v);}
-            if let Some(c)=tag_text(body,"coordinates"){if let Some(t)=c.split_whitespace().next(){let p:Vec<_>=t.split(',').collect();if p.len()>=2{map.insert("longitude".into(),p[0].into());map.insert("latitude".into(),p[1].into());if let Some(a)=p.get(2){map.insert("altitude".into(),(*a).into());}}}}
-            for(a,b)in blocks(body,"Data"){if let(Some(k),Some(v))=(a.get("name"),tag_text(b,"value")){map.insert(k.to_ascii_lowercase(),v);}}
-            for(a,b)in blocks(body,"SimpleData"){if let Some(k)=a.get("name"){map.insert(k.to_ascii_lowercase(),decode_xml(b.trim()));}}
-            st.rows+=1;if insert_observation(db,hash,"kml_placemark",(n+1)as u64,&map)?{st.inserted+=1;}
+
+impl XmlRecord {
+    fn account(&mut self, bytes: usize) -> Result<()> {
+        self.size += bytes;
+        if self.size > XML_LIMIT {
+            return Err("XML record exceeds 4 MiB of decoded data".into());
         }
-    }else{
-        let mut n=0_u64;
-        for tag in ["wpt","trkpt","rtept"]{for(mut map,body)in blocks(xml,tag){
-            if let Some(v)=tag_text(body,"name"){map.insert("name".into(),v);}
-            if let Some(v)=tag_text(body,"time"){map.insert("time".into(),v);}
-            if let Some(v)=tag_text(body,"ele"){map.insert("altitude".into(),v);}
-            if let Some(v)=tag_text(body,"hdop"){map.insert("hdop".into(),v);}
-            if let Some(v)=map.get("lat").cloned(){map.insert("latitude".into(),v);}
-            if let Some(v)=map.get("lon").cloned(){map.insert("longitude".into(),v);}
-            n+=1;st.rows+=1;if insert_observation(db,hash,tag,n,&map)?{st.inserted+=1;}
-        }}
-    }Ok(st)
+        Ok(())
+    }
+
+    fn finish_field(&mut self, kind: Kind, name: &str) {
+        let value = self.text.trim();
+        if !value.is_empty() {
+            match (kind, name) {
+                (_, "name") | (Kind::Gpx, "time" | "hdop") | (Kind::Kml, "description") => {
+                    self.fields.insert(name.to_owned(), value.to_owned());
+                }
+                (Kind::Gpx, "ele") => {
+                    self.fields.insert("altitude".into(), value.to_owned());
+                }
+                (Kind::Kml, "coordinates") if !self.fields.contains_key("longitude") => {
+                    if let Some(first) = value.split_whitespace().next() {
+                        let mut parts = first.split(',');
+                        if let (Some(lon), Some(lat)) = (parts.next(), parts.next()) {
+                            self.fields.insert("longitude".into(), lon.into());
+                            self.fields.insert("latitude".into(), lat.into());
+                            if let Some(alt) = parts.next() {
+                                self.fields.insert("altitude".into(), alt.into());
+                            }
+                        }
+                    }
+                }
+                (Kind::Kml, "value" | "SimpleData") => {
+                    if let Some(key) = self.data_key.take() {
+                        self.fields.insert(key, value.into());
+                    }
+                }
+                _ => {}
+            }
+        }
+        if matches!(name, "Data" | "SimpleData") {
+            self.data_key = None;
+        }
+        self.text.clear();
+    }
+}
+
+fn scan_xml(
+    input: impl Read,
+    kind: Kind,
+    mut visit: impl FnMut(usize, SourceRow) -> Result<()>,
+) -> Result<()> {
+    use xml::reader::{ParserConfig2, XmlEvent};
+    let config = ParserConfig2::new()
+        .allow_multiple_root_elements(false)
+        .max_entity_expansion_depth(0)
+        .max_name_length(1024)
+        .max_attributes(128)
+        .max_attribute_length(32768)
+        .max_data_length(XML_LIMIT);
+    let mut parser = config.create_reader(std::io::BufReader::new(input));
+    let mut depth = 0;
+    let mut current: Option<XmlRecord> = None;
+    loop {
+        let event = parser.next()?;
+        if parser.doctype().is_some() {
+            return Err("DTD declarations are rejected".into());
+        }
+        match event {
+            XmlEvent::StartElement { name, attributes, .. } => {
+                depth += 1;
+                if depth > 64 {
+                    return Err("XML nesting exceeds 64 elements".into());
+                }
+                let tag = name.local_name.as_str();
+                if depth == 1 && tag != kind.label() {
+                    return Err("XML root does not match file type".into());
+                }
+                if xml_group(kind, tag).is_some() {
+                    if current.is_some() {
+                        return Err("nested XML observations".into());
+                    }
+                    current = Some(XmlRecord { depth, ..XmlRecord::default() });
+                }
+                if let Some(record) = &mut current {
+                    record.account(tag.len())?;
+                    for attr in attributes {
+                        let key = attr.name.local_name.to_ascii_lowercase();
+                        record.account(key.len() + attr.value.len())?;
+                        if depth == record.depth {
+                            record.fields.insert(key, attr.value);
+                        } else if matches!(tag, "Data" | "SimpleData") && key == "name" {
+                            record.data_key = Some(attr.value.to_ascii_lowercase());
+                        }
+                    }
+                    record.text.clear();
+                }
+            }
+            XmlEvent::Characters(value) | XmlEvent::CData(value) | XmlEvent::Whitespace(value) => {
+                if let Some(record) = &mut current {
+                    record.account(value.len())?;
+                    record.text.push_str(&value);
+                }
+            }
+            XmlEvent::EndElement { name } => {
+                let tag = name.local_name.as_str();
+                if let Some(group) = xml_group(kind, tag) {
+                    let mut row = current.take().ok_or("missing XML observation")?.fields;
+                    if kind == Kind::Gpx {
+                        for (short, long) in [("lat", "latitude"), ("lon", "longitude")] {
+                            if let Some(value) = row.get(short).cloned() {
+                                row.insert(long.into(), value);
+                            }
+                        }
+                    }
+                    visit(group, row)?;
+                } else if let Some(record) = &mut current {
+                    record.finish_field(kind, tag);
+                }
+                depth -= 1;
+            }
+            XmlEvent::EndDocument => return Ok(()),
+            _ => {}
+        }
+    }
+}
+
+fn import_xml(
+    tx: &mut rusqlite::Transaction<'_>,
+    hash: &str,
+    mut input: impl Read + std::io::Seek,
+    kind: Kind,
+) -> Result<Stats> {
+    let mut stats = Stats::default();
+    if kind == Kind::Kml {
+        scan_xml(input, kind, |_, row| {
+            stats.rows += 1;
+            if insert_observation(tx, hash, "kml_placemark", stats.rows, &row)? {
+                stats.inserted += 1;
+            }
+            Ok(())
+        })?;
+        return Ok(stats);
+    }
+
+    // Historical GPX keys group waypoints, track points, then route points.
+    // Source order is already correct unless a lower group appears later.
+    let tags = ["wpt", "trkpt", "rtept"];
+    let mut counts = [0_u64; 3];
+    let mut previous = 0;
+    let mut replay = false;
+    let mut pending = tx.savepoint()?;
+    scan_xml(&mut input, kind, |group, row| {
+        counts[group] += 1;
+        stats.rows += 1;
+        replay |= group < previous;
+        previous = group;
+        if !replay && insert_observation(&pending, hash, tags[group], stats.rows, &row)? {
+            stats.inserted += 1;
+        }
+        Ok(())
+    })?;
+    if replay {
+        pending.rollback()?;
+        input.rewind()?;
+        stats.inserted = 0;
+        let mut offsets = [0, counts[0], counts[0] + counts[1]];
+        scan_xml(input, kind, |group, row| {
+            offsets[group] += 1;
+            if insert_observation(&pending, hash, tags[group], offsets[group], &row)? {
+                stats.inserted += 1;
+            }
+            Ok(())
+        })?;
+    }
+    pending.commit()?;
+    Ok(stats)
 }
 
 fn import_path(input:&Path,vault:&Path,db_path:&Path)->Result<Value>{
     let before=fs::metadata(input)?;if !before.is_file(){return Err("input must be a regular file".into());}
     if before.len()>MAX_INPUT{return Err("input exceeds 512 MiB safety limit".into());}
     if input.canonicalize().ok()==db_path.canonicalize().ok()&&db_path.exists(){return Err("derived database must not be the source file".into());}
-    let file=File::open(input)?;let mut bytes=Vec::with_capacity(before.len()as usize);file.take(MAX_INPUT+1).read_to_end(&mut bytes)?;
-    if bytes.len()as u64!=before.len(){return Err("input size changed while reading".into());}
-    let after=fs::metadata(input)?;if after.len()!=before.len()||after.modified().ok()!=before.modified().ok(){return Err("input changed during acquisition".into());}
-    let hash=sha256(&bytes);let kind=detect(input,&bytes)?;let vault_path=preserve_original(input,vault,&bytes,&hash)?;
+    use std::io::Seek;
+    let mut file = File::open(input)?;
+    let length = before.len();
+    let mut header = [0; 16];
+    let prefix = &mut header[..length.min(16) as usize];
+    file.read_exact(prefix)?;
+    let kind = detect(input, prefix)?;
+    file.rewind()?;
+    let hash = stream_hash(&mut file, length)?;
+    file.rewind()?;
+    let vault_path = preserve_reader(input, vault, file, length, &hash)?;
+    let after = fs::metadata(input)?;
+    if after.len() != length || after.modified().ok() != before.modified().ok() {
+        return Err("input changed during acquisition".into());
+    }
     if let Some(parent)=db_path.parent().filter(|p|!p.as_os_str().is_empty()){fs::create_dir_all(parent)?;}
     let db=Connection::open(db_path)?;set_mode(db_path,0o600)?;init_db(&db)?;
-    let tx=db.unchecked_transaction()?;
+    let mut tx=db.unchecked_transaction()?;
     tx.execute("INSERT OR IGNORE INTO source_files(source_sha256,original_path,original_name,media_type,byte_length,imported_unix,vault_path) VALUES(?1,?2,?3,?4,?5,?6,?7)",
-        params![hash,input.to_string_lossy().to_string(),input.file_name().and_then(|name| name.to_str()).unwrap_or("unknown").to_string(),kind.label(),bytes.len()as i64,now_unix(),vault_path.to_string_lossy().to_string()])?;
-    let stats=match kind{Kind::Csv=>import_csv(&tx,&hash,&bytes)?,Kind::Sqlite=>import_sqlite(&tx,&hash,&vault_path)?,Kind::Kml|Kind::Gpx=>import_xml(&tx,&hash,&bytes,kind)?};
+        params![hash,input.to_string_lossy().to_string(),input.file_name().and_then(|name| name.to_str()).unwrap_or("unknown").to_string(),kind.label(),length as i64,now_unix(),vault_path.to_string_lossy().to_string()])?;
+    let stats=match kind{Kind::Csv=>import_csv(&tx,&hash,File::open(&vault_path)?)?,Kind::Sqlite=>import_sqlite(&tx,&hash,&vault_path)?,Kind::Kml|Kind::Gpx=>import_xml(&mut tx,&hash,File::open(&vault_path)?,kind)?};
+    // Publish matches once, in the same transaction as all source rows.
+    refresh_observation_matches(&tx)?;
     tx.execute("UPDATE source_files SET source_record_count=?2 WHERE source_sha256=?1",params![hash,stats.rows as i64])?;
     tx.execute("INSERT INTO import_runs(source_sha256,run_unix,rows_seen,rows_inserted,status) VALUES(?1,?2,?3,?4,'complete')",
         params![hash,now_unix(),stats.rows as i64,stats.inserted as i64])?;
     tx.commit()?;
-    Ok(json!({"status":"complete","source_sha256":hash,"media_type":kind.label(),"byte_length":bytes.len(),
+    Ok(json!({"status":"complete","source_sha256":hash,"media_type":kind.label(),"byte_length":length,
         "original_path":input.to_string_lossy(),"write_protected_vault_path":vault_path.to_string_lossy(),
         "rows_seen":stats.rows,"new_raw_rows":stats.inserted,"sqlite_tables_discovered":stats.tables,"route_points":stats.routes,
         "original_modified":false,"idempotency":"source digest + table + record number",
@@ -499,14 +847,62 @@ mod tests{
     use super::*;
     #[test]fn csv_quotes_crlf_and_metadata(){
         let b=b"WigleWifi-1.6,model=fixture,release=15\r\nMAC,SSID,FirstSeen,RSSI,CurrentLatitude,CurrentLongitude\r\nAA:BB:CC:DD:EE:FF,\"Cafe, \"\"North\"\"\",2026-12-26 01:02:03,-61,-27.4,153.0\r\n";
-        let doc=csv_records(b).expect("csv");assert_eq!(doc.headers[1],"ssid");assert_eq!(doc.rows[0][1],"Cafe, \"North\"");
-        assert_eq!(doc.metadata.get("model").map(String::as_str),Some("fixture"));
-        assert!(utc_candidate(Some(&doc.rows[0][2])).is_none());
+        let db = Connection::open_in_memory().expect("db");
+        init_db(&db).expect("schema");
+        import_csv(&db, "fixture", &b[..]).expect("csv");
+        let raw = |table: &str| -> Result<SourceRow> {
+            let text: String = db.query_row("SELECT raw_json FROM source_rows WHERE source_table=?1", [table], |r| r.get(0))?;
+            Ok(serde_json::from_str(&text)?)
+        };
+        let row = raw("csv").expect("row");
+        assert_eq!(row["ssid"], "Cafe, \"North\"");
+        assert_eq!(raw("csv_metadata").expect("metadata")["model"], "fixture");
+        assert!(utc_candidate(Some(&row["firstseen"])).is_none());
     }
-    #[test]fn malformed_csv_rejected(){assert!(csv_records(b"a,b\n\"open,x").is_err());assert!(csv_records(b"a,b\nx\"y,z").is_err());}
+
+    #[test]
+    fn malformed_csv_rejected() -> Result<()> {
+        let db = Connection::open_in_memory()?;
+        init_db(&db)?;
+        for input in ["a,b\n\"open,x", "a,b\nx\"y,z", "a,b\n\"x\"y,z", "A,a", "_extra_1\nx,y"] {
+            assert!(import_csv(&db, "bad", input.as_bytes()).is_err());
+        }
+        Ok(())
+    }
+    #[test]
+    fn routes_and_observations_preserve_raw_rows_and_validate_pairs() {
+        let db = Connection::open_in_memory().expect("in-memory database");
+        init_db(&db).expect("schema");
+        for (index, lat, lon, expected) in [
+            (1, "91", "153", (None, None)),
+            (2, "-27", "181", (None, None)),
+            (3, "-27.4", "153.0", (Some(-27.4), Some(153.0))),
+            (4, "-90", "-180", (Some(-90.0), Some(-180.0))),
+            (5, "90", "180", (Some(90.0), Some(180.0))),
+            (6, "-90.001", "0", (None, None)),
+            (7, "0", "-180.001", (None, None)),
+            (8, "NaN", "1", (None, None)),
+            (9, "1", "inf", (None, None)),
+            (10, "", "1", (None, None)),
+            (11, "0", "0", (Some(0.0), Some(0.0))),
+        ] {
+            let mut row = BTreeMap::new();
+            row.insert("lat".into(), lat.into());
+            row.insert("lon".into(), lon.into());
+            assert!(insert_route(&db, "fixture", index, &row).expect("insert route"));
+            insert_observation(&db, "fixture", "csv", index, &row).expect("insert observation");
+            for table in ["routes", "observations"] {
+                let sql = format!("SELECT latitude, longitude, raw_json FROM {table} WHERE source_record=?1");
+                let (lat, lon, raw): (Option<f64>, Option<f64>, String) = db
+                    .query_row(&sql, [index as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                    .expect("stored row");
+                assert_eq!((lat, lon), expected, "{table} row {index}");
+                let original: BTreeMap<String, String> = serde_json::from_str(&raw).expect("raw row");
+                assert_eq!(original, row);
+            }
+        }
+    }
     #[test]fn invalid_coordinates_not_normalised(){let mut m=BTreeMap::new();m.insert("latitude".into(),"91".into());assert!(!number(&m,&["latitude"]).is_some_and(|v|(-90.0..=90.0).contains(&v)));}
-    #[test]fn xml_attrs_and_entities(){assert_eq!(decode_xml("A&amp;B &lt;x&gt;"),"A&B <x>");let a=attrs("<trkpt lat=\"-27.4\" lon='153.0'>");assert_eq!(a.get("lat").map(String::as_str),Some("-27.4"));}
-    #[test]fn xml_blocks(){assert_eq!(blocks("<kml><Placemark><name>x</name></Placemark></kml>","Placemark").len(),1);assert_eq!(blocks("<gpx><trkpt lat='1' lon='2'></trkpt></gpx>","trkpt").len(),1);}
     #[test]
     fn sqlite_import_discovers_tables_joins_network_metadata_and_routes() {
         let path = std::env::temp_dir().join(format!("wigle-fixture-{}-{}.sqlite3", std::process::id(), now_unix()));
@@ -580,7 +976,9 @@ mod tests{
         let db = Connection::open_in_memory().expect("derived db");
         init_db(&db).expect("schema");
         let xml = br#"<gpx><wpt lat="-27.4" lon="153.0"><hdop>0.8</hdop><time>2026-12-26T01:02:03Z</time></wpt></gpx>"#;
-        import_xml(&db, "gpx-fixture", xml, Kind::Gpx).expect("GPX import");
+        let mut tx = db.unchecked_transaction().expect("transaction");
+        import_xml(&mut tx, "gpx-fixture", std::io::Cursor::new(xml), Kind::Gpx).expect("GPX import");
+        tx.commit().expect("commit");
         let values: (Option<f64>, Option<f64>) = db.query_row(
             "SELECT hdop, accuracy_m FROM observations WHERE source_table='wpt'",
             [], |row| Ok((row.get(0)?, row.get(1)?))
@@ -634,6 +1032,7 @@ mod tests{
         insert_observation(&db, "ble-source-b", "bluetooth_devices", 1, &make("-62", "2026-12-26T01:03:03Z")).expect("BLE B");
         let ble_count: i64 = db.query_row("SELECT COUNT(*) FROM ble_observations", [], |r| r.get(0)).expect("BLE count");
         assert_eq!(ble_count, 2);
+        refresh_observation_matches(&db).expect("refresh matches");
         let candidate_count: i64 = db.query_row("SELECT COUNT(*) FROM observation_matches WHERE match_status='candidate'", [], |r| r.get(0)).expect("candidate count");
         assert_eq!(candidate_count, 1, "RSSI variation is a candidate, not a confirmed duplicate");
         let original_count: i64 = db.query_row("SELECT COUNT(*) FROM observations", [], |r| r.get(0)).expect("original count");
@@ -641,6 +1040,7 @@ mod tests{
         assert_eq!(utc_candidate(Some("2026-12-26 01:02:03")), None);
         insert_observation(&db, "ble-source-c", "bluetooth_devices", 1, &make("-60", "2026-12-26T01:02:03Z")).expect("BLE exact");
         insert_observation(&db, "ble-source-d", "bluetooth_devices", 1, &make("-60", "2026-12-26T01:10:03Z")).expect("BLE outside time window");
+        refresh_observation_matches(&db).expect("refresh matches");
         let candidate_total: i64 = db.query_row("SELECT COUNT(*) FROM observation_matches WHERE match_status='candidate'", [], |r| r.get(0)).expect("candidate total");
         assert_eq!(candidate_total, 2, "only pairs within 120 seconds become candidates");
         let confirmed: i64 = db.query_row("SELECT COUNT(*) FROM observation_matches WHERE match_status='confirmed'", [], |r| r.get(0)).expect("confirmed");
@@ -660,6 +1060,7 @@ mod tests{
         assert_eq!(count, 1);
         let normalized: Option<String> = db.query_row("SELECT address_normalized FROM ble_observations", [], |r| r.get(0)).expect("normalized");
         assert_eq!(normalized, None);
+        refresh_observation_matches(&db).expect("refresh matches");
         let matches: i64 = db.query_row("SELECT COUNT(*) FROM observation_matches", [], |r| r.get(0)).expect("matches");
         assert_eq!(matches, 0);
     }
@@ -713,4 +1114,302 @@ mod tests{
         assert_eq!(observations, 2, "cross-source matching never deletes or merges original observations");
     }
 
+}
+
+#[cfg(all(test, unix))]
+mod vault_tests {
+    use super::*;
+    use std::os::unix::fs::{symlink, PermissionsExt};
+
+    #[test]
+    fn reject_linked_vault_destinations_without_changing_external_permissions() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("hd-links-{}", std::process::id()));
+        fs::create_dir(&root)?;
+        let external = root.join("external");
+        fs::create_dir(&external)?;
+        let redirected = root.join("redirected");
+        symlink(&external, &redirected)?;
+        let bytes = b"synthetic";
+        let hash = sha256(bytes);
+        let input = Path::new("fixture.csv");
+        let dir_rejected = preserve_original(input, &redirected, bytes, &hash).is_err();
+        let vault = root.join("vault");
+        fs::create_dir(&vault)?;
+        let original = external.join("original");
+        fs::write(&original, bytes)?;
+        fs::set_permissions(&original, fs::Permissions::from_mode(0o600))?;
+        let target = vault.join(format!("{hash}.csv"));
+        symlink(&original, &target)?;
+        let link_rejected = preserve_original(input, &vault, bytes, &hash).is_err();
+        fs::remove_file(&target)?;
+        fs::hard_link(&original, &target)?;
+        let alias_rejected = preserve_original(input, &vault, bytes, &hash).is_err();
+        let mode = original.metadata()?.permissions().mode() & 0o777;
+        fs::remove_dir_all(root)?;
+        assert_eq!((dir_rejected, link_rejected, alias_rejected, mode), (true, true, true, 0o600));
+        Ok(())
+    }
+
+    #[test]
+    fn repeat_preservation_verifies_existing_bytes() -> Result<()> {
+        let vault = std::env::temp_dir().join(format!("hd-repeat-{}", std::process::id()));
+        fs::create_dir(&vault)?;
+        let input = Path::new("fixture.csv");
+        let bytes = vec![42; 131_073];
+        let hash = sha256(&bytes);
+        let path = preserve_original(input, &vault, &bytes, &hash)?;
+        assert_eq!(path, preserve_original(input, &vault, &bytes, &hash)?);
+        fs::remove_file(&path)?;
+        fs::write(&path, vec![43; bytes.len()])?;
+        assert!(preserve_original(input, &vault, &bytes, &hash).is_err());
+        fs::remove_dir_all(vault)?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod streaming_tests {
+    use super::*;
+
+    #[test]
+    fn hash_rejects_short_and_growing_inputs() -> Result<()> {
+        let bytes = vec![7; 32_769];
+        assert_eq!(stream_hash(bytes.as_slice(), 32_769)?, sha256(&bytes));
+        assert!(stream_hash(bytes.as_slice(), 32_768).is_err());
+        assert!(stream_hash(bytes.as_slice(), 32_770).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn interrupted_import_rolls_back_then_retries_with_last_network_match() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("hd-stream-{}", std::process::id()));
+        fs::create_dir(&root)?;
+        let input = root.join("fixture.db");
+        let vault = root.join("vault");
+        let output = root.join("derived.db");
+        Connection::open(&input)?.execute_batch(
+            "CREATE TABLE location(bssid TEXT);
+             INSERT INTO location VALUES('02:00:00:00:00:01');
+             CREATE TABLE network(bssid TEXT,ssid TEXT);
+             INSERT INTO network VALUES('02:00:00:00:00:01','old'),('02:00:00:00:00:01','new');
+             CREATE TABLE route(lat REAL,lon REAL);
+             INSERT INTO route VALUES(1,2),(3,4);",
+        )?;
+        let db = Connection::open(&output)?;
+        init_db(&db)?;
+        db.execute_batch(
+            "CREATE TRIGGER stop_import BEFORE INSERT ON routes WHEN NEW.source_record=2
+             BEGIN SELECT RAISE(ABORT,'fixture failure'); END;",
+        )?;
+        let result = import_path(&input, &vault, &output);
+        assert!(matches!(result, Err(e) if e.to_string().contains("fixture failure")));
+        for table in ["source_files", "source_tables", "source_rows", "observations", "routes", "import_runs"] {
+            let count: i64 = db.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))?;
+            assert_eq!(count, 0, "{table}");
+        }
+        db.execute_batch("DROP TRIGGER stop_import")?;
+        assert_eq!(import_path(&input, &vault, &output)?["new_raw_rows"], 5);
+        assert_eq!(import_path(&input, &vault, &output)?["new_raw_rows"], 0);
+        let ssid: String = db.query_row(
+            "SELECT ssid FROM observations WHERE source_table='location'", [], |r| r.get(0),
+        )?;
+        assert_eq!(ssid, "new");
+        drop(db);
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod csv_stream_tests {
+    use super::*;
+
+    #[test]
+    fn csv_handles_bom_buffer_splits_multiline_and_eof() -> Result<()> {
+        let text = format!("\u{feff}\"{}\"\"é\r\n雪\",tail\r\nlast,", "a".repeat(8187));
+        let mut input = csv_reader(text.as_bytes())?.peekable();
+        let row = next_csv_record(&mut input)?.ok_or("missing row")?;
+        assert_eq!(row[0], format!("{}\"é\r\n雪", "a".repeat(8187)));
+        assert_eq!(row[1], "tail");
+        assert_eq!(next_csv_record(&mut input)?.ok_or("missing tail")?, ["last", ""]);
+        assert!(next_csv_record(&mut input)?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn csv_limits_and_invalid_utf8_roll_back_prior_rows() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("hd-csv-{}", std::process::id()));
+        fs::create_dir(&root)?;
+        let path = root.join("input.csv");
+        let output = root.join("derived.db");
+        let vault = root.join("vault");
+        for (tail, message) in [
+            (vec![b'x'; MAX_CSV_RECORD + 1], "4 MiB"),
+            (vec![b','; MAX_CSV_FIELDS], "4096 fields"),
+            (vec![0xff], "utf-8"),
+            (vec![b'"'], "unterminated"),
+        ] {
+            let mut bytes = b"WigleWifi-1.6,model=test\nSSID\nvalid\n".to_vec();
+            bytes.extend(tail);
+            fs::write(&path, bytes)?;
+            let result = import_path(&path, &vault, &output);
+            assert!(matches!(result, Err(e) if e.to_string().contains(message)));
+            let db = Connection::open(&output)?;
+            for table in ["source_files", "source_rows", "observations", "import_runs"] {
+                let count: i64 = db.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))?;
+                assert_eq!(count, 0);
+            }
+        }
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn csv_matches_committed_across_sources_once() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("hd-csv-match-{}", std::process::id()));
+        fs::create_dir(&root)?;
+        let output = root.join("derived.db");
+        let vault = root.join("vault");
+        for name in ["one", "two", "two"] {
+            let path = root.join(format!("{name}.csv"));
+            let data = format!("WigleWifi-1.6,model={name}\nMAC,Type,FirstSeen,RSSI\n02:00:00:00:00:01,WIFI,2026-12-26T01:02:03Z,-60\n");
+            fs::write(&path, data)?;
+            import_path(&path, &vault, &output)?;
+        }
+        let count: i64 = Connection::open(&output)?.query_row(
+            "SELECT COUNT(*) FROM observation_matches WHERE match_status='confirmed'",
+            [],
+            |r| r.get(0),
+        )?;
+        assert_eq!(count, 1);
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod xml_tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn kml_namespace_entities_cdata_and_extended_data() -> Result<()> {
+        let xml = br#"<k:kml xmlns:k="http://www.opengis.net/kml/2.2">
+            <!-- <Placemark/> -->
+            <k:Placemark id="a&amp;b"><k:name>A&amp;B &#x3c;x&gt;</k:name>
+            <k:description><![CDATA[a < b]]></k:description>
+            <k:ExtendedData><k:Data name="SSID"><k:value>Test</k:value></k:Data>
+            <k:SimpleData name="RSSI">-60</k:SimpleData></k:ExtendedData>
+            <k:Point><k:coordinates>153,-27,5</k:coordinates></k:Point>
+            </k:Placemark></k:kml>"#;
+        let mut rows = Vec::new();
+        scan_xml(&xml[..], Kind::Kml, |_, row| { rows.push(row); Ok(()) })?;
+        assert_eq!(rows.len(), 1);
+        let row = &rows[0];
+        for (key, expected) in [("id", "a&b"), ("name", "A&B <x>"), ("description", "a < b"),
+            ("ssid", "Test"), ("rssi", "-60"), ("longitude", "153"), ("latitude", "-27"), ("altitude", "5")] {
+            assert_eq!(row[key], expected);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn gpx_preserves_legacy_group_numbering() -> Result<()> {
+        let db = Connection::open_in_memory()?;
+        init_db(&db)?;
+        let xml = b"<gpx><rtept/><trkpt lat='1' lon='2'/><wpt/><trkpt/></gpx>";
+        for expected in [4, 0] {
+            let mut tx = db.unchecked_transaction()?;
+            let stats = import_xml(&mut tx, "mixed", Cursor::new(xml), Kind::Gpx)?;
+            tx.commit()?;
+            assert_eq!(stats.inserted, expected);
+        }
+        let mut stmt = db.prepare("SELECT source_table FROM source_rows ORDER BY source_record")?;
+        let tags = stmt.query_map([], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        assert_eq!(tags, ["wpt", "trkpt", "trkpt", "rtept"]);
+        Ok(())
+    }
+
+    #[test]
+    fn malformed_xml_rolls_back_all_observations() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("hd-xml-{}", std::process::id()));
+        fs::create_dir(&root)?;
+        let path = root.join("bad.kml");
+        let output = root.join("db");
+        for data in ["<kml><Placemark/><Placemark>", "<kml><Placemark/></gpx>",
+            "<!DOCTYPE kml><kml/>", "<gpx/>", "<kml/><kml/>",
+            "<kml><Placemark><name>&missing;</name></Placemark></kml>"] {
+            fs::write(&path, data)?;
+            assert!(import_path(&path, &root.join("vault"), &output).is_err(), "{data}");
+            let db = Connection::open(&output)?;
+            for table in ["source_files", "source_rows", "observations", "import_runs"] {
+                let count: i64 = db.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))?;
+                assert_eq!(count, 0);
+            }
+        }
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn gpx_replays_only_when_legacy_order_requires_it() -> Result<()> {
+        struct Counted {
+            input: Cursor<Vec<u8>>,
+            seeks: usize,
+        }
+        impl Read for Counted {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                self.input.read(buf)
+            }
+        }
+        impl std::io::Seek for Counted {
+            fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
+                self.seeks += 1;
+                self.input.seek(pos)
+            }
+        }
+
+        for order in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
+            let db = Connection::open_in_memory()?;
+            init_db(&db)?;
+            let tags = ["wpt", "trkpt", "rtept"];
+            let mut data = String::from("<gpx>");
+            for group in order {
+                let tag = tags[group];
+                data.push_str(&format!("<{tag} lat='1' lon='3'/><{tag} lat='2' lon='3'/>"));
+            }
+            data.push_str("</gpx>");
+            let mut input = Counted { input: Cursor::new(data.into_bytes()), seeks: 0 };
+            let mut tx = db.unchecked_transaction()?;
+            let stats = import_xml(&mut tx, "fixture", &mut input, Kind::Gpx)?;
+            tx.commit()?;
+            assert_eq!(input.seeks, usize::from(order != [0, 1, 2]));
+            assert_eq!((stats.rows, stats.inserted), (6, 6));
+            let mut stmt = db.prepare("SELECT source_table,source_record,latitude FROM observations ORDER BY source_record")?;
+            let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, usize>(1)?, r.get::<_, f64>(2)?)))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            assert_eq!(rows.len(), 6);
+            for (i, (table, index, lat)) in rows.iter().enumerate() {
+                assert_eq!(table, tags[i / 2]);
+                assert_eq!(*index, i + 1);
+                assert_eq!(*lat, if i % 2 == 0 { 1.0 } else { 2.0 });
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn malformed_gpx_discards_provisional_rows() -> Result<()> {
+        let db = Connection::open_in_memory()?;
+        init_db(&db)?;
+        let mut tx = db.unchecked_transaction()?;
+        let data = Cursor::new(b"<gpx><trkpt/><trkpt>");
+        assert!(import_xml(&mut tx, "broken", data, Kind::Gpx).is_err());
+        tx.commit()?;
+        for table in ["source_rows", "observations"] {
+            let n: i64 = db.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))?;
+            assert_eq!(n, 0);
+        }
+        Ok(())
+    }
 }
