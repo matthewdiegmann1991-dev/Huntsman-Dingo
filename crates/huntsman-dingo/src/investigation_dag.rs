@@ -79,18 +79,16 @@ pub fn compile(tasks: &[Task], max_tasks: usize, budget: u64) -> Result<Plan, Pl
         if ready.is_empty() {
             return Err(PlanError::Cycle);
         }
-        for id in &ready {
-            let Some(task) = nodes.get(id.as_str()) else {
-                return Err(PlanError::UnknownDependency(id.clone()));
-            };
-            total_cost = total_cost
-                .checked_add(u64::from(task.cost_units))
-                .ok_or(PlanError::BudgetExceeded)?;
-            if total_cost > budget {
-                return Err(PlanError::BudgetExceeded);
-            }
-            done.insert(id.clone());
-        }
+        // Validate the entire batch before committing any of its tasks.
+        let batch_cost = ready.iter().try_fold(0u64, |sum, id| {
+            sum.checked_add(u64::from(nodes[id.as_str()].cost_units))
+                .ok_or(PlanError::BudgetExceeded)
+        })?;
+        total_cost = total_cost
+            .checked_add(batch_cost)
+            .filter(|cost| *cost <= budget)
+            .ok_or(PlanError::BudgetExceeded)?;
+        done.extend(ready.iter().cloned());
         batches.push(ready);
     }
     Ok(Plan {
@@ -153,6 +151,36 @@ mod tests {
         let tasks = [task("a", &[], true), task("b", &[], true)];
         assert_eq!(compile(&tasks, 1, 2), Err(PlanError::TooManyTasks));
         assert_eq!(compile(&tasks, 2, 1), Err(PlanError::BudgetExceeded));
+    }
+
+    #[test]
+    fn budget_exactly_at_limit_and_empty_plan() {
+        let tasks = [task("b", &["a"], true), task("a", &[], true)];
+        let plan = compile(&tasks, 2, 2).expect("exact budget");
+        assert_eq!(plan.total_cost, 2);
+        assert_eq!(plan.batches.len(), 2);
+        assert_eq!(
+            compile(&[], 0, 0),
+            Ok(Plan {
+                batches: vec![],
+                blocked: vec![],
+                total_cost: 0,
+            })
+        );
+    }
+
+    #[test]
+    fn blocked_chain_does_not_consume_budget() {
+        let tasks = [
+            task("c", &["b"], true),
+            task("b", &["a"], true),
+            task("a", &[], false),
+            task("independent", &[], true),
+        ];
+        let plan = compile(&tasks, 4, 1).expect("only independent task runs");
+        assert_eq!(plan.blocked, vec!["a", "b", "c"]);
+        assert_eq!(plan.batches, vec![vec!["independent".to_owned()]]);
+        assert_eq!(plan.total_cost, 1);
     }
 
     #[test]
