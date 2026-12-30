@@ -105,7 +105,9 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
 trap 'echo "Failed at line $LINENO in $stage" >&2' ERR
-for tool in git cargo rustc getprop sha256sum awk tee grep stat flock tail jq realpath; do command -v "$tool" >/dev/null; done
+for tool in git cargo rustc getprop sha256sum awk tee grep stat flock tail jq realpath; do
+    command -v "$tool" >/dev/null || { echo "BLOCKED: Missing prerequisite: $tool" >&2; exit 77; }
+done
 [[ ${PREFIX:-} == /data/data/com.termux/files/usr && $(uname -m) == aarch64 && $EUID != 0 ]]
 android=$(getprop ro.build.version.release)
 [[ -n $android ]]

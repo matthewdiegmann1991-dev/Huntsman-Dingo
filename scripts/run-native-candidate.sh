@@ -29,6 +29,10 @@ fi
 status=$(git -C "$ROOT" status --porcelain --untracked-files=all) || fail 'Could not inspect checkout status'
 [[ -z $status ]] || fail 'Checkout is not clean'
 [[ -f $ROOT/scripts/check-termux-candidate.sh ]] || fail 'Canonical checker missing'
+# Full acceptance consumes Cargo JSON via jq; fail before allocating a run or building.
+if [[ $mode == full ]]; then
+  command -v jq >/dev/null || fail 'Missing jq'
+fi
 STATE=${HUNTSMAN_VALIDATION_STATE:-$HOME/.local/state/huntsman-dingo/native-validation}
 mkdir -p "$STATE"
 STATE=$(cd "$STATE" && pwd -P)
