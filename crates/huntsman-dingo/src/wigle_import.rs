@@ -25,8 +25,6 @@ impl Kind {
 }
 #[derive(Default)]
 struct Stats { rows: u64, inserted: u64, tables: u64, routes: u64 }
-struct CsvDocument { headers: Vec<String>, rows: Vec<Vec<String>>, metadata: BTreeMap<String,String> }
-
 pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
     let args: Vec<OsString> = args.collect();
     if args.len() < 5 { return Err("usage: wigle-import INPUT --vault PRIVATE_DIR --db DERIVED.sqlite3".into()); }
@@ -349,7 +347,6 @@ fn insert_observation(db: &Connection, hash: &str, table: &str, index: u64, row:
                 field(row,&["serviceuuids","service_uuids","services"]),field(row,&["manufacturerdata","manufacturer_data","mfgdata"]),
                 field(row,&["localname","local_name","devicename"]),raw])?;
     }
-    refresh_observation_matches(db)?;
     Ok(inserted)
 }
 // Match only observations with explicit UTC timestamps accepted by SQLite's ISO-8601 parser.
@@ -398,56 +395,122 @@ fn insert_route(db: &Connection, hash: &str, index: u64, row: &BTreeMap<String,S
     Ok(inserted)
 }
 
-fn csv_records(bytes: &[u8]) -> Result<CsvDocument> {
-    let data = bytes.strip_prefix(&[0xef,0xbb,0xbf]).unwrap_or(bytes);
-    let input = std::str::from_utf8(data)?;
-    let mut records=Vec::new(); let mut row=Vec::new(); let mut cell=String::new();
-    let mut quoted=false; let mut after=false; let mut chars=input.chars().peekable();
-    while let Some(ch)=chars.next() {
+const MAX_CSV_RECORD: usize = 4 * 1024 * 1024;
+const MAX_CSV_FIELDS: usize = 4096;
+
+fn csv_reader(mut input: impl Read) -> Result<impl Iterator<Item = std::io::Result<u8>>> {
+    let mut prefix = Vec::new();
+    input.by_ref().take(3).read_to_end(&mut prefix)?;
+    if prefix == [0xef, 0xbb, 0xbf] {
+        prefix.clear();
+    }
+    Ok(std::io::BufReader::new(std::io::Cursor::new(prefix).chain(input)).bytes())
+}
+
+fn next_csv_record(
+    input: &mut std::iter::Peekable<impl Iterator<Item = std::io::Result<u8>>>,
+) -> Result<Option<Vec<String>>> {
+    let mut row = Vec::new();
+    let mut cell = Vec::new();
+    let mut quoted = false;
+    let mut closed = false;
+    let mut size = 0;
+    while let Some(byte) = input.next() {
+        let byte = byte?;
+        size += 1;
+        if size > MAX_CSV_RECORD {
+            return Err("CSV record exceeds 4 MiB".into());
+        }
         if quoted {
-            match ch { '"' if chars.peek()==Some(&'"') => { chars.next(); cell.push('"'); }, '"' => {quoted=false;after=true;}, _=>cell.push(ch) }
-        } else if after {
-            match ch {
-                ','=>{row.push(std::mem::take(&mut cell));after=false;}
-                '\n'|'\r'=>{row.push(std::mem::take(&mut cell));records.push(std::mem::take(&mut row));after=false;if ch=='\r'&&chars.peek()==Some(&'\n'){chars.next();}}
-                ' '|'\t'=>{}
-                _=>return Err("invalid character after closing CSV quote".into())
+            if byte != b'"' {
+                cell.push(byte);
+            } else if matches!(input.peek(), Some(Ok(b'"'))) {
+                input.next().transpose()?;
+                size += 1;
+                if size > MAX_CSV_RECORD {
+                    return Err("CSV record exceeds 4 MiB".into());
+                }
+                cell.push(b'"');
+            } else {
+                quoted = false;
+                closed = true;
             }
-        } else {
-            match ch {
-                '"' if cell.is_empty()=>quoted=true,
-                '"'=>return Err("quote inside unquoted CSV field".into()),
-                ','=>row.push(std::mem::take(&mut cell)),
-                '\n'|'\r'=>{row.push(std::mem::take(&mut cell));records.push(std::mem::take(&mut row));if ch=='\r'&&chars.peek()==Some(&'\n'){chars.next();}}
-                _=>cell.push(ch)
+            continue;
+        }
+        match byte {
+            b',' | b'\r' | b'\n' => {
+                row.push(String::from_utf8(std::mem::take(&mut cell))?);
+                if byte != b',' {
+                    if byte == b'\r' && matches!(input.peek(), Some(Ok(b'\n'))) {
+                        input.next().transpose()?;
+                    }
+                    return Ok(Some(row));
+                }
+                if row.len() >= MAX_CSV_FIELDS {
+                    return Err("CSV record exceeds 4096 fields".into());
+                }
+                closed = false;
             }
+            b' ' | b'\t' if closed => {}
+            _ if closed => return Err("invalid character after closing CSV quote".into()),
+            b'"' if cell.is_empty() => quoted = true,
+            b'"' => return Err("quote inside unquoted CSV field".into()),
+            _ => cell.push(byte),
         }
     }
-    if quoted{return Err("unterminated CSV quote".into());}
-    if !cell.is_empty()||!row.is_empty()||after{row.push(cell);records.push(row);}
-    if records.is_empty(){return Err("CSV has no records".into());}
-    let meta_idx=usize::from(records[0].first().is_some_and(|s|s.starts_with("WigleWifi-")));
-    let mut meta=BTreeMap::new();
-    if meta_idx==1 {
-        meta.insert("format".into(),records[0][0].clone());
-        for item in records[0].iter().skip(1){if let Some((k,v))=item.split_once('='){meta.insert(k.to_ascii_lowercase(),v.to_string());}}
+    if quoted {
+        return Err("unterminated CSV quote".into());
     }
-    if records.len()<=meta_idx{return Err("CSV has no column header".into());}
-    let headers:Vec<String>=records[meta_idx].iter().map(|s|s.trim().to_ascii_lowercase()).collect();
-    let unique:BTreeSet<_>=headers.iter().collect();
-    if unique.len()!=headers.len(){return Err("CSV contains duplicate column names".into());}
-    Ok(CsvDocument { headers, rows: records.into_iter().skip(meta_idx+1).collect(), metadata: meta })
+    if size == 0 {
+        return Ok(None);
+    }
+    row.push(String::from_utf8(cell)?);
+    Ok(Some(row))
 }
-fn import_csv(db:&Connection,hash:&str,bytes:&[u8])->Result<Stats>{
-    let doc=csv_records(bytes)?;let headers=doc.headers;let rows=doc.rows;let meta=doc.metadata;let mut st=Stats::default();
-    if !meta.is_empty(){insert_raw(db,hash,"csv_metadata",0,&serde_json::to_string(&meta)?)?;}
-    for(i,cells)in rows.iter().enumerate(){
-        if cells.iter().all(String::is_empty){continue;}
-        let mut map=BTreeMap::new();
-        for(n,h)in headers.iter().enumerate(){map.insert(h.clone(),cells.get(n).cloned().unwrap_or_default());}
-        for(n,v)in cells.iter().skip(headers.len()).enumerate(){map.insert(format!("_extra_{}",n+1),v.clone());}
-        st.rows+=1;if insert_observation(db,hash,"csv",(i+1)as u64,&map)?{st.inserted+=1;}
-    }Ok(st)
+
+fn import_csv(db: &Connection, hash: &str, reader: impl Read) -> Result<Stats> {
+    let mut input = csv_reader(reader)?.peekable();
+    let mut headers = next_csv_record(&mut input)?.ok_or("CSV has no records")?;
+    if headers.first().is_some_and(|s| s.starts_with("WigleWifi-")) {
+        let mut meta = BTreeMap::new();
+        meta.insert("format".to_owned(), headers[0].clone());
+        for item in headers.iter().skip(1) {
+            if let Some((key, value)) = item.split_once('=') {
+                meta.insert(key.to_ascii_lowercase(), value.to_owned());
+            }
+        }
+        insert_raw(db, hash, "csv_metadata", 0, &serde_json::to_string(&meta)?)?;
+        headers = next_csv_record(&mut input)?.ok_or("CSV has no column header")?;
+    }
+    for header in &mut headers {
+        *header = header.trim().to_ascii_lowercase();
+    }
+    if headers.iter().collect::<BTreeSet<_>>().len() != headers.len() {
+        return Err("CSV contains duplicate column names".into());
+    }
+    let mut stats = Stats::default();
+    let mut index = 0;
+    while let Some(cells) = next_csv_record(&mut input)? {
+        index += 1;
+        if cells.iter().all(String::is_empty) {
+            continue;
+        }
+        let mut row = SourceRow::new();
+        let mut values = cells.into_iter();
+        for name in &headers {
+            row.insert(name.clone(), values.next().unwrap_or_default());
+        }
+        for (n, value) in values.enumerate() {
+            if row.insert(format!("_extra_{}", n + 1), value).is_some() {
+                return Err("CSV extra field conflicts with named column".into());
+            }
+        }
+        stats.rows += 1;
+        if insert_observation(db, hash, "csv", index, &row)? {
+            stats.inserted += 1;
+        }
+    }
+    Ok(stats)
 }
 
 fn val(v:ValueRef<'_>)->String{
@@ -610,7 +673,7 @@ fn import_path(input:&Path,vault:&Path,db_path:&Path)->Result<Value>{
     let kind = detect(input, prefix)?;
     file.rewind()?;
     let mut bytes = Vec::new();
-    let (hash, vault_path) = if kind == Kind::Sqlite {
+    let (hash, vault_path) = if matches!(kind, Kind::Sqlite | Kind::Csv) {
         let hash = stream_hash(&mut file, length)?;
         file.rewind()?;
         let path = preserve_reader(input, vault, file, length, &hash)?;
@@ -633,7 +696,9 @@ fn import_path(input:&Path,vault:&Path,db_path:&Path)->Result<Value>{
     let tx=db.unchecked_transaction()?;
     tx.execute("INSERT OR IGNORE INTO source_files(source_sha256,original_path,original_name,media_type,byte_length,imported_unix,vault_path) VALUES(?1,?2,?3,?4,?5,?6,?7)",
         params![hash,input.to_string_lossy().to_string(),input.file_name().and_then(|name| name.to_str()).unwrap_or("unknown").to_string(),kind.label(),length as i64,now_unix(),vault_path.to_string_lossy().to_string()])?;
-    let stats=match kind{Kind::Csv=>import_csv(&tx,&hash,&bytes)?,Kind::Sqlite=>import_sqlite(&tx,&hash,&vault_path)?,Kind::Kml|Kind::Gpx=>import_xml(&tx,&hash,&bytes,kind)?};
+    let stats=match kind{Kind::Csv=>import_csv(&tx,&hash,File::open(&vault_path)?)?,Kind::Sqlite=>import_sqlite(&tx,&hash,&vault_path)?,Kind::Kml|Kind::Gpx=>import_xml(&tx,&hash,&bytes,kind)?};
+    // Publish matches once, in the same transaction as all source rows.
+    refresh_observation_matches(&tx)?;
     tx.execute("UPDATE source_files SET source_record_count=?2 WHERE source_sha256=?1",params![hash,stats.rows as i64])?;
     tx.execute("INSERT INTO import_runs(source_sha256,run_unix,rows_seen,rows_inserted,status) VALUES(?1,?2,?3,?4,'complete')",
         params![hash,now_unix(),stats.rows as i64,stats.inserted as i64])?;
@@ -651,11 +716,28 @@ mod tests{
     use super::*;
     #[test]fn csv_quotes_crlf_and_metadata(){
         let b=b"WigleWifi-1.6,model=fixture,release=15\r\nMAC,SSID,FirstSeen,RSSI,CurrentLatitude,CurrentLongitude\r\nAA:BB:CC:DD:EE:FF,\"Cafe, \"\"North\"\"\",2026-12-26 01:02:03,-61,-27.4,153.0\r\n";
-        let doc=csv_records(b).expect("csv");assert_eq!(doc.headers[1],"ssid");assert_eq!(doc.rows[0][1],"Cafe, \"North\"");
-        assert_eq!(doc.metadata.get("model").map(String::as_str),Some("fixture"));
-        assert!(utc_candidate(Some(&doc.rows[0][2])).is_none());
+        let db = Connection::open_in_memory().expect("db");
+        init_db(&db).expect("schema");
+        import_csv(&db, "fixture", &b[..]).expect("csv");
+        let raw = |table: &str| -> Result<SourceRow> {
+            let text: String = db.query_row("SELECT raw_json FROM source_rows WHERE source_table=?1", [table], |r| r.get(0))?;
+            Ok(serde_json::from_str(&text)?)
+        };
+        let row = raw("csv").expect("row");
+        assert_eq!(row["ssid"], "Cafe, \"North\"");
+        assert_eq!(raw("csv_metadata").expect("metadata")["model"], "fixture");
+        assert!(utc_candidate(Some(&row["firstseen"])).is_none());
     }
-    #[test]fn malformed_csv_rejected(){assert!(csv_records(b"a,b\n\"open,x").is_err());assert!(csv_records(b"a,b\nx\"y,z").is_err());}
+
+    #[test]
+    fn malformed_csv_rejected() -> Result<()> {
+        let db = Connection::open_in_memory()?;
+        init_db(&db)?;
+        for input in ["a,b\n\"open,x", "a,b\nx\"y,z", "a,b\n\"x\"y,z", "A,a", "_extra_1\nx,y"] {
+            assert!(import_csv(&db, "bad", input.as_bytes()).is_err());
+        }
+        Ok(())
+    }
     #[test]
     fn routes_and_observations_preserve_raw_rows_and_validate_pairs() {
         let db = Connection::open_in_memory().expect("in-memory database");
@@ -819,6 +901,7 @@ mod tests{
         insert_observation(&db, "ble-source-b", "bluetooth_devices", 1, &make("-62", "2026-12-26T01:03:03Z")).expect("BLE B");
         let ble_count: i64 = db.query_row("SELECT COUNT(*) FROM ble_observations", [], |r| r.get(0)).expect("BLE count");
         assert_eq!(ble_count, 2);
+        refresh_observation_matches(&db).expect("refresh matches");
         let candidate_count: i64 = db.query_row("SELECT COUNT(*) FROM observation_matches WHERE match_status='candidate'", [], |r| r.get(0)).expect("candidate count");
         assert_eq!(candidate_count, 1, "RSSI variation is a candidate, not a confirmed duplicate");
         let original_count: i64 = db.query_row("SELECT COUNT(*) FROM observations", [], |r| r.get(0)).expect("original count");
@@ -826,6 +909,7 @@ mod tests{
         assert_eq!(utc_candidate(Some("2026-12-26 01:02:03")), None);
         insert_observation(&db, "ble-source-c", "bluetooth_devices", 1, &make("-60", "2026-12-26T01:02:03Z")).expect("BLE exact");
         insert_observation(&db, "ble-source-d", "bluetooth_devices", 1, &make("-60", "2026-12-26T01:10:03Z")).expect("BLE outside time window");
+        refresh_observation_matches(&db).expect("refresh matches");
         let candidate_total: i64 = db.query_row("SELECT COUNT(*) FROM observation_matches WHERE match_status='candidate'", [], |r| r.get(0)).expect("candidate total");
         assert_eq!(candidate_total, 2, "only pairs within 120 seconds become candidates");
         let confirmed: i64 = db.query_row("SELECT COUNT(*) FROM observation_matches WHERE match_status='confirmed'", [], |r| r.get(0)).expect("confirmed");
@@ -845,6 +929,7 @@ mod tests{
         assert_eq!(count, 1);
         let normalized: Option<String> = db.query_row("SELECT address_normalized FROM ble_observations", [], |r| r.get(0)).expect("normalized");
         assert_eq!(normalized, None);
+        refresh_observation_matches(&db).expect("refresh matches");
         let matches: i64 = db.query_row("SELECT COUNT(*) FROM observation_matches", [], |r| r.get(0)).expect("matches");
         assert_eq!(matches, 0);
     }
@@ -999,6 +1084,73 @@ mod streaming_tests {
         )?;
         assert_eq!(ssid, "new");
         drop(db);
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod csv_stream_tests {
+    use super::*;
+
+    #[test]
+    fn csv_handles_bom_buffer_splits_multiline_and_eof() -> Result<()> {
+        let text = format!("\u{feff}\"{}\"\"é\r\n雪\",tail\r\nlast,", "a".repeat(8187));
+        let mut input = csv_reader(text.as_bytes())?.peekable();
+        let row = next_csv_record(&mut input)?.ok_or("missing row")?;
+        assert_eq!(row[0], format!("{}\"é\r\n雪", "a".repeat(8187)));
+        assert_eq!(row[1], "tail");
+        assert_eq!(next_csv_record(&mut input)?.ok_or("missing tail")?, ["last", ""]);
+        assert!(next_csv_record(&mut input)?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn csv_limits_and_invalid_utf8_roll_back_prior_rows() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("hd-csv-{}", std::process::id()));
+        fs::create_dir(&root)?;
+        let path = root.join("input.csv");
+        let output = root.join("derived.db");
+        let vault = root.join("vault");
+        for (tail, message) in [
+            (vec![b'x'; MAX_CSV_RECORD + 1], "4 MiB"),
+            (vec![b','; MAX_CSV_FIELDS], "4096 fields"),
+            (vec![0xff], "utf-8"),
+            (vec![b'"'], "unterminated"),
+        ] {
+            let mut bytes = b"WigleWifi-1.6,model=test\nSSID\nvalid\n".to_vec();
+            bytes.extend(tail);
+            fs::write(&path, bytes)?;
+            let result = import_path(&path, &vault, &output);
+            assert!(matches!(result, Err(e) if e.to_string().contains(message)));
+            let db = Connection::open(&output)?;
+            for table in ["source_files", "source_rows", "observations", "import_runs"] {
+                let count: i64 = db.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))?;
+                assert_eq!(count, 0);
+            }
+        }
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn csv_matches_committed_across_sources_once() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("hd-csv-match-{}", std::process::id()));
+        fs::create_dir(&root)?;
+        let output = root.join("derived.db");
+        let vault = root.join("vault");
+        for name in ["one", "two", "two"] {
+            let path = root.join(format!("{name}.csv"));
+            let data = format!("WigleWifi-1.6,model={name}\nMAC,Type,FirstSeen,RSSI\n02:00:00:00:00:01,WIFI,2026-12-26T01:02:03Z,-60\n");
+            fs::write(&path, data)?;
+            import_path(&path, &vault, &output)?;
+        }
+        let count: i64 = Connection::open(&output)?.query_row(
+            "SELECT COUNT(*) FROM observation_matches WHERE match_status='confirmed'",
+            [],
+            |r| r.get(0),
+        )?;
+        assert_eq!(count, 1);
         fs::remove_dir_all(root)?;
         Ok(())
     }
