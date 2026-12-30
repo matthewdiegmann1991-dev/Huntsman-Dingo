@@ -61,7 +61,12 @@ pub fn compile(tasks: &[Task], max_tasks: usize, budget: u64) -> Result<Plan, Pl
             if done.contains(*id) || blocked.contains(*id) {
                 continue;
             }
-            if !task.authorised || task.dependencies.iter().any(|d| blocked.contains(d.as_str())) {
+            if !task.authorised
+                || task
+                    .dependencies
+                    .iter()
+                    .any(|d| blocked.contains(d.as_str()))
+            {
                 newly_blocked.push((*id).to_owned());
             } else if task.dependencies.iter().all(|d| done.contains(d.as_str())) {
                 ready.push((*id).to_owned());
@@ -110,7 +115,11 @@ mod tests {
 
     #[test]
     fn deterministic_dependency_batches() {
-        let tasks = [task("z", &["a"], true), task("a", &[], true), task("b", &[], true)];
+        let tasks = [
+            task("z", &["a"], true),
+            task("a", &[], true),
+            task("b", &[], true),
+        ];
         let plan = compile(&tasks, 3, 3).expect("valid DAG");
         assert_eq!(
             plan.batches,
@@ -129,7 +138,10 @@ mod tests {
 
     #[test]
     fn rejects_cycles_and_missing_dependencies() {
-        assert_eq!(compile(&[task("a", &["a"], true)], 1, 1), Err(PlanError::Cycle));
+        assert_eq!(
+            compile(&[task("a", &["a"], true)], 1, 1),
+            Err(PlanError::Cycle)
+        );
         assert_eq!(
             compile(&[task("a", &["missing"], true)], 1, 1),
             Err(PlanError::UnknownDependency("missing".to_owned()))
@@ -151,6 +163,9 @@ mod tests {
         );
         let mut t = task("a", &[], true);
         t.cost_units = 0;
-        assert_eq!(compile(&[t], 1, 1), Err(PlanError::InvalidCost("a".to_owned())));
+        assert_eq!(
+            compile(&[t], 1, 1),
+            Err(PlanError::InvalidCost("a".to_owned()))
+        );
     }
 }
