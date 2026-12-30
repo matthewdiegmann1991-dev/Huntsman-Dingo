@@ -8,7 +8,7 @@ use std::{
     error::Error,
     ffi::OsString,
     fs::{self, File, OpenOptions},
-    io::{Read, Write},
+    io::Read,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -26,7 +26,6 @@ impl Kind {
 #[derive(Default)]
 struct Stats { rows: u64, inserted: u64, tables: u64, routes: u64 }
 struct CsvDocument { headers: Vec<String>, rows: Vec<Vec<String>>, metadata: BTreeMap<String,String> }
-struct SqliteTableData { columns: Vec<String>, rows: Vec<BTreeMap<String,String>> }
 
 pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
     let args: Vec<OsString> = args.collect();
@@ -85,7 +84,28 @@ fn check_vault_handle(path: &Path, file: &File, directory: bool) -> Result<()> {
     Ok(())
 }
 
+fn stream_hash(reader: impl Read, length: u64) -> Result<String> {
+    let mut context = ring::digest::Context::new(&SHA256);
+    let mut buffer = [0; 16 * 1024];
+    let mut limited = reader.take(length + 1);
+    loop {
+        let count = limited.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        context.update(&buffer[..count]);
+    }
+    if limited.limit() != 1 {
+        return Err("unexpected evidence length".into());
+    }
+    Ok(digest_hex(context.finish()))
+}
+
 fn preserve_original(input: &Path, vault: &Path, bytes: &[u8], hash: &str) -> Result<PathBuf> {
+    preserve_reader(input, vault, bytes, bytes.len() as u64, hash)
+}
+
+fn preserve_reader(input: &Path, vault: &Path, reader: impl Read, length: u64, hash: &str) -> Result<PathBuf> {
     #[cfg(unix)]
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 
@@ -109,30 +129,20 @@ fn preserve_original(input: &Path, vault: &Path, bytes: &[u8], hash: &str) -> Re
     options.mode(0o600);
     match options.open(&target) {
         Ok(mut file) => {
-            file.write_all(bytes)?;
+            std::io::copy(&mut reader.take(length + 1), &mut file)?;
             file.sync_all()?;
         }
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(e) => return Err(e.into()),
     }
     let entry = fs::symlink_metadata(&target)?;
-    if !entry.is_file() || entry.len() != bytes.len() as u64 {
+    if !entry.is_file() || entry.len() != length {
         return Err("invalid vault object type or size".into());
     }
     let mut file = File::open(&target)?;
     #[cfg(unix)]
     check_vault_handle(&target, &file, false)?;
-    let mut verifier = ring::digest::Context::new(&SHA256);
-    let mut buffer = [0_u8; 16 * 1024];
-    let mut reader = (&mut file).take(entry.len() + 1);
-    loop {
-        let count = reader.read(&mut buffer)?;
-        if count == 0 {
-            break;
-        }
-        verifier.update(&buffer[..count]);
-    }
-    if digest_hex(verifier.finish()) != hash {
+    if stream_hash(&mut file, length)? != hash {
         return Err("vault collision or modified original".into());
     }
     #[cfg(unix)]
@@ -444,14 +454,33 @@ fn val(v:ValueRef<'_>)->String{
     match v{ValueRef::Null=>String::new(),ValueRef::Integer(x)=>x.to_string(),ValueRef::Real(x)=>x.to_string(),
         ValueRef::Text(x)=>String::from_utf8_lossy(x).into_owned(),ValueRef::Blob(x)=>format!("hex:{}",x.iter().map(|b|format!("{b:02x}")).collect::<String>())}
 }
-fn read_table(source:&Connection,table:&str)->Result<SqliteTableData>{
-    let esc=table.replace('"',"\"\"");
-    let mut stmt=source.prepare(&format!("SELECT * FROM \"{esc}\""))?;
-    let names:Vec<String>=stmt.column_names().iter().map(|s|s.to_ascii_lowercase()).collect();
-    let mut rows=Vec::new();let mut cursor=stmt.query([])?;
-    while let Some(r)=cursor.next()?{let mut map=BTreeMap::new();for(i,n)in names.iter().enumerate(){map.insert(n.clone(),val(r.get_ref(i)?));}rows.push(map);}
-    Ok(SqliteTableData { columns: names, rows })
+type SourceRow = BTreeMap<String, String>;
+
+fn scan_table(
+    source: &Connection,
+    table: &str,
+    mut visit: impl FnMut(u64, SourceRow) -> Result<()>,
+) -> Result<(Vec<String>, u64)> {
+    let escaped = table.replace('"', "\"\"");
+    let mut stmt = source.prepare(&format!("SELECT * FROM \"{escaped}\""))?;
+    let columns: Vec<_> = stmt.column_names().iter().map(|s| s.to_ascii_lowercase()).collect();
+    let mut cursor = stmt.query([])?;
+    let mut count = 0;
+    while let Some(row) = cursor.next()? {
+        let mut fields = SourceRow::new();
+        for (index, name) in columns.iter().enumerate() {
+            fields.insert(name.clone(), val(row.get_ref(index)?));
+        }
+        count += 1;
+        visit(count, fields)?;
+    }
+    Ok((columns, count))
 }
+
+fn network_key(address: &str) -> String {
+    normalize_bssid(address).unwrap_or_else(|| address.to_ascii_lowercase())
+}
+
 fn import_sqlite(db:&Connection,hash:&str,path:&Path)->Result<Stats>{
     let source=Connection::open_with_flags(path,OpenFlags::SQLITE_OPEN_READ_ONLY|OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
     source.pragma_update(None,"query_only","ON")?;
@@ -459,29 +488,57 @@ fn import_sqlite(db:&Connection,hash:&str,path:&Path)->Result<Stats>{
     if check!="ok"{return Err(format!("source SQLite quick_check failed: {check}").into());}
     let mut s=source.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")?;
     let names=s.query_map([],|r|r.get::<_,String>(0))?.collect::<std::result::Result<Vec<_>,_>>()?;drop(s);
-    let network=if names.iter().any(|n|n=="network"){read_table(&source,"network")?.rows.into_iter().filter_map(|r|{
-        let raw_bssid=field(&r,&["bssid","mac"])?;let b=normalize_bssid(raw_bssid).unwrap_or_else(||raw_bssid.to_ascii_lowercase());Some((b,r))
-    }).collect::<BTreeMap<_,_>>()}else{BTreeMap::new()};
-    let mut st=Stats::default();
-    for table in names{
-        let data=read_table(&source,&table)?;let cols=data.columns;let rows=data.rows;
-        db.execute("INSERT OR REPLACE INTO source_tables(source_sha256,table_name,columns_json,row_count) VALUES(?1,?2,?3,?4)",
-            params![hash,table,serde_json::to_string(&cols)?,rows.len()as i64])?;
-        st.tables+=1;
-        for(i,rawrow)in rows.iter().enumerate(){
-            let n=(i+1)as u64;st.rows+=1;
-            let raw=serde_json::to_string(rawrow)?;
-            if insert_raw(db,hash,&table,n,&raw)?{st.inserted+=1;}
-            if table=="route"{if insert_route(db,hash,n,rawrow)?{st.routes+=1;}continue;}
-            let mut merged=rawrow.clone();
-            if table=="location"{
-                if let Some(raw_bssid)=field(rawrow,&["bssid"]){let b=normalize_bssid(raw_bssid).unwrap_or_else(||raw_bssid.to_ascii_lowercase());
-                    if let Some(net)=network.get(&b){for(k,v)in net{if !v.is_empty(){merged.entry(k.clone()).or_insert_with(||v.clone());}}}
+    // A private temporary SQLite database keeps the lookup out of the evidence schema.
+    let mut index = Connection::open("")?;
+    index.execute_batch("PRAGMA cache_size=-1024; CREATE TABLE networks(id TEXT PRIMARY KEY, data TEXT NOT NULL) WITHOUT ROWID;")?;
+    if names.iter().any(|name| name == "network") {
+        let tx = index.transaction()?;
+        {
+            let mut put = tx.prepare("INSERT OR REPLACE INTO networks VALUES(?1,?2)")?;
+            scan_table(&source, "network", |_, row| {
+                if let Some(address) = field(&row, &["bssid", "mac"]) {
+                    put.execute(params![network_key(address), serde_json::to_string(&row)?])?;
+                }
+                Ok(())
+            })?;
+        }
+        tx.commit()?;
+    }
+    let mut lookup = index.prepare("SELECT data FROM networks WHERE id=?1")?;
+    let mut stats = Stats::default();
+    for table in names {
+        let (columns, count) = scan_table(&source, &table, |n, mut row| {
+            stats.rows += 1;
+            if insert_raw(db, hash, &table, n, &serde_json::to_string(&row)?)? {
+                stats.inserted += 1;
+            }
+            if table == "route" {
+                if insert_route(db, hash, n, &row)? {
+                    stats.routes += 1;
+                }
+                return Ok(());
+            }
+            if table == "location" {
+                if let Some(address) = field(&row, &["bssid"]) {
+                    let mut matches = lookup.query([network_key(address)])?;
+                    if let Some(found) = matches.next()? {
+                        let data: String = found.get(0)?;
+                        for (key, value) in serde_json::from_str::<SourceRow>(&data)? {
+                            if !value.is_empty() {
+                                row.entry(key).or_insert(value);
+                            }
+                        }
+                    }
                 }
             }
-            let _ = insert_observation(db,hash,&table,n,&merged)?;
-        }
-    }Ok(st)
+            insert_observation(db, hash, &table, n, &row)?;
+            Ok(())
+        })?;
+        db.execute("INSERT OR REPLACE INTO source_tables(source_sha256,table_name,columns_json,row_count) VALUES(?1,?2,?3,?4)",
+            params![hash, table, serde_json::to_string(&columns)?, count])?;
+        stats.tables += 1;
+    }
+    Ok(stats)
 }
 
 fn attrs(open:&str)->BTreeMap<String,String>{
@@ -544,21 +601,44 @@ fn import_path(input:&Path,vault:&Path,db_path:&Path)->Result<Value>{
     let before=fs::metadata(input)?;if !before.is_file(){return Err("input must be a regular file".into());}
     if before.len()>MAX_INPUT{return Err("input exceeds 512 MiB safety limit".into());}
     if input.canonicalize().ok()==db_path.canonicalize().ok()&&db_path.exists(){return Err("derived database must not be the source file".into());}
-    let file=File::open(input)?;let mut bytes=Vec::with_capacity(before.len()as usize);file.take(MAX_INPUT+1).read_to_end(&mut bytes)?;
-    if bytes.len()as u64!=before.len(){return Err("input size changed while reading".into());}
-    let after=fs::metadata(input)?;if after.len()!=before.len()||after.modified().ok()!=before.modified().ok(){return Err("input changed during acquisition".into());}
-    let hash=sha256(&bytes);let kind=detect(input,&bytes)?;let vault_path=preserve_original(input,vault,&bytes,&hash)?;
+    use std::io::Seek;
+    let mut file = File::open(input)?;
+    let length = before.len();
+    let mut header = [0; 16];
+    let prefix = &mut header[..length.min(16) as usize];
+    file.read_exact(prefix)?;
+    let kind = detect(input, prefix)?;
+    file.rewind()?;
+    let mut bytes = Vec::new();
+    let (hash, vault_path) = if kind == Kind::Sqlite {
+        let hash = stream_hash(&mut file, length)?;
+        file.rewind()?;
+        let path = preserve_reader(input, vault, file, length, &hash)?;
+        (hash, path)
+    } else {
+        file.take(length + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 != length {
+            return Err("input size changed while reading".into());
+        }
+        let hash = sha256(&bytes);
+        let path = preserve_original(input, vault, &bytes, &hash)?;
+        (hash, path)
+    };
+    let after = fs::metadata(input)?;
+    if after.len() != length || after.modified().ok() != before.modified().ok() {
+        return Err("input changed during acquisition".into());
+    }
     if let Some(parent)=db_path.parent().filter(|p|!p.as_os_str().is_empty()){fs::create_dir_all(parent)?;}
     let db=Connection::open(db_path)?;set_mode(db_path,0o600)?;init_db(&db)?;
     let tx=db.unchecked_transaction()?;
     tx.execute("INSERT OR IGNORE INTO source_files(source_sha256,original_path,original_name,media_type,byte_length,imported_unix,vault_path) VALUES(?1,?2,?3,?4,?5,?6,?7)",
-        params![hash,input.to_string_lossy().to_string(),input.file_name().and_then(|name| name.to_str()).unwrap_or("unknown").to_string(),kind.label(),bytes.len()as i64,now_unix(),vault_path.to_string_lossy().to_string()])?;
+        params![hash,input.to_string_lossy().to_string(),input.file_name().and_then(|name| name.to_str()).unwrap_or("unknown").to_string(),kind.label(),length as i64,now_unix(),vault_path.to_string_lossy().to_string()])?;
     let stats=match kind{Kind::Csv=>import_csv(&tx,&hash,&bytes)?,Kind::Sqlite=>import_sqlite(&tx,&hash,&vault_path)?,Kind::Kml|Kind::Gpx=>import_xml(&tx,&hash,&bytes,kind)?};
     tx.execute("UPDATE source_files SET source_record_count=?2 WHERE source_sha256=?1",params![hash,stats.rows as i64])?;
     tx.execute("INSERT INTO import_runs(source_sha256,run_unix,rows_seen,rows_inserted,status) VALUES(?1,?2,?3,?4,'complete')",
         params![hash,now_unix(),stats.rows as i64,stats.inserted as i64])?;
     tx.commit()?;
-    Ok(json!({"status":"complete","source_sha256":hash,"media_type":kind.label(),"byte_length":bytes.len(),
+    Ok(json!({"status":"complete","source_sha256":hash,"media_type":kind.label(),"byte_length":length,
         "original_path":input.to_string_lossy(),"write_protected_vault_path":vault_path.to_string_lossy(),
         "rows_seen":stats.rows,"new_raw_rows":stats.inserted,"sqlite_tables_discovered":stats.tables,"route_points":stats.routes,
         "original_modified":false,"idempotency":"source digest + table + record number",
@@ -867,6 +947,59 @@ mod vault_tests {
         fs::write(&path, vec![43; bytes.len()])?;
         assert!(preserve_original(input, &vault, &bytes, &hash).is_err());
         fs::remove_dir_all(vault)?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod streaming_tests {
+    use super::*;
+
+    #[test]
+    fn hash_rejects_short_and_growing_inputs() -> Result<()> {
+        let bytes = vec![7; 32_769];
+        assert_eq!(stream_hash(bytes.as_slice(), 32_769)?, sha256(&bytes));
+        assert!(stream_hash(bytes.as_slice(), 32_768).is_err());
+        assert!(stream_hash(bytes.as_slice(), 32_770).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn interrupted_import_rolls_back_then_retries_with_last_network_match() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("hd-stream-{}", std::process::id()));
+        fs::create_dir(&root)?;
+        let input = root.join("fixture.db");
+        let vault = root.join("vault");
+        let output = root.join("derived.db");
+        Connection::open(&input)?.execute_batch(
+            "CREATE TABLE location(bssid TEXT);
+             INSERT INTO location VALUES('02:00:00:00:00:01');
+             CREATE TABLE network(bssid TEXT,ssid TEXT);
+             INSERT INTO network VALUES('02:00:00:00:00:01','old'),('02:00:00:00:00:01','new');
+             CREATE TABLE route(lat REAL,lon REAL);
+             INSERT INTO route VALUES(1,2),(3,4);",
+        )?;
+        let db = Connection::open(&output)?;
+        init_db(&db)?;
+        db.execute_batch(
+            "CREATE TRIGGER stop_import BEFORE INSERT ON routes WHEN NEW.source_record=2
+             BEGIN SELECT RAISE(ABORT,'fixture failure'); END;",
+        )?;
+        let result = import_path(&input, &vault, &output);
+        assert!(matches!(result, Err(e) if e.to_string().contains("fixture failure")));
+        for table in ["source_files", "source_tables", "source_rows", "observations", "routes", "import_runs"] {
+            let count: i64 = db.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))?;
+            assert_eq!(count, 0, "{table}");
+        }
+        db.execute_batch("DROP TRIGGER stop_import")?;
+        assert_eq!(import_path(&input, &vault, &output)?["new_raw_rows"], 5);
+        assert_eq!(import_path(&input, &vault, &output)?["new_raw_rows"], 0);
+        let ssid: String = db.query_row(
+            "SELECT ssid FROM observations WHERE source_table='location'", [], |r| r.get(0),
+        )?;
+        assert_eq!(ssid, "new");
+        drop(db);
+        fs::remove_dir_all(root)?;
         Ok(())
     }
 }
