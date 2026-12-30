@@ -481,6 +481,9 @@ fn handle(mut s: TcpStream, port: u16) -> std::io::Result<()> {
         "GET /api/status HTTP/1.1" | "GET /api/status HTTP/1.0" => {
             send(&mut s, "200 OK", "application/json", STATUS)
         }
+        "GET /api/lab-policy HTTP/1.1" if case_request_allowed(&req, port) => {
+            send(&mut s, "200 OK", "application/json", &lab_policy_json())
+        }
         "GET /api/diagnostics HTTP/1.1" if case_request_allowed(&req, port) => {
             send(&mut s, "200 OK", "application/json", &runtime_diagnostics())
         }
@@ -630,6 +633,22 @@ fn resolve(h: &str) -> Result<Vec<String>, String> {
     v.dedup();
     Ok(v)
 }
+const LAB_PROFILES: [(&str, &str); 3] =
+    [("fixture", "none"), ("lab", "127.0.0.1"), ("lab", "::1")];
+
+fn lab_policy_json() -> String {
+    serde_json::json!({
+        "schema": "huntsman-lab-policy-v1",
+        "profiles": LAB_PROFILES.iter().map(|(mode, target)| {
+            serde_json::json!({"mode": mode, "target": target})
+        }).collect::<Vec<_>>(),
+        "required_budget": "0",
+        "network_action": false,
+        "enforces_network_isolation": false,
+        "grants_authorisation": false
+    }).to_string()
+}
+
 /// Offline policy preflight only. Does not grant authorisation or enforce network isolation.
 fn lab_preflight(args: &[String]) -> Result<(), String> {
     let [mode, target, budget] = args else {
@@ -638,14 +657,19 @@ fn lab_preflight(args: &[String]) -> Result<(), String> {
     if budget != "0" {
         return Err("BLOCKED: budget must be zero.".into());
     }
-    match (mode.as_str(), target.as_str()) {
-        ("fixture", "none") | ("lab", "127.0.0.1") | ("lab", "::1") => Ok(()),
-        _ => Err("BLOCKED: profile or literal target not allowed.".into()),
+    if LAB_PROFILES.contains(&(mode.as_str(), target.as_str())) {
+        Ok(())
+    } else {
+        Err("BLOCKED: profile or literal target not allowed.".into())
     }
 }
 
 fn run(a: &[String]) -> Result<(), String> {
     match a {
+        [c] if c == "lab-policy" => {
+            println!("{}", lab_policy_json());
+            Ok(())
+        }
         [c, args @ ..] if c == "lab-preflight" => {
             lab_preflight(args)?;
             println!("PASS: offline profile check only; no network action taken.");
@@ -695,7 +719,7 @@ fn run(a: &[String]) -> Result<(), String> {
             }
             Ok(())
         }
-        _ => Err("usage: huntsman-dingo status | lab-preflight <profile> <target> 0 | organisation-audit [case-id] | organisation-history <case-id> | organisation-export <case-id> <revision> | sitemap-audit <file.xml> [later.xml] --as-of <day> [--prior-sha256 <digest>] | snapshot-audit <prior.csv> <later.csv> --cutoff <day> [--id-column <name>] [--financial] [--summary] [--prior-sha256 <digest>] | serve [port] | service-identity <pid> <binary> | service-lock-status <lock-dir> | resolve <hostname> | ip-inspect <ip-address> | investigation-create <title> | incident-import-hibp <case-id> | incident-import-owned <case-id> | incident-import-catalogue <case-id> | incident-import-stix <case-id> | incident-import-page <case-id> | incident-import-ecs <case-id> | incident-import-cef <case-id> | incident-import-ocsf <case-id>".into()),
+        _ => Err("usage: huntsman-dingo status | lab-policy | lab-preflight <profile> <target> 0 | organisation-audit [case-id] | organisation-history <case-id> | organisation-export <case-id> <revision> | sitemap-audit <file.xml> [later.xml] --as-of <day> [--prior-sha256 <digest>] | snapshot-audit <prior.csv> <later.csv> --cutoff <day> [--id-column <name>] [--financial] [--summary] [--prior-sha256 <digest>] | serve [port] | service-identity <pid> <binary> | service-lock-status <lock-dir> | resolve <hostname> | ip-inspect <ip-address> | investigation-create <title> | incident-import-hibp <case-id> | incident-import-owned <case-id> | incident-import-catalogue <case-id> | incident-import-stix <case-id> | incident-import-page <case-id> | incident-import-ecs <case-id> | incident-import-cef <case-id> | incident-import-ocsf <case-id>".into()),
     }
 }
 fn main() -> ExitCode {
@@ -710,6 +734,58 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn lab_policy_reports_actual_profiles_and_limitations() {
+        let policy: serde_json::Value =
+            serde_json::from_str(&lab_policy_json()).expect("valid policy JSON");
+        assert_eq!(policy["schema"], "huntsman-lab-policy-v1");
+        assert_eq!(policy["required_budget"], "0");
+        assert_eq!(policy["network_action"], false);
+        assert_eq!(policy["enforces_network_isolation"], false);
+        assert_eq!(policy["grants_authorisation"], false);
+        let profiles = policy["profiles"].as_array().expect("profile list");
+        assert_eq!(profiles.len(), LAB_PROFILES.len());
+        for (profile, (mode, target)) in profiles.iter().zip(LAB_PROFILES) {
+            assert_eq!(profile["mode"], mode);
+            assert_eq!(profile["target"], target);
+            assert!(lab_preflight(&[mode.into(), target.into(), "0".into()]).is_ok());
+        }
+    }
+
+    #[test]
+    fn lab_policy_http_requires_literal_loopback_host() -> Result<(), Box<dyn std::error::Error>> {
+        for host_ok in [true, false] {
+            let listener = TcpListener::bind("127.0.0.1:0")?;
+            let address = listener.local_addr()?;
+            let host = if host_ok {
+                format!("127.0.0.1:{}", address.port())
+            } else {
+                "example.com".to_owned()
+            };
+            let client = std::thread::spawn(move || -> std::io::Result<Vec<u8>> {
+                let mut stream = TcpStream::connect(address)?;
+                stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+                stream.write_all(
+                    format!("GET /api/lab-policy HTTP/1.1\r\nHost: {host}\r\n\r\n").as_bytes(),
+                )?;
+                stream.shutdown(std::net::Shutdown::Write)?;
+                let mut response = Vec::new();
+                stream.read_to_end(&mut response)?;
+                Ok(response)
+            });
+            let (stream, _) = listener.accept()?;
+            handle(stream, address.port())?;
+            let response = String::from_utf8(client.join().map_err(|_| "client thread panicked")??)?;
+            if host_ok {
+                assert!(response.starts_with("HTTP/1.1 200 OK"));
+                assert!(response.ends_with(&lab_policy_json()));
+            } else {
+                assert!(response.starts_with("HTTP/1.1 404 Not Found"));
+            }
+        }
+        Ok(())
+    }
+
     #[test]
     fn lab_preflight_accepts_only_zero_budget_local_profiles() {
         for (input, expected) in [
