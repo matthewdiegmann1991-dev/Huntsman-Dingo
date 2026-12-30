@@ -67,4 +67,6 @@ jobs:
       - name: Python syntax
         run: python3 -m compileall -q scripts
       - name: Completion records
-        run: python3 scripts/validate-completion.py
+        run: |
+          python3 -B scripts/test-completion-validation.py
+          python3 -B scripts/validate-completion.py
