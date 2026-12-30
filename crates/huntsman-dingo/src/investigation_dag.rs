@@ -58,7 +58,7 @@ pub fn compile(tasks: &[Task], max_tasks: usize, budget: u64) -> Result<Plan, Pl
         let mut ready = Vec::new();
         let mut newly_blocked = Vec::new();
         for (id, task) in &nodes {
-            if done.contains(id) || blocked.contains(id) {
+            if done.contains(*id) || blocked.contains(*id) {
                 continue;
             }
             if !task.authorised || task.dependencies.iter().any(|d| blocked.contains(d.as_str())) {
@@ -112,7 +112,10 @@ mod tests {
     fn deterministic_dependency_batches() {
         let tasks = [task("z", &["a"], true), task("a", &[], true), task("b", &[], true)];
         let plan = compile(&tasks, 3, 3).expect("valid DAG");
-        assert_eq!(plan.batches, vec![vec!["a".to_owned(), "b".to_owned()], vec!["z".to_owned()]]);
+        assert_eq!(
+            plan.batches,
+            vec![vec!["a".to_owned(), "b".to_owned()], vec!["z".to_owned()]]
+        );
         assert_eq!(plan.total_cost, 3);
     }
 
@@ -127,8 +130,10 @@ mod tests {
     #[test]
     fn rejects_cycles_and_missing_dependencies() {
         assert_eq!(compile(&[task("a", &["a"], true)], 1, 1), Err(PlanError::Cycle));
-        assert_eq!(compile(&[task("a", &["missing"], true)], 1, 1),
-            Err(PlanError::UnknownDependency("missing".to_owned())));
+        assert_eq!(
+            compile(&[task("a", &["missing"], true)], 1, 1),
+            Err(PlanError::UnknownDependency("missing".to_owned()))
+        );
     }
 
     #[test]
@@ -140,8 +145,10 @@ mod tests {
 
     #[test]
     fn rejects_duplicates_and_zero_cost() {
-        assert_eq!(compile(&[task("a", &[], true), task("a", &[], true)], 2, 2),
-            Err(PlanError::DuplicateId("a".to_owned())));
+        assert_eq!(
+            compile(&[task("a", &[], true), task("a", &[], true)], 2, 2),
+            Err(PlanError::DuplicateId("a".to_owned()))
+        );
         let mut t = task("a", &[], true);
         t.cost_units = 0;
         assert_eq!(compile(&[t], 1, 1), Err(PlanError::InvalidCost("a".to_owned())));
