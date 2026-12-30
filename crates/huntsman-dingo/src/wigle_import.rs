@@ -99,6 +99,7 @@ fn stream_hash(reader: impl Read, length: u64) -> Result<String> {
     Ok(digest_hex(context.finish()))
 }
 
+#[cfg(test)]
 fn preserve_original(input: &Path, vault: &Path, bytes: &[u8], hash: &str) -> Result<PathBuf> {
     preserve_reader(input, vault, bytes, bytes.len() as u64, hash)
 }
@@ -604,60 +605,175 @@ fn import_sqlite(db:&Connection,hash:&str,path:&Path)->Result<Stats>{
     Ok(stats)
 }
 
-fn attrs(open:&str)->BTreeMap<String,String>{
-    let mut out=BTreeMap::new();let b=open.as_bytes();let mut i=open.find(char::is_whitespace).unwrap_or(open.len());
-    while i<b.len(){
-        while i<b.len()&&(b[i].is_ascii_whitespace()||b[i]==b'/'||b[i]==b'>'){i+=1;}
-        let start=i;while i<b.len()&&(b[i].is_ascii_alphanumeric()||b"_-:".contains(&b[i])){i+=1;}
-        if start==i{i+=1;continue;}
-        let key=open[start..i].rsplit(':').next().unwrap_or("").to_ascii_lowercase();
-        while i<b.len()&&b[i].is_ascii_whitespace(){i+=1;}
-        if b.get(i)!=Some(&b'='){continue;}i+=1;
-        while i<b.len()&&b[i].is_ascii_whitespace(){i+=1;}
-        let Some(&q)=b.get(i)else{break;};if q!=b'\''&&q!=b'"'{continue;}i+=1;let v=i;
-        while i<b.len()&&b[i]!=q{i+=1;}if i<=b.len(){out.insert(key,decode_xml(&open[v..i]));}i=i.saturating_add(1);
-    }out
+const XML_LIMIT: usize = 4 * 1024 * 1024;
+
+fn xml_group(kind: Kind, name: &str) -> Option<usize> {
+    match (kind, name) {
+        (Kind::Kml, "Placemark") | (Kind::Gpx, "wpt") => Some(0),
+        (Kind::Gpx, "trkpt") => Some(1),
+        (Kind::Gpx, "rtept") => Some(2),
+        _ => None,
+    }
 }
-fn decode_xml(s:&str)->String{s.replace("&amp;","&").replace("&lt;","<").replace("&gt;",">").replace("&quot;","\"").replace("&apos;","'")}
-fn tag_text(body:&str,tag:&str)->Option<String>{
-    let open=format!("<{tag}");let p=body.find(&open)?;let gt=body[p..].find('>')?+p+1;let close=format!("</{tag}>");let end=body[gt..].find(&close)?+gt;
-    let v=body[gt..end].trim();if v.is_empty(){None}else{Some(decode_xml(v))}
+
+#[derive(Default)]
+struct XmlRecord {
+    fields: SourceRow,
+    depth: usize,
+    size: usize,
+    data_key: Option<String>,
+    text: String,
 }
-fn blocks<'a>(input:&'a str,tag:&str)->Vec<(BTreeMap<String,String>,&'a str)>{
-    let mut out=Vec::new();let open=format!("<{tag}");let close=format!("</{tag}>");let mut p=0;
-    while let Some(rel)=input[p..].find(&open){
-        let start=p+rel;let boundary=input.as_bytes().get(start+open.len()).copied();
-        if boundary.is_some_and(|b|b.is_ascii_alphanumeric()||b==b'_'||b==b'-'){p=start+open.len();continue;}
-        let Some(g)=input[start..].find('>')else{break;};let gt=start+g;let opening=&input[start..=gt];let a=attrs(opening);
-        if opening.trim_end().ends_with("/>"){out.push((a,""));p=gt+1;continue;}
-        let Some(e)=input[gt+1..].find(&close)else{break;};let end=gt+1+e;out.push((a,&input[gt+1..end]));p=end+close.len();
-    }out
-}
-fn import_xml(db:&Connection,hash:&str,bytes:&[u8],kind:Kind)->Result<Stats>{
-    let xml=std::str::from_utf8(bytes)?;let upper=xml.to_ascii_uppercase();
-    if upper.contains("<!DOCTYPE")||upper.contains("<!ENTITY"){return Err("DTD/entity declarations are rejected".into());}
-    let mut st=Stats::default();
-    if kind==Kind::Kml{
-        for(n,(mut map,body))in blocks(xml,"Placemark").into_iter().enumerate(){
-            if let Some(v)=tag_text(body,"name"){map.insert("name".into(),v);}
-            if let Some(v)=tag_text(body,"description"){map.insert("description".into(),v);}
-            if let Some(c)=tag_text(body,"coordinates"){if let Some(t)=c.split_whitespace().next(){let p:Vec<_>=t.split(',').collect();if p.len()>=2{map.insert("longitude".into(),p[0].into());map.insert("latitude".into(),p[1].into());if let Some(a)=p.get(2){map.insert("altitude".into(),(*a).into());}}}}
-            for(a,b)in blocks(body,"Data"){if let(Some(k),Some(v))=(a.get("name"),tag_text(b,"value")){map.insert(k.to_ascii_lowercase(),v);}}
-            for(a,b)in blocks(body,"SimpleData"){if let Some(k)=a.get("name"){map.insert(k.to_ascii_lowercase(),decode_xml(b.trim()));}}
-            st.rows+=1;if insert_observation(db,hash,"kml_placemark",(n+1)as u64,&map)?{st.inserted+=1;}
+
+impl XmlRecord {
+    fn account(&mut self, bytes: usize) -> Result<()> {
+        self.size += bytes;
+        if self.size > XML_LIMIT {
+            return Err("XML record exceeds 4 MiB of decoded data".into());
         }
-    }else{
-        let mut n=0_u64;
-        for tag in ["wpt","trkpt","rtept"]{for(mut map,body)in blocks(xml,tag){
-            if let Some(v)=tag_text(body,"name"){map.insert("name".into(),v);}
-            if let Some(v)=tag_text(body,"time"){map.insert("time".into(),v);}
-            if let Some(v)=tag_text(body,"ele"){map.insert("altitude".into(),v);}
-            if let Some(v)=tag_text(body,"hdop"){map.insert("hdop".into(),v);}
-            if let Some(v)=map.get("lat").cloned(){map.insert("latitude".into(),v);}
-            if let Some(v)=map.get("lon").cloned(){map.insert("longitude".into(),v);}
-            n+=1;st.rows+=1;if insert_observation(db,hash,tag,n,&map)?{st.inserted+=1;}
-        }}
-    }Ok(st)
+        Ok(())
+    }
+
+    fn finish_field(&mut self, kind: Kind, name: &str) {
+        let value = self.text.trim();
+        if !value.is_empty() {
+            match (kind, name) {
+                (_, "name") | (Kind::Gpx, "time" | "hdop") | (Kind::Kml, "description") => {
+                    self.fields.insert(name.to_owned(), value.to_owned());
+                }
+                (Kind::Gpx, "ele") => {
+                    self.fields.insert("altitude".into(), value.to_owned());
+                }
+                (Kind::Kml, "coordinates") if !self.fields.contains_key("longitude") => {
+                    if let Some(first) = value.split_whitespace().next() {
+                        let mut parts = first.split(',');
+                        if let (Some(lon), Some(lat)) = (parts.next(), parts.next()) {
+                            self.fields.insert("longitude".into(), lon.into());
+                            self.fields.insert("latitude".into(), lat.into());
+                            if let Some(alt) = parts.next() {
+                                self.fields.insert("altitude".into(), alt.into());
+                            }
+                        }
+                    }
+                }
+                (Kind::Kml, "value" | "SimpleData") => {
+                    if let Some(key) = self.data_key.take() {
+                        self.fields.insert(key, value.into());
+                    }
+                }
+                _ => {}
+            }
+        }
+        if matches!(name, "Data" | "SimpleData") {
+            self.data_key = None;
+        }
+        self.text.clear();
+    }
+}
+
+fn scan_xml(
+    input: impl Read,
+    kind: Kind,
+    mut visit: impl FnMut(usize, SourceRow) -> Result<()>,
+) -> Result<()> {
+    use xml::reader::{ParserConfig2, XmlEvent};
+    let config = ParserConfig2::new()
+        .allow_multiple_root_elements(false)
+        .max_entity_expansion_depth(0)
+        .max_name_length(1024)
+        .max_attributes(128)
+        .max_attribute_length(32768)
+        .max_data_length(XML_LIMIT);
+    let mut parser = config.create_reader(std::io::BufReader::new(input));
+    let mut depth = 0;
+    let mut current: Option<XmlRecord> = None;
+    loop {
+        let event = parser.next()?;
+        if parser.doctype().is_some() {
+            return Err("DTD declarations are rejected".into());
+        }
+        match event {
+            XmlEvent::StartElement { name, attributes, .. } => {
+                depth += 1;
+                if depth > 64 {
+                    return Err("XML nesting exceeds 64 elements".into());
+                }
+                let tag = name.local_name.as_str();
+                if depth == 1 && tag != kind.label() {
+                    return Err("XML root does not match file type".into());
+                }
+                if xml_group(kind, tag).is_some() {
+                    if current.is_some() {
+                        return Err("nested XML observations".into());
+                    }
+                    current = Some(XmlRecord { depth, ..XmlRecord::default() });
+                }
+                if let Some(record) = &mut current {
+                    record.account(tag.len())?;
+                    for attr in attributes {
+                        let key = attr.name.local_name.to_ascii_lowercase();
+                        record.account(key.len() + attr.value.len())?;
+                        if depth == record.depth {
+                            record.fields.insert(key, attr.value);
+                        } else if matches!(tag, "Data" | "SimpleData") && key == "name" {
+                            record.data_key = Some(attr.value.to_ascii_lowercase());
+                        }
+                    }
+                    record.text.clear();
+                }
+            }
+            XmlEvent::Characters(value) | XmlEvent::CData(value) | XmlEvent::Whitespace(value) => {
+                if let Some(record) = &mut current {
+                    record.account(value.len())?;
+                    record.text.push_str(&value);
+                }
+            }
+            XmlEvent::EndElement { name } => {
+                let tag = name.local_name.as_str();
+                if let Some(group) = xml_group(kind, tag) {
+                    let mut row = current.take().ok_or("missing XML observation")?.fields;
+                    if kind == Kind::Gpx {
+                        for (short, long) in [("lat", "latitude"), ("lon", "longitude")] {
+                            if let Some(value) = row.get(short).cloned() {
+                                row.insert(long.into(), value);
+                            }
+                        }
+                    }
+                    visit(group, row)?;
+                } else if let Some(record) = &mut current {
+                    record.finish_field(kind, tag);
+                }
+                depth -= 1;
+            }
+            XmlEvent::EndDocument => return Ok(()),
+            _ => {}
+        }
+    }
+}
+
+fn import_xml(db: &Connection, hash: &str, mut input: impl Read + std::io::Seek, kind: Kind) -> Result<Stats> {
+    // Legacy GPX identifiers use waypoint, track point, then route point order.
+    let mut offsets = [0_u64; 3];
+    if kind == Kind::Gpx {
+        scan_xml(&mut input, kind, |group, _| {
+            for offset in &mut offsets[group + 1..] {
+                *offset += 1;
+            }
+            Ok(())
+        })?;
+        input.rewind()?;
+    }
+    let mut stats = Stats::default();
+    scan_xml(input, kind, |group, row| {
+        let table = if kind == Kind::Kml { "kml_placemark" } else { ["wpt", "trkpt", "rtept"][group] };
+        offsets[group] += 1;
+        stats.rows += 1;
+        if insert_observation(db, hash, table, offsets[group], &row)? {
+            stats.inserted += 1;
+        }
+        Ok(())
+    })?;
+    Ok(stats)
 }
 
 fn import_path(input:&Path,vault:&Path,db_path:&Path)->Result<Value>{
@@ -672,21 +788,9 @@ fn import_path(input:&Path,vault:&Path,db_path:&Path)->Result<Value>{
     file.read_exact(prefix)?;
     let kind = detect(input, prefix)?;
     file.rewind()?;
-    let mut bytes = Vec::new();
-    let (hash, vault_path) = if matches!(kind, Kind::Sqlite | Kind::Csv) {
-        let hash = stream_hash(&mut file, length)?;
-        file.rewind()?;
-        let path = preserve_reader(input, vault, file, length, &hash)?;
-        (hash, path)
-    } else {
-        file.take(length + 1).read_to_end(&mut bytes)?;
-        if bytes.len() as u64 != length {
-            return Err("input size changed while reading".into());
-        }
-        let hash = sha256(&bytes);
-        let path = preserve_original(input, vault, &bytes, &hash)?;
-        (hash, path)
-    };
+    let hash = stream_hash(&mut file, length)?;
+    file.rewind()?;
+    let vault_path = preserve_reader(input, vault, file, length, &hash)?;
     let after = fs::metadata(input)?;
     if after.len() != length || after.modified().ok() != before.modified().ok() {
         return Err("input changed during acquisition".into());
@@ -696,7 +800,7 @@ fn import_path(input:&Path,vault:&Path,db_path:&Path)->Result<Value>{
     let tx=db.unchecked_transaction()?;
     tx.execute("INSERT OR IGNORE INTO source_files(source_sha256,original_path,original_name,media_type,byte_length,imported_unix,vault_path) VALUES(?1,?2,?3,?4,?5,?6,?7)",
         params![hash,input.to_string_lossy().to_string(),input.file_name().and_then(|name| name.to_str()).unwrap_or("unknown").to_string(),kind.label(),length as i64,now_unix(),vault_path.to_string_lossy().to_string()])?;
-    let stats=match kind{Kind::Csv=>import_csv(&tx,&hash,File::open(&vault_path)?)?,Kind::Sqlite=>import_sqlite(&tx,&hash,&vault_path)?,Kind::Kml|Kind::Gpx=>import_xml(&tx,&hash,&bytes,kind)?};
+    let stats=match kind{Kind::Csv=>import_csv(&tx,&hash,File::open(&vault_path)?)?,Kind::Sqlite=>import_sqlite(&tx,&hash,&vault_path)?,Kind::Kml|Kind::Gpx=>import_xml(&tx,&hash,File::open(&vault_path)?,kind)?};
     // Publish matches once, in the same transaction as all source rows.
     refresh_observation_matches(&tx)?;
     tx.execute("UPDATE source_files SET source_record_count=?2 WHERE source_sha256=?1",params![hash,stats.rows as i64])?;
@@ -772,8 +876,6 @@ mod tests{
         }
     }
     #[test]fn invalid_coordinates_not_normalised(){let mut m=BTreeMap::new();m.insert("latitude".into(),"91".into());assert!(!number(&m,&["latitude"]).is_some_and(|v|(-90.0..=90.0).contains(&v)));}
-    #[test]fn xml_attrs_and_entities(){assert_eq!(decode_xml("A&amp;B &lt;x&gt;"),"A&B <x>");let a=attrs("<trkpt lat=\"-27.4\" lon='153.0'>");assert_eq!(a.get("lat").map(String::as_str),Some("-27.4"));}
-    #[test]fn xml_blocks(){assert_eq!(blocks("<kml><Placemark><name>x</name></Placemark></kml>","Placemark").len(),1);assert_eq!(blocks("<gpx><trkpt lat='1' lon='2'></trkpt></gpx>","trkpt").len(),1);}
     #[test]
     fn sqlite_import_discovers_tables_joins_network_metadata_and_routes() {
         let path = std::env::temp_dir().join(format!("wigle-fixture-{}-{}.sqlite3", std::process::id(), now_unix()));
@@ -847,7 +949,7 @@ mod tests{
         let db = Connection::open_in_memory().expect("derived db");
         init_db(&db).expect("schema");
         let xml = br#"<gpx><wpt lat="-27.4" lon="153.0"><hdop>0.8</hdop><time>2026-12-26T01:02:03Z</time></wpt></gpx>"#;
-        import_xml(&db, "gpx-fixture", xml, Kind::Gpx).expect("GPX import");
+        import_xml(&db, "gpx-fixture", std::io::Cursor::new(xml), Kind::Gpx).expect("GPX import");
         let values: (Option<f64>, Option<f64>) = db.query_row(
             "SELECT hdop, accuracy_m FROM observations WHERE source_table='wpt'",
             [], |row| Ok((row.get(0)?, row.get(1)?))
@@ -1151,6 +1253,69 @@ mod csv_stream_tests {
             |r| r.get(0),
         )?;
         assert_eq!(count, 1);
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod xml_tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn kml_namespace_entities_cdata_and_extended_data() -> Result<()> {
+        let xml = br#"<k:kml xmlns:k="http://www.opengis.net/kml/2.2">
+            <!-- <Placemark/> -->
+            <k:Placemark id="a&amp;b"><k:name>A&amp;B &#x3c;x&gt;</k:name>
+            <k:description><![CDATA[a < b]]></k:description>
+            <k:ExtendedData><k:Data name="SSID"><k:value>Test</k:value></k:Data>
+            <k:SimpleData name="RSSI">-60</k:SimpleData></k:ExtendedData>
+            <k:Point><k:coordinates>153,-27,5</k:coordinates></k:Point>
+            </k:Placemark></k:kml>"#;
+        let mut rows = Vec::new();
+        scan_xml(&xml[..], Kind::Kml, |_, row| { rows.push(row); Ok(()) })?;
+        assert_eq!(rows.len(), 1);
+        let row = &rows[0];
+        for (key, expected) in [("id", "a&b"), ("name", "A&B <x>"), ("description", "a < b"),
+            ("ssid", "Test"), ("rssi", "-60"), ("longitude", "153"), ("latitude", "-27"), ("altitude", "5")] {
+            assert_eq!(row[key], expected);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn gpx_preserves_legacy_group_numbering() -> Result<()> {
+        let db = Connection::open_in_memory()?;
+        init_db(&db)?;
+        let xml = b"<gpx><rtept/><trkpt lat='1' lon='2'/><wpt/><trkpt/></gpx>";
+        for expected in [4, 0] {
+            let stats = import_xml(&db, "mixed", Cursor::new(xml), Kind::Gpx)?;
+            assert_eq!(stats.inserted, expected);
+        }
+        let mut stmt = db.prepare("SELECT source_table FROM source_rows ORDER BY source_record")?;
+        let tags = stmt.query_map([], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        assert_eq!(tags, ["wpt", "trkpt", "trkpt", "rtept"]);
+        Ok(())
+    }
+
+    #[test]
+    fn malformed_xml_rolls_back_all_observations() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("hd-xml-{}", std::process::id()));
+        fs::create_dir(&root)?;
+        let path = root.join("bad.kml");
+        let output = root.join("db");
+        for data in ["<kml><Placemark/><Placemark>", "<kml><Placemark/></gpx>",
+            "<!DOCTYPE kml><kml/>", "<gpx/>", "<kml/><kml/>",
+            "<kml><Placemark><name>&missing;</name></Placemark></kml>"] {
+            fs::write(&path, data)?;
+            assert!(import_path(&path, &root.join("vault"), &output).is_err(), "{data}");
+            let db = Connection::open(&output)?;
+            for table in ["source_files", "source_rows", "observations", "import_runs"] {
+                let count: i64 = db.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))?;
+                assert_eq!(count, 0);
+            }
+        }
         fs::remove_dir_all(root)?;
         Ok(())
     }
