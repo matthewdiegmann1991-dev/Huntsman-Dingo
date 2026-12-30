@@ -473,6 +473,28 @@ fn handle(mut s: TcpStream, port: u16) -> std::io::Result<()> {
                 ),
             }
         }
+        line if line.starts_with("GET /api/organisation-audits?")
+            && case_request_allowed(&req, port) =>
+        {
+            let case = line
+                .strip_prefix("GET /api/organisation-audits?case_id=")
+                .and_then(|v| v.strip_suffix(" HTTP/1.1"))
+                .filter(|v| v.bytes().all(|b| b.is_ascii_digit()))
+                .and_then(|v| v.parse::<i64>().ok())
+                .filter(|id| *id > 0);
+            let Some(id) = case else {
+                return send(&mut s, "400 Bad Request", "text/plain", "Invalid case");
+            };
+            match organisation::recent(Some(id)) {
+                Ok(body) => send(&mut s, "200 OK", "application/json", &body),
+                Err(_) => send(
+                    &mut s,
+                    "503 Service Unavailable",
+                    "text/plain",
+                    "Unavailable",
+                ),
+            }
+        }
         "GET /api/investigations HTTP/1.1" if case_request_allowed(&req, port) => {
             let started = Instant::now();
             let result = investigations::list_json();
