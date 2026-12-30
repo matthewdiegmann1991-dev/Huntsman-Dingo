@@ -24,6 +24,30 @@ const UI: &str = include_str!("../web/index.html");
 const DEFAULT_PORT: u16 = 18865;
 const PROBE_TIMEOUT: Duration = Duration::from_millis(350);
 
+// Read-only, bounded process diagnostics; no shell commands, credentials or file paths.
+static STARTED: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+
+fn diagnostic_memory_kib() -> Option<u64> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    status.lines().find_map(|line| {
+        let value = line.strip_prefix("VmRSS:")?;
+        let mut parts = value.split_ascii_whitespace();
+        let kib = parts.next()?.parse::<u64>().ok()?;
+        (parts.next() == Some("kB") && parts.next().is_none()).then_some(kib)
+    })
+}
+
+fn runtime_diagnostics() -> String {
+    let uptime = STARTED.get_or_init(Instant::now).elapsed().as_secs();
+    let memory = diagnostic_memory_kib()
+        .map_or_else(|| "null".to_owned(), |value| value.to_string());
+    format!(
+        "{{\\"schema\\":\\"huntsman-runtime-v1\\",\\"uptime_seconds\\":{uptime},\\"rss_kib\\":{memory},\\"rss_limit_kib\\":131072,\\"architecture\\":\\"{}\\",\\"root_required\\":false}}",
+        std::env::consts::ARCH
+    )
+}
+
+
 struct LocalTool {
     name: &'static str,
     port: u16,
@@ -458,6 +482,9 @@ fn handle(mut s: TcpStream, port: u16) -> std::io::Result<()> {
         "GET /api/status HTTP/1.1" | "GET /api/status HTTP/1.0" => {
             send(&mut s, "200 OK", "application/json", STATUS)
         }
+        "GET /api/diagnostics HTTP/1.1" if case_request_allowed(&req, port) => {
+            send(&mut s, "200 OK", "application/json", &runtime_diagnostics())
+        }
         "GET /api/service HTTP/1.1" | "GET /api/service HTTP/1.0" => {
             let pid = std::process::id().to_string();
             send(&mut s, "200 OK", "text/plain; charset=utf-8", &pid)
@@ -665,6 +692,18 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn diagnostics_are_bounded_and_structured() {
+        let output = runtime_diagnostics();
+        let parsed: serde_json::Value = serde_json::from_str(&output).expect("valid JSON");
+        assert_eq!(parsed["schema"], "huntsman-runtime-v1");
+        assert_eq!(parsed["rss_limit_kib"], 131072);
+        assert_eq!(parsed["root_required"], false);
+        assert!(parsed["uptime_seconds"].as_u64().is_some());
+        assert!(parsed["rss_kib"].is_null() || parsed["rss_kib"].as_u64().is_some());
+        assert!(!output.contains("/data/data/"));
+        assert!(output.len() < 512);
+    }
     #[test]
     fn status() {
         assert!(STATUS.contains("local-only"))
