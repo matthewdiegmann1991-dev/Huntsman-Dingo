@@ -105,3 +105,16 @@ jobs:
           set -euo pipefail
           NDK_BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
           bash scripts/run-verification-gate.sh android-checkpoint-cross bash scripts/check-checkpoint-android.sh "$NDK_BIN"
+      - name: Package standalone audit and synthetic Android smoke test
+        shell: bash
+        run: bash scripts/package-openarchive-android.sh "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+      - name: Retain Android audit package for seven days
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: openarchive-android-${{ github.sha }}
+          path: |
+            target/openarchive-package/openarchive-audit-${{ github.sha }}-android-arm64.tar.gz
+            target/openarchive-package/openarchive-audit-${{ github.sha }}-android-arm64.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 7
