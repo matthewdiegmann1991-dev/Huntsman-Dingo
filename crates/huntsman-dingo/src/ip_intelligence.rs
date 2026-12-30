@@ -85,6 +85,15 @@ fn classify_v6(ip: Ipv6Addr) -> (&'static str, bool) {
     if a[0] == 0xfe && a[1] & 0xc0 == 0x80 {
         return ("link_local", false);
     }
+    // IANA IPv6 Special-Purpose Address Space. Translation prefixes do
+    // not establish reachability of the underlying IPv4 destination.
+    match ip.segments() {
+        [0x64, 0xff9b, 0, 0, 0, 0, ..] => return ("translation_well_known", false),
+        [0x64, 0xff9b, 1, ..] => return ("translation_local", false),
+        [0x100, 0, 0, 0, ..] => return ("discard_only", false),
+        [0x100, 0, 0, 1, ..] => return ("dummy", false),
+        _ => {}
+    }
     let [first, second, third, ..] = ip.segments();
     // IANA/RFC 3849 and RFC 9637 documentation ranges.
     if (first == 0x2001 && second == 0x0db8) || (first == 0x3fff && second & 0xf000 == 0) {
@@ -137,6 +146,17 @@ mod tests {
     #[test]
     fn additional_special_purpose_ranges_are_not_public_candidates() {
         for (ip, scope) in [
+            ("64:ff9b::", "translation_well_known"),
+            ("64:ff9b::ffff:ffff", "translation_well_known"),
+            ("64:ff9b::1:0:0", "reserved"),
+            ("64:ff9b:1::", "translation_local"),
+            ("64:ff9b:1:ffff:ffff:ffff:ffff:ffff", "translation_local"),
+            ("64:ff9b:2::", "reserved"),
+            ("100::", "discard_only"),
+            ("100::ffff:ffff:ffff:ffff", "discard_only"),
+            ("100:0:0:1::", "dummy"),
+            ("100:0:0:1:ffff:ffff:ffff:ffff", "dummy"),
+            ("100:0:0:2::", "reserved"),
             ("2001:2::1", "benchmarking"),
             ("2001:2:0:ffff::1", "benchmarking"),
             ("2001:10::1", "special_purpose"),
