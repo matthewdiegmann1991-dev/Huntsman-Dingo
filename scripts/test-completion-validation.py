@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise the completion validator against isolated synthetic receipts."""
+import csv
 import json
 import pathlib
 import shutil
@@ -27,11 +28,29 @@ class CompletionReceiptTests(unittest.TestCase):
         for name in ("PROJECT-STATUS.md", "NEXT-ACTION.md", "MILESTONES.md",
                      "RELEASE-ACCEPTANCE.md", "CHANGELOG.md"):
             (ledger / name).touch()
-        for name in ("COMPLETION-MATRIX.csv", "PARITY-MATRIX.csv",
-                     "INTEGRATION-REGISTER.csv"):
-            (ledger / name).write_text("id\n")
-        (ledger / "FEATURE-INVENTORY.json").write_text('{"features":[]}')
+        self.ledger = ledger
+        self.matrix = ["subsystem", "implementation_status", "verification_status",
+                       "completion_percent", "evidence_sha", "blocker", "next_action"]
+        self.write_csv("COMPLETION-MATRIX.csv", self.matrix,
+                       ["fixture", "UNKNOWN", "NOT_TESTED", "", "", "", ""])
+        self.write_csv("PARITY-MATRIX.csv",
+                       ["benchmark", "capability", "implementation_status", "cli_status",
+                        "api_status", "ui_status", "test_status", "parity_status", "evidence_sha",
+                        "remaining_gap"], ["fixture", "fixture", "UNKNOWN", "NOT_TESTED",
+                        "NOT_TESTED", "NOT_TESTED", "NOT_TESTED", "NOT_TESTED", "", ""])
+        self.write_csv("INTEGRATION-REGISTER.csv",
+                       ["source_repository", "source_ref", "pr_number", "feature",
+                        "implementation_status", "test_status", "merged_sha", "remaining_action"],
+                       ["fixture", "", "1", "fixture", "UNKNOWN", "NOT_TESTED", "", ""])
+        self.inventory = ledger / "FEATURE-INVENTORY.json"
+        self.inventory.write_text(json.dumps({"schema_version": 1, "baseline": "a" * 40,
+            "features": [{"id": "fixture", "verification_status": "NOT_TESTED",
+                          "source_files": [], "test_files": [], "evidence": []}]}))
         self.results = ledger / "BUILD-RESULTS.jsonl"
+
+    def write_csv(self, name, header, row):
+        with (self.ledger / name).open("w", encoding="utf-8", newline="") as stream:
+            csv.writer(stream).writerows([header, row])
 
     def check(self, text, expected):
         self.results.write_text(text + "\n")
@@ -77,6 +96,33 @@ class CompletionReceiptTests(unittest.TestCase):
 
     def test_failed_result_remains_recordable(self):
         self.row(0, status="FAIL", exit_code=101)
+
+    def test_malformed_evidence_reference(self):
+        self.write_csv("COMPLETION-MATRIX.csv", self.matrix,
+                       ["fixture", "IMPLEMENTED", "VERIFIED", "100", "not-a-hash", "", ""])
+        self.row(1)
+
+    def test_truncated_csv_row(self):
+        self.write_csv("COMPLETION-MATRIX.csv", self.matrix, ["fixture", "UNKNOWN"])
+        self.row(1)
+
+    def test_missing_required_csv_columns(self):
+        self.write_csv("COMPLETION-MATRIX.csv", ["id"], ["fixture"])
+        self.row(1)
+
+    def test_missing_features(self):
+        self.inventory.write_text('{}')
+        self.row(1)
+
+    def test_duplicate_inventory_key(self):
+        original = self.inventory.read_text()
+        # Last-key-wins parsing would leave an otherwise valid inventory.
+        self.inventory.write_text('{"features":[{"id":"bad","verification_status":"VERIFIED"}],'
+                                  + original[1:])
+        self.row(1)
+
+    def test_noncanonical_status(self):
+        self.row(1, status="PASS ", exit_code=1)
 
 
 if __name__ == "__main__":
