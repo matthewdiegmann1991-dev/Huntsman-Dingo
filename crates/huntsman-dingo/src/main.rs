@@ -487,7 +487,12 @@ fn handle(mut s: TcpStream, port: u16) -> std::io::Result<()> {
             };
             match organisation::recent(Some(id)) {
                 Ok(body) => send(&mut s, "200 OK", "application/json", &body),
-                Err(_) => send(&mut s, "503 Service Unavailable", "text/plain", "Unavailable"),
+                Err(_) => send(
+                    &mut s,
+                    "503 Service Unavailable",
+                    "text/plain",
+                    "Unavailable",
+                ),
             }
         }
         "GET /api/investigations HTTP/1.1" if case_request_allowed(&req, port) => {
