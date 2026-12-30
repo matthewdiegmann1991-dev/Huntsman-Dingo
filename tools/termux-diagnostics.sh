@@ -1,11 +1,11 @@
 #!/data/data/com.termux/files/usr/bin/bash
 # Read-only local diagnostics for rootless Android/Termux.
-# Usage: bash tools/termux-diagnostics.sh [http://127.0.0.1:8080]
+# Usage: bash tools/termux-diagnostics.sh [http://127.0.0.1:18865]
 set -uo pipefail
 export LC_ALL=C
 umask 077
 
-endpoint="${1:-http://127.0.0.1:8080}"
+endpoint="${1:-http://127.0.0.1:18865}"
 case "$endpoint" in
   http://127.0.0.1:*|http://localhost:*|http://\[::1\]:*) ;;
   *) printf 'FAIL endpoint must be loopback HTTP\n' >&2; exit 2 ;;
