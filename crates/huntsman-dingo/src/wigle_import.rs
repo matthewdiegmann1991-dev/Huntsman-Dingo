@@ -45,7 +45,11 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
 }
 
 fn sha256(bytes: &[u8]) -> String {
-    digest(&SHA256, bytes).as_ref().iter().map(|b| format!("{b:02x}")).collect()
+    digest_hex(digest(&SHA256, bytes))
+}
+
+fn digest_hex(value: ring::digest::Digest) -> String {
+    value.as_ref().iter().map(|b| format!("{b:02x}")).collect()
 }
 #[cfg(unix)]
 fn set_mode(path: &Path, mode: u32) -> Result<()> {
@@ -67,21 +71,76 @@ fn detect(path: &Path, bytes: &[u8]) -> Result<Kind> {
         _ => Err("unsupported input: expected SQLite signature or .csv/.kml/.gpx extension".into()),
     }
 }
+#[cfg(unix)]
+fn check_vault_handle(path: &Path, file: &File, directory: bool) -> Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let entry = fs::symlink_metadata(path)?;
+    let opened = file.metadata()?;
+    if (entry.dev(), entry.ino()) != (opened.dev(), opened.ino())
+        || (directory && !opened.is_dir())
+        || (!directory && (!opened.is_file() || opened.nlink() != 1))
+    {
+        return Err("vault destination is linked, replaced or has an invalid type".into());
+    }
+    Ok(())
+}
+
 fn preserve_original(input: &Path, vault: &Path, bytes: &[u8], hash: &str) -> Result<PathBuf> {
+    #[cfg(unix)]
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+
     fs::create_dir_all(vault)?;
-    set_mode(vault, 0o700)?;
+    if !fs::symlink_metadata(vault)?.is_dir() {
+        return Err("vault must be a directory, not a symbolic link".into());
+    }
+    #[cfg(unix)]
+    let directory = File::open(vault)?;
+    #[cfg(unix)]
+    {
+        check_vault_handle(vault, &directory, true)?;
+        directory.set_permissions(fs::Permissions::from_mode(0o700))?;
+    }
     let ext = input.extension().and_then(|s| s.to_str())
         .filter(|s| !s.is_empty() && s.len() <= 12 && s.bytes().all(|b| b.is_ascii_alphanumeric())).unwrap_or("bin");
     let target = vault.join(format!("{hash}.{ext}"));
-    match OpenOptions::new().write(true).create_new(true).open(&target) {
-        Ok(mut file) => { file.write_all(bytes)?; file.sync_all()?; }
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            if sha256(&fs::read(&target)?) != hash { return Err("vault collision or modified original".into()); }
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    match options.open(&target) {
+        Ok(mut file) => {
+            file.write_all(bytes)?;
+            file.sync_all()?;
         }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(e) => return Err(e.into()),
     }
-    set_mode(&target, 0o400)?;
-    if sha256(&fs::read(&target)?) != hash { return Err("vault copy failed SHA-256 verification".into()); }
+    let entry = fs::symlink_metadata(&target)?;
+    if !entry.is_file() || entry.len() != bytes.len() as u64 {
+        return Err("invalid vault object type or size".into());
+    }
+    let mut file = File::open(&target)?;
+    #[cfg(unix)]
+    check_vault_handle(&target, &file, false)?;
+    let mut verifier = ring::digest::Context::new(&SHA256);
+    let mut buffer = [0_u8; 16 * 1024];
+    let mut reader = (&mut file).take(entry.len() + 1);
+    loop {
+        let count = reader.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        verifier.update(&buffer[..count]);
+    }
+    if digest_hex(verifier.finish()) != hash {
+        return Err("vault collision or modified original".into());
+    }
+    #[cfg(unix)]
+    {
+        check_vault_handle(vault, &directory, true)?;
+        check_vault_handle(&target, &file, false)?;
+        file.set_permissions(fs::Permissions::from_mode(0o400))?;
+    }
     Ok(target)
 }
 fn init_db(db: &Connection) -> Result<()> {
@@ -759,4 +818,55 @@ mod tests{
         assert_eq!(observations, 2, "cross-source matching never deletes or merges original observations");
     }
 
+}
+
+#[cfg(all(test, unix))]
+mod vault_tests {
+    use super::*;
+    use std::os::unix::fs::{symlink, PermissionsExt};
+
+    #[test]
+    fn reject_linked_vault_destinations_without_changing_external_permissions() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("hd-links-{}", std::process::id()));
+        fs::create_dir(&root)?;
+        let external = root.join("external");
+        fs::create_dir(&external)?;
+        let redirected = root.join("redirected");
+        symlink(&external, &redirected)?;
+        let bytes = b"synthetic";
+        let hash = sha256(bytes);
+        let input = Path::new("fixture.csv");
+        let dir_rejected = preserve_original(input, &redirected, bytes, &hash).is_err();
+        let vault = root.join("vault");
+        fs::create_dir(&vault)?;
+        let original = external.join("original");
+        fs::write(&original, bytes)?;
+        fs::set_permissions(&original, fs::Permissions::from_mode(0o600))?;
+        let target = vault.join(format!("{hash}.csv"));
+        symlink(&original, &target)?;
+        let link_rejected = preserve_original(input, &vault, bytes, &hash).is_err();
+        fs::remove_file(&target)?;
+        fs::hard_link(&original, &target)?;
+        let alias_rejected = preserve_original(input, &vault, bytes, &hash).is_err();
+        let mode = original.metadata()?.permissions().mode() & 0o777;
+        fs::remove_dir_all(root)?;
+        assert_eq!((dir_rejected, link_rejected, alias_rejected, mode), (true, true, true, 0o600));
+        Ok(())
+    }
+
+    #[test]
+    fn repeat_preservation_verifies_existing_bytes() -> Result<()> {
+        let vault = std::env::temp_dir().join(format!("hd-repeat-{}", std::process::id()));
+        fs::create_dir(&vault)?;
+        let input = Path::new("fixture.csv");
+        let bytes = vec![42; 131_073];
+        let hash = sha256(&bytes);
+        let path = preserve_original(input, &vault, &bytes, &hash)?;
+        assert_eq!(path, preserve_original(input, &vault, &bytes, &hash)?);
+        fs::remove_file(&path)?;
+        fs::write(&path, vec![43; bytes.len()])?;
+        assert!(preserve_original(input, &vault, &bytes, &hash).is_err());
+        fs::remove_dir_all(vault)?;
+        Ok(())
+    }
 }
