@@ -47,6 +47,10 @@ fn classify_v4(ip: Ipv4Addr) -> (&'static str, bool) {
     if ip.is_multicast() {
         return ("multicast", false);
     }
+    // IANA limited broadcast /32 takes precedence over reserved 240/4.
+    if ip.is_broadcast() {
+        return ("limited_broadcast", false);
+    }
     if a[0] == 0 || a[0] >= 240 {
         return ("reserved", false);
     }
@@ -146,6 +150,8 @@ mod tests {
     #[test]
     fn additional_special_purpose_ranges_are_not_public_candidates() {
         for (ip, scope) in [
+            ("255.255.255.254", "reserved"),
+            ("255.255.255.255", "limited_broadcast"),
             ("64:ff9b::", "translation_well_known"),
             ("64:ff9b::ffff:ffff", "translation_well_known"),
             ("64:ff9b::1:0:0", "reserved"),
@@ -181,6 +187,7 @@ mod tests {
     #[test]
     fn mapped_addresses_keep_both_scopes() {
         for (ip, address, scope) in [
+            ("::ffff:ffff:ffff", "255.255.255.255", "limited_broadcast"),
             ("::ffff:c000:201", "192.0.2.1", "documentation"),
             ("::ffff:10.0.0.1", "10.0.0.1", "private"),
             ("::ffff:127.0.0.1", "127.0.0.1", "loopback"),
