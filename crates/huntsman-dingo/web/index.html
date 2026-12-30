@@ -198,6 +198,7 @@
         <a href="#ip-intelligence">IP intelligence</a>
         <a href="#tools">Local tools</a>
         <a href="#activity">Activity</a>
+        <a href="#diagnostics">Diagnostics</a>
         <a href="#incidents">Incidents</a>
       </nav>
     </aside>
@@ -267,6 +268,14 @@
               <p>Separate local service on <code>127.0.0.1:18867</code>; start it with <code>hse-node</code>.</p>
             </div>
           </div>
+        </section>
+        <section class="panel" id="diagnostics" aria-labelledby="diagnostics-title">
+          <h2 id="diagnostics-title">Local diagnostics</h2>
+          <p>Read-only, loopback-only checks. No remote requests or persistent diagnostic logs.</p>
+          <button id="diagnostics-run" type="button">Run checks</button>
+          <button id="diagnostics-export" type="button" disabled>Export diagnostic report</button>
+          <p id="diagnostics-status" role="status" aria-live="polite">Not checked</p>
+          <pre id="diagnostics-output" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:20rem;overflow:auto" tabindex="0">No diagnostics collected</pre>
         </section>
         <section class="panel" id="activity">
           <h2>Engine activity</h2>
@@ -375,6 +384,59 @@
         toolList.append(message);
       }
     }
+
+    let diagnosticReport = null;
+    let diagnosticRevision = 0;
+    async function runDiagnostics() {
+      const revision = ++diagnosticRevision;
+      const button = document.getElementById('diagnostics-run');
+      const status = document.getElementById('diagnostics-status');
+      const output = document.getElementById('diagnostics-output');
+      document.getElementById('diagnostics-export').disabled = true;
+      diagnosticReport = null;
+      button.disabled = true;
+      status.textContent = 'Checking local services…';
+      const checks = ['/api/status', '/api/service', '/api/tools'];
+      const results = [];
+      for (const path of checks) {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 3000);
+        const started = performance.now();
+        try {
+          const response = await fetch(path, {cache: 'no-store', signal: controller.signal});
+          const elapsed_ms = Math.round(performance.now() - started);
+          results.push({path, status: response.status, elapsed_ms,
+            result: response.ok ? 'PASS' : 'FAIL'});
+        } catch (error) {
+          results.push({path, result: 'FAIL',
+            reason: error.name === 'AbortError' ? 'timeout' : 'unreachable'});
+        } finally {
+          clearTimeout(timeout);
+        }
+      }
+      if (revision !== diagnosticRevision) return;
+      diagnosticReport = {schema: 'huntsman-local-diagnostics-v1',
+        observed_at: new Date().toISOString(), origin: location.origin,
+        checks: results};
+      const failures = results.filter(item => item.result !== 'PASS').length;
+      status.textContent = failures ? failures + ' local checks failed' : 'All local checks passed';
+      output.textContent = JSON.stringify(diagnosticReport, null, 2);
+      document.getElementById('diagnostics-export').disabled = false;
+      button.disabled = false;
+    }
+    document.getElementById('diagnostics-run').onclick = runDiagnostics;
+    document.getElementById('diagnostics-export').onclick = () => {
+      if (!diagnosticReport) return;
+      const blob = new Blob([JSON.stringify(diagnosticReport, null, 2) + '\\n'],
+        {type: 'application/json'});
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'huntsman-local-diagnostics.json';
+      document.body.append(link);
+      try { link.click(); }
+      finally { link.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000); }
+    };
 
     async function refreshStatus() {
       refresh.disabled = true;
