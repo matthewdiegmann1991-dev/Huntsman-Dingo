@@ -16,6 +16,7 @@ for branch in one two; do
     git update-ref "refs/pull/$branch/head" HEAD
 done
 bash "$script" > result
+cp result baseline
 [[ $(grep -c '^shared ' result) == 3 ]]
 grep -Fq 'common\ file refs/pull/one/head refs/pull/two/head' result
 [[ ! -e injected ]]
@@ -23,4 +24,11 @@ bash "$script" main one one > result
 ! grep -q '^shared ' result || exit 1
 if bash "$script" main one missing > result 2>/dev/null; then exit 1; fi
 [[ ! -s result ]]
+mkdir nested
+git config diff.relative true
+(cd nested && bash "$script") > nested-report
+cmp baseline nested-report
+git clone -q --depth=1 --no-local . shallow
+if (cd shallow && bash "$script" HEAD HEAD) > partial 2>/dev/null; then exit 1; fi
+[[ ! -s partial ]]
 echo 'PASS overlap fixtures'
