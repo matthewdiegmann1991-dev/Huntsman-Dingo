@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # bash scripts/check-overlap.sh [base [candidate ...]]
 # Defaults to main and locally cached refs/pull/*/head. No fetch or checkout.
-# Shared paths indicate review scope only. Exit 0 on complete scan, 2 on error.
+# Shared paths indicate review scope only. Exit 0 on complete scan, nonzero on error.
 set -euo pipefail
 umask 077
 export GIT_NO_LAZY_FETCH=1 GIT_TERMINAL_PROMPT=0
 die() { printf '%s\n' "$*" >&2; exit 2; }
 resolve() { git rev-parse --verify --end-of-options "$1^{commit}" || die "Invalid revision"; }
+[[ $(git rev-parse --is-shallow-repository) == false ]] || die "Full history required"
 base=$(resolve "${1-main}")
 if (( $# )); then shift; fi
 tmp=$(mktemp -d)
@@ -26,7 +27,7 @@ for ref in "$@"; do
     seen["$tip"]=1
     ancestor=$(git merge-base --all "$base" "$tip") || die 'Missing common history'
     [[ $ancestor != *$'\n'* ]] || die 'Multiple merge bases'
-    git diff --no-ext-diff --no-renames --name-only -z "$ancestor" "$tip" -- > "$tmp/files" || die 'Diff failed'
+    git diff --no-relative --ignore-submodules=none --no-ext-diff --no-renames --name-only -z "$ancestor" "$tip" -- > "$tmp/files" || die 'Diff failed'
     printf 'candidate %q %s\n' "$ref" "$tip" >> "$tmp/report"
     printf -v label '%q' "$ref"
     while IFS= read -r -d '' path; do
