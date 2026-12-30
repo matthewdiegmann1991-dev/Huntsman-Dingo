@@ -236,6 +236,10 @@
           <p id="graph-status" role="status">Select an investigation to load persisted relationships.</p>
           <ul id="graph-nodes"></ul>
           <ul id="graph-edges"></ul>
+          <h3>Organisation audits</h3>
+          <button type="button" id="audit-load">Load audit history</button>
+          <p id="audit-status" role="status"></p>
+          <ul id="audit-list"></ul>
         </section>
         <section class="panel" id="ip-intelligence">
           <h2>Offline IP intelligence</h2>
@@ -405,6 +409,9 @@
       loadedGraph = null;
       document.getElementById('graph-export').disabled = true;
       graphRevision++;
+      document.getElementById('audit-list').replaceChildren();
+      document.getElementById('audit-status').textContent = '';
+      document.getElementById('audit-load').disabled = false;
       document.getElementById('graph-nodes').replaceChildren();
       document.getElementById('graph-edges').replaceChildren();
       document.getElementById('graph-load').disabled = false;
@@ -413,6 +420,40 @@
         : 'Select an investigation first.';
     }
     document.getElementById('graph-case').addEventListener('change', clearGraph);
+
+    document.getElementById('audit-load').onclick = async function () {
+      const selector = document.getElementById('graph-case');
+      const id = selector.value;
+      const revision = graphRevision;
+      const current = () => revision === graphRevision && id === selector.value;
+      const status = document.getElementById('audit-status');
+      const list = document.getElementById('audit-list');
+      list.replaceChildren();
+      if (!/^[1-9][0-9]*$/.test(id)) {
+        status.textContent = 'Select an investigation first.';
+        return;
+      }
+      this.disabled = true;
+      status.textContent = 'Loading audits…';
+      try {
+        const response = await fetch('/api/organisation-audits?case_id=' + id, {cache:'no-store'});
+        if (!response.ok) throw new Error();
+        const rows = await response.json();
+        if (!current()) return;
+        if (!Array.isArray(rows) || rows.some(row => String(row.case_id) !== id)) throw new Error();
+        list.replaceChildren(...rows.map(row => {
+          const item = document.createElement('li');
+          item.textContent = '#' + row.revision + ' · ' + row.organisation +
+            ' · Invalid ABNs: ' + row.invalid_abns + ' · Repeated claims: ' + row.repeats;
+          return item;
+        }));
+        status.textContent = rows.length ? 'Latest audits (up to 20)' : 'No saved audits for this investigation.';
+      } catch {
+        if (current()) status.textContent = 'Audit history unavailable.';
+      } finally {
+        if (current()) this.disabled = false;
+      }
+    };
 
     let caseRevision = 0;
     async function refreshInvestigations() {
