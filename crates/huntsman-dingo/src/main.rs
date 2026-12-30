@@ -934,7 +934,10 @@ mod tests {
             ("ip=::1", "200 OK"),
             ("ip=%3A%3a1", "200 OK"),
             ("ip=%3A%3Affff%3A192.0.2.1", "200 OK"),
-            ("ip=ffff%3Affff%3Affff%3Affff%3Affff%3Affff%3A255.255.255.255", "200 OK"),
+            (
+                "ip=ffff%3Affff%3Affff%3Affff%3Affff%3Affff%3A255.255.255.255",
+                "200 OK",
+            ),
             ("ip=%253A%253A1", "400 Bad Request"),
             ("ip=%3A%3A1%26extra=1", "400 Bad Request"),
             ("ip=%3A%3", "400 Bad Request"),
