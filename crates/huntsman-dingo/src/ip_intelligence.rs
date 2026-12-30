@@ -8,7 +8,16 @@ pub fn inspect(raw: &str) -> Result<String, String> {
         IpAddr::V6(ip) => classify_v6(ip),
     };
     let family = if ip.is_ipv4() { "ipv4" } else { "ipv6" };
+    // RFC 4291 §2.5.5.2. Preserve the outer scope and classify the embedded address separately.
+    let mapped_ipv4 = match ip {
+        IpAddr::V6(v6) => v6.to_ipv4_mapped(),
+        IpAddr::V4(_) => None,
+    };
     Ok(serde_json::json!({
+        "mapped_ipv4": mapped_ipv4.map(|v4| serde_json::json!({
+            "address": v4.to_string(),
+            "scope": classify_v4(v4).0
+        })),
         "address": ip.to_string(),
         "family": family,
         "scope": scope,
@@ -146,6 +155,26 @@ mod tests {
         for ip in ["2001:200::1", "3fff:1000::1"] {
             let value: serde_json::Value = serde_json::from_str(&inspect(ip).unwrap()).unwrap();
             assert_eq!(value["scope"], "public_candidate", "{ip}");
+        }
+    }
+
+    #[test]
+    fn mapped_addresses_keep_both_scopes() {
+        for (ip, address, scope) in [
+            ("::ffff:c000:201", "192.0.2.1", "documentation"),
+            ("::ffff:10.0.0.1", "10.0.0.1", "private"),
+            ("::ffff:127.0.0.1", "127.0.0.1", "loopback"),
+        ] {
+            let value: serde_json::Value = serde_json::from_str(&inspect(ip).unwrap()).unwrap();
+            assert_eq!(value["scope"], "ipv4_mapped");
+            assert_eq!(value["mapped_ipv4"]["address"], address);
+            assert_eq!(value["mapped_ipv4"]["scope"], scope);
+            assert_eq!(value["globally_routable_candidate"], false);
+            assert_eq!(value["external_lookup_performed"], false);
+        }
+        for ip in ["::1", "192.0.2.1", "64:ff9b::c000:201"] {
+            let value: serde_json::Value = serde_json::from_str(&inspect(ip).unwrap()).unwrap();
+            assert!(value["mapped_ipv4"].is_null());
         }
     }
 
