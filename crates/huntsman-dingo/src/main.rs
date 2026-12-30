@@ -39,14 +39,13 @@ fn diagnostic_memory_kib() -> Option<u64> {
 
 fn runtime_diagnostics() -> String {
     let uptime = STARTED.get_or_init(Instant::now).elapsed().as_secs();
-    let memory = diagnostic_memory_kib()
-        .map_or_else(|| "null".to_owned(), |value| value.to_string());
+    let memory =
+        diagnostic_memory_kib().map_or_else(|| "null".to_owned(), |value| value.to_string());
     format!(
         r#"{{"schema":"huntsman-runtime-v1","uptime_seconds":{uptime},"rss_kib":{memory},"rss_limit_kib":131072,"architecture":"{}","root_required":false}}"#,
         std::env::consts::ARCH
     )
 }
-
 
 struct LocalTool {
     name: &'static str,
