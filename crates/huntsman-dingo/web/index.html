@@ -396,7 +396,7 @@
       diagnosticReport = null;
       button.disabled = true;
       status.textContent = 'Checking local services…';
-      const checks = ['/api/status', '/api/service', '/api/tools'];
+      const checks = ['/api/status', '/api/service', '/api/tools', '/api/diagnostics'];
       const results = [];
       for (const path of checks) {
         const controller = new AbortController();
@@ -405,8 +405,23 @@
         try {
           const response = await fetch(path, {cache: 'no-store', signal: controller.signal});
           const elapsed_ms = Math.round(performance.now() - started);
-          results.push({path, status: response.status, elapsed_ms,
-            result: response.ok ? 'PASS' : 'FAIL'});
+          if (path === '/api/diagnostics' && response.ok) {
+            const runtime = await response.json();
+            const rss = runtime.rss_kib;
+            const limit = runtime.rss_limit_kib;
+            const valid = runtime.schema === 'huntsman-runtime-v1' &&
+              Number.isSafeInteger(runtime.uptime_seconds) &&
+              (rss === null || (Number.isSafeInteger(rss) && rss >= 0)) &&
+              Number.isSafeInteger(limit) && limit > 0;
+            results.push({path, status: response.status, elapsed_ms,
+              result: valid ? (rss !== null && rss > limit ? 'WARN' : 'PASS') : 'FAIL',
+              uptime_seconds: valid ? runtime.uptime_seconds : null,
+              rss_kib: valid ? rss : null,
+              rss_limit_kib: valid ? limit : null});
+          } else {
+            results.push({path, status: response.status, elapsed_ms,
+              result: response.ok ? 'PASS' : 'FAIL'});
+          }
         } catch (error) {
           results.push({path, result: 'FAIL',
             reason: error.name === 'AbortError' ? 'timeout' : 'unreachable'});
@@ -418,8 +433,10 @@
       diagnosticReport = {schema: 'huntsman-local-diagnostics-v1',
         observed_at: new Date().toISOString(), origin: location.origin,
         checks: results};
-      const failures = results.filter(item => item.result !== 'PASS').length;
-      status.textContent = failures ? failures + ' local checks failed' : 'All local checks passed';
+      const failures = results.filter(item => item.result === 'FAIL').length;
+      const warnings = results.filter(item => item.result === 'WARN').length;
+      status.textContent = failures ? failures + ' local checks failed' :
+        warnings ? warnings + ' resource warnings' : 'All local checks passed';
       output.textContent = JSON.stringify(diagnosticReport, null, 2);
       document.getElementById('diagnostics-export').disabled = false;
       button.disabled = false;
