@@ -5,6 +5,8 @@
 set -euo pipefail
 umask 077
 export GIT_NO_LAZY_FETCH=1 GIT_TERMINAL_PROMPT=0
+# Keep reported commit IDs bound to their actual objects, not local replace refs.
+export GIT_NO_REPLACE_OBJECTS=1
 die() { printf '%s\n' "$*" >&2; exit 2; }
 resolve() { git rev-parse --verify --end-of-options "$1^{commit}" || die "Invalid revision"; }
 [[ $(git rev-parse --is-shallow-repository) == false ]] || die "Full history required"

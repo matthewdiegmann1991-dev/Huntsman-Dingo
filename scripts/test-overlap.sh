@@ -24,6 +24,12 @@ bash "$script" main one one > result
 ! grep -q '^shared ' result || exit 1
 if bash "$script" main one missing > result 2>/dev/null; then exit 1; fi
 [[ ! -s result ]]
+# A local replace ref must not change attribution under the original commit SHA.
+replacement=$(git commit-tree main^{tree} -p main -m replacement)
+git replace one "$replacement"
+bash "$script" > replaced-report
+cmp baseline replaced-report
+git replace -d one >/dev/null
 mkdir nested
 git config diff.relative true
 (cd nested && bash "$script") > nested-report
