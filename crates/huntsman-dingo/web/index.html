@@ -271,7 +271,7 @@
         </section>
         <section class="panel" id="diagnostics" aria-labelledby="diagnostics-title">
           <h2 id="diagnostics-title">Local diagnostics</h2>
-          <p>Read-only, loopback-only checks. No remote requests or persistent diagnostic logs.</p>
+          <p>Read-only, loopback-only checks, including offline laboratory policy visibility. No remote requests or persistent diagnostic logs. Policy checks do not enforce network isolation or grant testing authorisation.</p>
           <button id="diagnostics-run" type="button">Run checks</button>
           <button id="diagnostics-export" type="button" disabled>Export diagnostic report</button>
           <p id="diagnostics-status" role="status" aria-live="polite">Not checked</p>
@@ -396,7 +396,7 @@
       diagnosticReport = null;
       button.disabled = true;
       status.textContent = 'Checking local services…';
-      const checks = ['/api/status', '/api/service', '/api/tools', '/api/diagnostics'];
+      const checks = ['/api/status', '/api/service', '/api/tools', '/api/diagnostics', '/api/lab-policy'];
       const results = [];
       for (const path of checks) {
         const controller = new AbortController();
@@ -418,6 +418,21 @@
               uptime_seconds: valid ? runtime.uptime_seconds : null,
               rss_kib: valid ? rss : null,
               rss_limit_kib: valid ? limit : null});
+          } else if (path === '/api/lab-policy' && response.ok) {
+            const policy = await response.json();
+            const expected = ['fixture:none', 'lab:127.0.0.1', 'lab:::1'];
+            const actual = Array.isArray(policy.profiles) ?
+              policy.profiles.map(item => item.mode + ':' + item.target) : [];
+            const valid = policy.schema === 'huntsman-lab-policy-v1' &&
+              policy.required_budget === '0' &&
+              policy.network_action === false &&
+              policy.enforces_network_isolation === false &&
+              policy.grants_authorisation === false &&
+              actual.length === expected.length &&
+              expected.every(value => actual.includes(value));
+            results.push({path, status: response.status, elapsed_ms,
+              result: valid ? 'PASS' : 'FAIL',
+              policy: valid ? policy : null});
           } else {
             results.push({path, status: response.status, elapsed_ms,
               result: response.ok ? 'PASS' : 'FAIL'});
