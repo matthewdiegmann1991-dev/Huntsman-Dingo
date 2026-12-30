@@ -1,6 +1,6 @@
 // Linux host only. Chrome uses a private pipe and disposable profile.
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
+import {spawn, spawnSync} from 'node:child_process';
 import {once} from 'node:events';
 import {mkdtempSync, mkdirSync, readFileSync, existsSync, rmSync} from 'node:fs';
 import {createServer} from 'node:net';
@@ -105,6 +105,19 @@ async function test() {
     const inserted = await js("(async () => {const r=await fetch('/api/incidents/hibp',{method:'POST',headers:{'Content-Type':'application/json','X-Huntsman-Case':'" + id + "'},body:JSON.stringify({Name:'Example" + id + "',BreachDate:'2024-02-29',IsVerified:true,DataClasses:['Names']})}); return (await r.json()).inserted})()");
     assert.equal(inserted, 1);
   }
+  for (const id of [1,2]) {
+    const result = spawnSync(binary, ['organisation-audit', String(id)], {
+      env: {...process.env, HUNTSMAN_INVESTIGATIONS_DB:join(root,'cases.sqlite3')},
+      input: JSON.stringify({organisation:'Demo'+id,records:[
+        {url:'https://example.org/',field:'registered_name',value:'Demo',observed_unix:1}
+      ]})
+    });
+    assert.equal(result.status, 0, String(result.stderr));
+  }
+  assert.equal((await get('/api/organisation-audits?case_id=1&case_id=2')).status, 400);
+  await js("el('audit-load').click()");
+  await waitFor('audit history', () => js("el('audit-list').textContent.includes('Demo2')"));
+  assert.equal(await js("el('audit-list').children.length"), 1);
   const expected = await (await get('/api/graph?investigation_id=2')).json();
   assert.equal(expected.investigation_id, 2);
   assert(expected.nodes.some(n => n.label === 'Example2'));
@@ -124,6 +137,7 @@ async function test() {
       if (!el('graph-export').disabled) throw Error('Old export active');
     }
     select('1');
+    if (el('audit-list').children.length) throw new Error('stale audit history');
     const slow = refreshGraph();
     select('2');
     await refreshGraph();
