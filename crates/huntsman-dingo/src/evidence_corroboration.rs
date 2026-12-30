@@ -1,5 +1,5 @@
 //! Offline, bounded evidence-source comparison. Never infers authenticity from a URL.
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 /// One externally supplied claim about a public observation.
 #[derive(Clone, Debug, Eq, PartialEq)]
