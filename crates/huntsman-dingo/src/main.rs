@@ -42,7 +42,7 @@ fn runtime_diagnostics() -> String {
     let memory = diagnostic_memory_kib()
         .map_or_else(|| "null".to_owned(), |value| value.to_string());
     format!(
-        "{{\\"schema\\":\\"huntsman-runtime-v1\\",\\"uptime_seconds\\":{uptime},\\"rss_kib\\":{memory},\\"rss_limit_kib\\":131072,\\"architecture\\":\\"{}\\",\\"root_required\\":false}}",
+        r#"{{"schema":"huntsman-runtime-v1","uptime_seconds":{uptime},"rss_kib":{memory},"rss_limit_kib":131072,"architecture":"{}","root_required":false}}"#,
         std::env::consts::ARCH
     )
 }
