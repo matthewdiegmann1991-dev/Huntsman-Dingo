@@ -48,14 +48,60 @@ fn sha256(bytes: &[u8]) -> String {
 fn digest_hex(value: ring::digest::Digest) -> String {
     value.as_ref().iter().map(|b| format!("{b:02x}")).collect()
 }
-#[cfg(unix)]
-fn set_mode(path: &Path, mode: u32) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
-    Ok(())
+fn open_derived(path: &Path, input: &Path, vault_object: &Path) -> Result<Connection> {
+    #[cfg(unix)]
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+
+    let source = input.canonicalize()?;
+    let saved = vault_object.canonicalize()?;
+    for suffix in ["", "-journal", "-wal", "-shm"] {
+        let mut name = path.as_os_str().to_owned();
+        name.push(suffix);
+        let entry = PathBuf::from(name);
+        let metadata = match fs::symlink_metadata(&entry) {
+            Ok(metadata) => metadata,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e.into()),
+        };
+        if !metadata.is_file() {
+            return Err("derived database and sidecars must be regular files".into());
+        }
+        #[cfg(unix)]
+        if metadata.nlink() != 1 {
+            return Err("derived database or sidecar has multiple links".into());
+        }
+        let resolved = entry.canonicalize()?;
+        if resolved == source || resolved == saved {
+            return Err("derived database or sidecar overlaps evidence".into());
+        }
+    }
+
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let handle = match options.open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            OpenOptions::new().read(true).write(true).open(path)?
+        }
+        Err(e) => return Err(e.into()),
+    };
+    #[cfg(unix)]
+    {
+        check_destination_handle(path, &handle, false)?;
+        handle.set_permissions(fs::Permissions::from_mode(0o600))?;
+    }
+    // Use a literal filename and require the checked file to still exist.
+    let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
+        | OpenFlags::SQLITE_OPEN_NO_MUTEX
+        | OpenFlags::SQLITE_OPEN_NOFOLLOW;
+    let db = Connection::open_with_flags(path, flags)?;
+    #[cfg(unix)]
+    check_destination_handle(path, &handle, false)?;
+    drop(handle);
+    Ok(db)
 }
-#[cfg(not(unix))]
-fn set_mode(_path: &Path, _mode: u32) -> Result<()> { Ok(()) }
 
 fn now_unix() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
@@ -69,7 +115,7 @@ fn detect(path: &Path, bytes: &[u8]) -> Result<Kind> {
     }
 }
 #[cfg(unix)]
-fn check_vault_handle(path: &Path, file: &File, directory: bool) -> Result<()> {
+fn check_destination_handle(path: &Path, file: &File, directory: bool) -> Result<()> {
     use std::os::unix::fs::MetadataExt;
     let entry = fs::symlink_metadata(path)?;
     let opened = file.metadata()?;
@@ -77,7 +123,7 @@ fn check_vault_handle(path: &Path, file: &File, directory: bool) -> Result<()> {
         || (directory && !opened.is_dir())
         || (!directory && (!opened.is_file() || opened.nlink() != 1))
     {
-        return Err("vault destination is linked, replaced or has an invalid type".into());
+        return Err("destination is linked, replaced or has an invalid type".into());
     }
     Ok(())
 }
@@ -116,7 +162,7 @@ fn preserve_reader(input: &Path, vault: &Path, reader: impl Read, length: u64, h
     let directory = File::open(vault)?;
     #[cfg(unix)]
     {
-        check_vault_handle(vault, &directory, true)?;
+        check_destination_handle(vault, &directory, true)?;
         directory.set_permissions(fs::Permissions::from_mode(0o700))?;
     }
     let ext = input.extension().and_then(|s| s.to_str())
@@ -140,14 +186,14 @@ fn preserve_reader(input: &Path, vault: &Path, reader: impl Read, length: u64, h
     }
     let mut file = File::open(&target)?;
     #[cfg(unix)]
-    check_vault_handle(&target, &file, false)?;
+    check_destination_handle(&target, &file, false)?;
     if stream_hash(&mut file, length)? != hash {
         return Err("vault collision or modified original".into());
     }
     #[cfg(unix)]
     {
-        check_vault_handle(vault, &directory, true)?;
-        check_vault_handle(&target, &file, false)?;
+        check_destination_handle(vault, &directory, true)?;
+        check_destination_handle(&target, &file, false)?;
         file.set_permissions(fs::Permissions::from_mode(0o400))?;
     }
     Ok(target)
@@ -823,7 +869,8 @@ fn import_path(input:&Path,vault:&Path,db_path:&Path)->Result<Value>{
         return Err("input changed during acquisition".into());
     }
     if let Some(parent)=db_path.parent().filter(|p|!p.as_os_str().is_empty()){fs::create_dir_all(parent)?;}
-    let db=Connection::open(db_path)?;set_mode(db_path,0o600)?;init_db(&db)?;
+    let db = open_derived(db_path, input, &vault_path)?;
+    init_db(&db)?;
     let mut tx=db.unchecked_transaction()?;
     tx.execute("INSERT OR IGNORE INTO source_files(source_sha256,original_path,original_name,media_type,byte_length,imported_unix,vault_path) VALUES(?1,?2,?3,?4,?5,?6,?7)",
         params![hash,input.to_string_lossy().to_string(),input.file_name().and_then(|name| name.to_str()).unwrap_or("unknown").to_string(),kind.label(),length as i64,now_unix(),vault_path.to_string_lossy().to_string()])?;
@@ -1410,6 +1457,47 @@ mod xml_tests {
             let n: i64 = db.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))?;
             assert_eq!(n, 0);
         }
+        Ok(())
+    }
+}
+
+#[cfg(all(test, unix))]
+mod derived_tests {
+    use super::*;
+    use std::os::unix::fs::{symlink, PermissionsExt};
+
+    #[test]
+    fn reject_linked_outputs_without_mutating_evidence() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("hd-output-{}", std::process::id()));
+        fs::create_dir(&root)?;
+        let source = root.join("source.db");
+        Connection::open(&source)?.execute_batch("CREATE TABLE route(lat REAL, lon REAL)")?;
+        fs::set_permissions(&source, fs::Permissions::from_mode(0o640))?;
+        let original = fs::read(&source)?;
+        let vault = root.join("vault");
+        let output = root.join("out.db");
+        fs::hard_link(&source, &output)?;
+        assert!(import_path(&source, &vault, &output).is_err());
+        assert_eq!(fs::read(&source)?, original);
+        assert_eq!(source.metadata()?.permissions().mode() & 0o777, 0o640);
+        fs::remove_file(&output)?;
+        let outside = root.join("outside");
+        for suffix in ["", "-journal", "-wal", "-shm"] {
+            let path = root.join(format!("out.db{suffix}"));
+            symlink(&outside, &path)?;
+            assert!(import_path(&source, &vault, &output).is_err(), "{suffix}");
+            assert!(!outside.exists());
+            assert!(!output.is_file());
+            fs::remove_file(path)?;
+        }
+        let saved = vault.join(format!("{}.db", sha256(&original)));
+        assert!(import_path(&source, &vault, &saved).is_err());
+        assert_eq!(saved.metadata()?.permissions().mode() & 0o777, 0o400);
+        assert_eq!(fs::read(saved)?, original);
+        import_path(&source, &vault, &output)?;
+        assert_eq!(output.metadata()?.permissions().mode() & 0o777, 0o600);
+        assert_eq!(fs::read(source)?, original);
+        fs::remove_dir_all(root)?;
         Ok(())
     }
 }
