@@ -55,8 +55,7 @@ fn evaluate(mode: &str, input: &[u8]) -> Result<Value, String> {
                     verified: c.verified,
                 })
                 .collect();
-            let results = evidence_corroboration::assess(&borrowed)
-                .map_err(str::to_owned)?;
+            let results = evidence_corroboration::assess(&borrowed).map_err(str::to_owned)?;
             Ok(json!({
                 "schema": "huntsman-evidence-assessment-v1",
                 "network_action": false,
@@ -73,8 +72,7 @@ fn evaluate(mode: &str, input: &[u8]) -> Result<Value, String> {
             }))
         }
         "plan" => {
-            let request: PlanInput =
-                serde_json::from_slice(input).map_err(|e| e.to_string())?;
+            let request: PlanInput = serde_json::from_slice(input).map_err(|e| e.to_string())?;
             if request.tasks.len() > MAX_TASKS || request.budget > MAX_BUDGET {
                 return Err("task count or budget exceeds limit".into());
             }
