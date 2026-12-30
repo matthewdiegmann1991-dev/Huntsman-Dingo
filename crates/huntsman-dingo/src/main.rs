@@ -630,8 +630,27 @@ fn resolve(h: &str) -> Result<Vec<String>, String> {
     v.dedup();
     Ok(v)
 }
+/// Offline policy preflight only. Does not grant authorisation or enforce network isolation.
+fn lab_preflight(args: &[String]) -> Result<(), String> {
+    let [mode, target, budget] = args else {
+        return Err("usage: huntsman-dingo lab-preflight {fixture|lab} {none|127.0.0.1|::1} 0".into());
+    };
+    if budget != "0" {
+        return Err("BLOCKED: budget must be zero.".into());
+    }
+    match (mode.as_str(), target.as_str()) {
+        ("fixture", "none") | ("lab", "127.0.0.1") | ("lab", "::1") => Ok(()),
+        _ => Err("BLOCKED: profile or literal target not allowed.".into()),
+    }
+}
+
 fn run(a: &[String]) -> Result<(), String> {
     match a {
+        [c, args @ ..] if c == "lab-preflight" => {
+            lab_preflight(args)?;
+            println!("PASS: offline profile check only; no network action taken.");
+            Ok(())
+        }
         [c] if c == "organisation-audit" => organisation::run(None),
         [c, id] if c == "organisation-audit" => organisation::run(Some(id)),
         [c, id] if c == "organisation-history" => {
@@ -676,7 +695,7 @@ fn run(a: &[String]) -> Result<(), String> {
             }
             Ok(())
         }
-        _ => Err("usage: huntsman-dingo status | organisation-audit [case-id] | organisation-history <case-id> | organisation-export <case-id> <revision> | sitemap-audit <file.xml> [later.xml] --as-of <day> [--prior-sha256 <digest>] | snapshot-audit <prior.csv> <later.csv> --cutoff <day> [--id-column <name>] [--financial] [--summary] [--prior-sha256 <digest>] | serve [port] | service-identity <pid> <binary> | service-lock-status <lock-dir> | resolve <hostname> | ip-inspect <ip-address> | investigation-create <title> | incident-import-hibp <case-id> | incident-import-owned <case-id> | incident-import-catalogue <case-id> | incident-import-stix <case-id> | incident-import-page <case-id> | incident-import-ecs <case-id> | incident-import-cef <case-id> | incident-import-ocsf <case-id>".into()),
+        _ => Err("usage: huntsman-dingo status | lab-preflight <profile> <target> 0 | organisation-audit [case-id] | organisation-history <case-id> | organisation-export <case-id> <revision> | sitemap-audit <file.xml> [later.xml] --as-of <day> [--prior-sha256 <digest>] | snapshot-audit <prior.csv> <later.csv> --cutoff <day> [--id-column <name>] [--financial] [--summary] [--prior-sha256 <digest>] | serve [port] | service-identity <pid> <binary> | service-lock-status <lock-dir> | resolve <hostname> | ip-inspect <ip-address> | investigation-create <title> | incident-import-hibp <case-id> | incident-import-owned <case-id> | incident-import-catalogue <case-id> | incident-import-stix <case-id> | incident-import-page <case-id> | incident-import-ecs <case-id> | incident-import-cef <case-id> | incident-import-ocsf <case-id>".into()),
     }
 }
 fn main() -> ExitCode {
@@ -691,6 +710,32 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn lab_preflight_accepts_only_zero_budget_local_profiles() {
+        for (input, expected) in [
+            (vec!["fixture", "none", "0"], true),
+            (vec!["lab", "127.0.0.1", "0"], true),
+            (vec!["lab", "::1", "0"], true),
+            (vec!["lab", "127.0.0.1"], false),
+            (vec!["lab", "127.0.0.1", "1"], false),
+            (vec!["lab", "example.com", "0"], false),
+            (vec!["lab", "localhost", "0"], false),
+            (vec!["lab", "127.0.0.1.example.com", "0"], false),
+            (vec!["external", "127.0.0.1", "0"], false),
+            (vec!["lab", "127.0.0.1", "0", "extra"], false),
+            (vec!["fixture", "127.0.0.1", "0"], false),
+            (vec!["lab", "none", "0"], false),
+            (vec!["lab", "127.0.0.1", "00"], false),
+            (vec!["lab", "127.0.0.1:8080", "0"], false),
+            (vec!["lab", "::ffff:127.0.0.1", "0"], false),
+        ] {
+            let args: Vec<String> = input.iter().map(|value| (*value).to_owned()).collect();
+            assert_eq!(lab_preflight(&args).is_ok(), expected, "{input:?}");
+            let mut cli = vec!["lab-preflight".to_owned()];
+            cli.extend(args);
+            assert_eq!(run(&cli).is_ok(), expected, "{input:?}");
+        }
+    }
     #[test]
     fn diagnostics_are_bounded_and_structured() {
         let output = runtime_diagnostics();
