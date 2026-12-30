@@ -255,7 +255,7 @@ fn utc_candidate(raw: Option<&str>) -> Option<String> {
     else { None }
 }
 fn insert_raw(db: &Connection, hash: &str, table: &str, index: u64, raw: &str) -> Result<bool> {
-    Ok(db.execute("INSERT OR IGNORE INTO source_rows(source_sha256,source_table,source_record,raw_json) VALUES(?1,?2,?3,?4)",
+    Ok(db.prepare_cached("INSERT OR IGNORE INTO source_rows(source_sha256,source_table,source_record,raw_json) VALUES(?1,?2,?3,?4)")?.execute(
         params![hash,table,index as i64,raw])? > 0)
 }
 fn normalize_bssid(raw: &str) -> Option<String> {
@@ -325,9 +325,9 @@ fn insert_observation(db: &Connection, hash: &str, table: &str, index: u64, row:
     let raw_address = field(row,&["mac","bssid","address","macaddress"]);
     let kind = address_kind(table, row);
     let scope = raw_address.and_then(mac_address_scope);
-    db.execute(
+    db.prepare_cached(
         "INSERT OR IGNORE INTO observations(source_sha256,record_key,source_table,source_record,network_id,bssid,bssid_normalized,ssid,auth_mode,first_seen_raw,first_seen_utc,channel,frequency_mhz,rssi_dbm,address_kind,mac_address_scope,latitude,longitude,altitude_m,accuracy_m,hdop,rcois,mfgr_id,record_type,raw_json)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25)",
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25)")?.execute(
         params![hash,key,table,index as i64,
             field(row,&["networkid","network_id","netid"]),field(row,&["mac","bssid","address","macaddress"]),
             raw_address.and_then(normalize_bssid),
@@ -751,28 +751,55 @@ fn scan_xml(
     }
 }
 
-fn import_xml(db: &Connection, hash: &str, mut input: impl Read + std::io::Seek, kind: Kind) -> Result<Stats> {
-    // Legacy GPX identifiers use waypoint, track point, then route point order.
-    let mut offsets = [0_u64; 3];
-    if kind == Kind::Gpx {
-        scan_xml(&mut input, kind, |group, _| {
-            for offset in &mut offsets[group + 1..] {
-                *offset += 1;
+fn import_xml(
+    tx: &mut rusqlite::Transaction<'_>,
+    hash: &str,
+    mut input: impl Read + std::io::Seek,
+    kind: Kind,
+) -> Result<Stats> {
+    let mut stats = Stats::default();
+    if kind == Kind::Kml {
+        scan_xml(input, kind, |_, row| {
+            stats.rows += 1;
+            if insert_observation(tx, hash, "kml_placemark", stats.rows, &row)? {
+                stats.inserted += 1;
             }
             Ok(())
         })?;
-        input.rewind()?;
+        return Ok(stats);
     }
-    let mut stats = Stats::default();
-    scan_xml(input, kind, |group, row| {
-        let table = if kind == Kind::Kml { "kml_placemark" } else { ["wpt", "trkpt", "rtept"][group] };
-        offsets[group] += 1;
+
+    // Historical GPX keys group waypoints, track points, then route points.
+    // Source order is already correct unless a lower group appears later.
+    let tags = ["wpt", "trkpt", "rtept"];
+    let mut counts = [0_u64; 3];
+    let mut previous = 0;
+    let mut replay = false;
+    let mut pending = tx.savepoint()?;
+    scan_xml(&mut input, kind, |group, row| {
+        counts[group] += 1;
         stats.rows += 1;
-        if insert_observation(db, hash, table, offsets[group], &row)? {
+        replay |= group < previous;
+        previous = group;
+        if !replay && insert_observation(&pending, hash, tags[group], stats.rows, &row)? {
             stats.inserted += 1;
         }
         Ok(())
     })?;
+    if replay {
+        pending.rollback()?;
+        input.rewind()?;
+        stats.inserted = 0;
+        let mut offsets = [0, counts[0], counts[0] + counts[1]];
+        scan_xml(input, kind, |group, row| {
+            offsets[group] += 1;
+            if insert_observation(&pending, hash, tags[group], offsets[group], &row)? {
+                stats.inserted += 1;
+            }
+            Ok(())
+        })?;
+    }
+    pending.commit()?;
     Ok(stats)
 }
 
@@ -797,10 +824,10 @@ fn import_path(input:&Path,vault:&Path,db_path:&Path)->Result<Value>{
     }
     if let Some(parent)=db_path.parent().filter(|p|!p.as_os_str().is_empty()){fs::create_dir_all(parent)?;}
     let db=Connection::open(db_path)?;set_mode(db_path,0o600)?;init_db(&db)?;
-    let tx=db.unchecked_transaction()?;
+    let mut tx=db.unchecked_transaction()?;
     tx.execute("INSERT OR IGNORE INTO source_files(source_sha256,original_path,original_name,media_type,byte_length,imported_unix,vault_path) VALUES(?1,?2,?3,?4,?5,?6,?7)",
         params![hash,input.to_string_lossy().to_string(),input.file_name().and_then(|name| name.to_str()).unwrap_or("unknown").to_string(),kind.label(),length as i64,now_unix(),vault_path.to_string_lossy().to_string()])?;
-    let stats=match kind{Kind::Csv=>import_csv(&tx,&hash,File::open(&vault_path)?)?,Kind::Sqlite=>import_sqlite(&tx,&hash,&vault_path)?,Kind::Kml|Kind::Gpx=>import_xml(&tx,&hash,File::open(&vault_path)?,kind)?};
+    let stats=match kind{Kind::Csv=>import_csv(&tx,&hash,File::open(&vault_path)?)?,Kind::Sqlite=>import_sqlite(&tx,&hash,&vault_path)?,Kind::Kml|Kind::Gpx=>import_xml(&mut tx,&hash,File::open(&vault_path)?,kind)?};
     // Publish matches once, in the same transaction as all source rows.
     refresh_observation_matches(&tx)?;
     tx.execute("UPDATE source_files SET source_record_count=?2 WHERE source_sha256=?1",params![hash,stats.rows as i64])?;
@@ -949,7 +976,9 @@ mod tests{
         let db = Connection::open_in_memory().expect("derived db");
         init_db(&db).expect("schema");
         let xml = br#"<gpx><wpt lat="-27.4" lon="153.0"><hdop>0.8</hdop><time>2026-12-26T01:02:03Z</time></wpt></gpx>"#;
-        import_xml(&db, "gpx-fixture", std::io::Cursor::new(xml), Kind::Gpx).expect("GPX import");
+        let mut tx = db.unchecked_transaction().expect("transaction");
+        import_xml(&mut tx, "gpx-fixture", std::io::Cursor::new(xml), Kind::Gpx).expect("GPX import");
+        tx.commit().expect("commit");
         let values: (Option<f64>, Option<f64>) = db.query_row(
             "SELECT hdop, accuracy_m FROM observations WHERE source_table='wpt'",
             [], |row| Ok((row.get(0)?, row.get(1)?))
@@ -1290,7 +1319,9 @@ mod xml_tests {
         init_db(&db)?;
         let xml = b"<gpx><rtept/><trkpt lat='1' lon='2'/><wpt/><trkpt/></gpx>";
         for expected in [4, 0] {
-            let stats = import_xml(&db, "mixed", Cursor::new(xml), Kind::Gpx)?;
+            let mut tx = db.unchecked_transaction()?;
+            let stats = import_xml(&mut tx, "mixed", Cursor::new(xml), Kind::Gpx)?;
+            tx.commit()?;
             assert_eq!(stats.inserted, expected);
         }
         let mut stmt = db.prepare("SELECT source_table FROM source_rows ORDER BY source_record")?;
@@ -1317,6 +1348,68 @@ mod xml_tests {
             }
         }
         fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn gpx_replays_only_when_legacy_order_requires_it() -> Result<()> {
+        struct Counted {
+            input: Cursor<Vec<u8>>,
+            seeks: usize,
+        }
+        impl Read for Counted {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                self.input.read(buf)
+            }
+        }
+        impl std::io::Seek for Counted {
+            fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
+                self.seeks += 1;
+                self.input.seek(pos)
+            }
+        }
+
+        for order in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
+            let db = Connection::open_in_memory()?;
+            init_db(&db)?;
+            let tags = ["wpt", "trkpt", "rtept"];
+            let mut data = String::from("<gpx>");
+            for group in order {
+                let tag = tags[group];
+                data.push_str(&format!("<{tag} lat='1' lon='3'/><{tag} lat='2' lon='3'/>"));
+            }
+            data.push_str("</gpx>");
+            let mut input = Counted { input: Cursor::new(data.into_bytes()), seeks: 0 };
+            let mut tx = db.unchecked_transaction()?;
+            let stats = import_xml(&mut tx, "fixture", &mut input, Kind::Gpx)?;
+            tx.commit()?;
+            assert_eq!(input.seeks, usize::from(order != [0, 1, 2]));
+            assert_eq!((stats.rows, stats.inserted), (6, 6));
+            let mut stmt = db.prepare("SELECT source_table,source_record,latitude FROM observations ORDER BY source_record")?;
+            let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, usize>(1)?, r.get::<_, f64>(2)?)))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            assert_eq!(rows.len(), 6);
+            for (i, (table, index, lat)) in rows.iter().enumerate() {
+                assert_eq!(table, tags[i / 2]);
+                assert_eq!(*index, i + 1);
+                assert_eq!(*lat, if i % 2 == 0 { 1.0 } else { 2.0 });
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn malformed_gpx_discards_provisional_rows() -> Result<()> {
+        let db = Connection::open_in_memory()?;
+        init_db(&db)?;
+        let mut tx = db.unchecked_transaction()?;
+        let data = Cursor::new(b"<gpx><trkpt/><trkpt>");
+        assert!(import_xml(&mut tx, "broken", data, Kind::Gpx).is_err());
+        tx.commit()?;
+        for table in ["source_rows", "observations"] {
+            let n: i64 = db.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))?;
+            assert_eq!(n, 0);
+        }
         Ok(())
     }
 }
