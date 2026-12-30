@@ -633,8 +633,7 @@ fn resolve(h: &str) -> Result<Vec<String>, String> {
     v.dedup();
     Ok(v)
 }
-const LAB_PROFILES: [(&str, &str); 3] =
-    [("fixture", "none"), ("lab", "127.0.0.1"), ("lab", "::1")];
+const LAB_PROFILES: [(&str, &str); 3] = [("fixture", "none"), ("lab", "127.0.0.1"), ("lab", "::1")];
 
 fn lab_policy_json() -> String {
     serde_json::json!({
@@ -646,13 +645,16 @@ fn lab_policy_json() -> String {
         "network_action": false,
         "enforces_network_isolation": false,
         "grants_authorisation": false
-    }).to_string()
+    })
+    .to_string()
 }
 
 /// Offline policy preflight only. Does not grant authorisation or enforce network isolation.
 fn lab_preflight(args: &[String]) -> Result<(), String> {
     let [mode, target, budget] = args else {
-        return Err("usage: huntsman-dingo lab-preflight {fixture|lab} {none|127.0.0.1|::1} 0".into());
+        return Err(
+            "usage: huntsman-dingo lab-preflight {fixture|lab} {none|127.0.0.1|::1} 0".into(),
+        );
     };
     if budget != "0" {
         return Err("BLOCKED: budget must be zero.".into());
@@ -775,7 +777,8 @@ mod tests {
             });
             let (stream, _) = listener.accept()?;
             handle(stream, address.port())?;
-            let response = String::from_utf8(client.join().map_err(|_| "client thread panicked")??)?;
+            let response =
+                String::from_utf8(client.join().map_err(|_| "client thread panicked")??)?;
             if host_ok {
                 assert!(response.starts_with("HTTP/1.1 200 OK"));
                 assert!(response.ends_with(&lab_policy_json()));
