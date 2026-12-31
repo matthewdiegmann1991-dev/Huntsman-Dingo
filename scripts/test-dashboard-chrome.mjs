@@ -231,6 +231,26 @@ async function test() {
     }
   })()`), true);
 
+  // Transient API outages must not destroy the last rendered case list.
+  assert.equal(await js(`(async () => {
+    const original = window.fetch.bind(window);
+    const before = el('case-list').textContent;
+    const selected = el('graph-case').value;
+    window.fetch = (url, options) => {
+      if (url === '/api/investigations') return Promise.reject(Error('synthetic offline'));
+      return original(url, options);
+    };
+    try {
+      await refreshInvestigations();
+      return el('case-list').textContent === before &&
+        el('graph-case').value === selected &&
+        el('case-status').textContent.includes('unverified');
+    } finally {
+      window.fetch = original;
+      await refreshInvestigations();
+    }
+  })()`), true);
+
   for (const id of [1,2]) {
     await js("el('case-title').value='Case " + id + "'; el('case-create').click()");
     await waitFor('case ' + id, () => js("!el('case-create').disabled && el('graph-case').value === '" + id + "'"));
