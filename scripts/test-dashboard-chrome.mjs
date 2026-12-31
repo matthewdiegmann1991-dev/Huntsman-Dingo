@@ -199,6 +199,38 @@ async function test() {
     }
   })()`), true);
 
+  // An older status response cannot overwrite a newer successful probe.
+  assert.equal(await js(`(async () => {
+    const original = window.fetch.bind(window);
+    let release;
+    const gate = new Promise(resolve => {release = resolve});
+    let count = 0;
+    window.fetch = async (url, options) => {
+      if (url !== '/api/status') return original(url, options);
+      const n = ++count;
+      if (n === 1) await gate;
+      return new Response(JSON.stringify({
+        status:n === 1 ? 'offline' : 'ready',
+        mode:'local',version:'test'
+      }), {status:200,headers:{'Content-Type':'application/json'}});
+    };
+    try {
+      const older = refreshStatus();
+      await Promise.resolve();
+      const newer = refreshStatus();
+      await newer;
+      release();
+      await older;
+      return el('engine').textContent === 'Ready' &&
+        el('connection').dataset.state === 'ready' &&
+        el('refresh').disabled === false;
+    } finally {
+      release();
+      window.fetch = original;
+      await refreshStatus();
+    }
+  })()`), true);
+
   for (const id of [1,2]) {
     await js("el('case-title').value='Case " + id + "'; el('case-create').click()");
     await waitFor('case ' + id, () => js("!el('case-create').disabled && el('graph-case').value === '" + id + "'"));
