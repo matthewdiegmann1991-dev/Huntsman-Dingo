@@ -297,13 +297,21 @@
       }
     });
 
+    let toolsRevision = 0;
     async function refreshTools() {
+      const revision = ++toolsRevision;
       try {
         const response = await fetch('/api/tools', { cache: 'no-store' });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const data = await response.json();
+        if (revision !== toolsRevision) return;
+        if (!data || !Array.isArray(data.tools) || data.tools.length > 128)
+          throw new Error('Unexpected tool discovery response');
         toolList.replaceChildren();
-        for (const tool of data.tools || []) {
+        for (const tool of data.tools) {
+          if (!tool || typeof tool.name !== 'string' ||
+              typeof tool.status !== 'string' || typeof tool.url !== 'string')
+            continue;
           const item = document.createElement('div');
           item.className = 'tool';
           const status = document.createElement('span');
@@ -337,6 +345,7 @@
           toolList.append(item);
         }
       } catch (error) {
+        if (revision !== toolsRevision) return;
         toolList.replaceChildren();
         const message = document.createElement('div');
         message.className = 'empty';
