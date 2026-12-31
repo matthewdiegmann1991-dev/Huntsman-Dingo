@@ -86,6 +86,8 @@ pub fn select(candidates: &[Candidate], limits: Limits) -> Result<Selection, Fro
                 !selected.contains(&c.key)
                     && !blocked.contains(&c.key)
                     && c.authorised
+                    && c.expected_gain > 0
+                    && c.verification > 0
                     && c.depth <= limits.max_depth
                     && c.parent.as_ref().is_none_or(|p| selected.contains(p))
                     && spent
@@ -256,6 +258,19 @@ mod tests {
         let result = select(&[low, high], limits()).expect("valid");
         assert_eq!(result.selected, vec!["a", "z"]);
         assert_eq!(result.execution_order, vec!["z", "a"]);
+    }
+
+    #[test]
+    fn zero_expected_verified_gain_is_deferred_without_consuming_budget() {
+        let mut no_gain = c("no-gain", None, 0, "a", true);
+        no_gain.expected_gain = 0;
+        let mut unverified = c("unverified", None, 0, "b", true);
+        unverified.verification = 0;
+        let valuable = c("valuable", None, 0, "c", true);
+        let result = select(&[no_gain, unverified, valuable], limits()).expect("valid");
+        assert_eq!(result.execution_order, vec!["valuable"]);
+        assert_eq!(result.deferred, vec!["no-gain", "unverified"]);
+        assert_eq!(result.spent, 1);
     }
 
     #[test]
