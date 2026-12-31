@@ -27,7 +27,9 @@ pub fn is_safe_archive_path(entry_path: &str) -> bool {
     if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
         return false;
     }
-    !entry_path.split('/').any(|seg| seg == ".." || seg == "." || seg.is_empty())
+    !entry_path
+        .split('/')
+        .any(|seg| seg == ".." || seg == "." || seg.is_empty())
 }
 
 pub fn within_decompression_budget(
