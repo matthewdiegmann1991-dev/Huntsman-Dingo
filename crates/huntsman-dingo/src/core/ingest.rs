@@ -41,7 +41,9 @@ pub fn within_decompression_budget(
     if compressed_bytes == 0 {
         return uncompressed_bytes == 0;
     }
-    uncompressed_bytes <= compressed_bytes.saturating_mul(max_ratio)
+    compressed_bytes
+        .checked_mul(max_ratio)
+        .is_some_and(|limit| uncompressed_bytes <= limit)
 }
 
 pub fn contains_secret_indicator(line: &str) -> bool {
@@ -90,6 +92,9 @@ mod tests {
         assert!(!within_decompression_budget(1_000, 50_000, 20, 100_000));
         assert!(!within_decompression_budget(10_000, 200_000, 50, 100_000));
         assert!(!within_decompression_budget(0, 10, 20, 100));
+        assert!(!within_decompression_budget(u64::MAX, 1, 2, u64::MAX));
+        assert!(within_decompression_budget(u64::MAX, u64::MAX, 1, u64::MAX));
+        assert!(!within_decompression_budget(1, 1, 0, 100));
     }
 
     #[test]
