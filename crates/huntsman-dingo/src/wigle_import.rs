@@ -956,6 +956,28 @@ fn import_path(input:&Path,vault:&Path,db_path:&Path)->Result<Value>{
 #[cfg(test)]
 mod tests{
     use super::*;
+
+    #[test]
+    fn failed_new_vault_stream_does_not_leave_content_addressed_object() -> Result<()> {
+        let root = std::env::temp_dir().join(format!(
+            "wigle-vault-length-{}-{}", std::process::id(), now_unix()
+        ));
+        fs::create_dir(&root)?;
+        let vault = root.join("vault");
+        let input = root.join("evidence.csv");
+        let bytes = b"verified evidence";
+        let hash = sha256(bytes);
+        let target = vault.join(format!("{hash}.csv"));
+        assert!(preserve_reader(&input, &vault, &bytes[..bytes.len() - 1], bytes.len() as u64, &hash).is_err());
+        assert!(!target.exists(), "short stream must not leave a vault object");
+        assert!(preserve_reader(&input, &vault, b"verified evidence extra".as_slice(), bytes.len() as u64, &hash).is_err());
+        assert!(!target.exists(), "growing stream must not leave a vault object");
+        let saved = preserve_reader(&input, &vault, bytes.as_slice(), bytes.len() as u64, &hash)?;
+        assert_eq!(saved, target);
+        assert_eq!(fs::read(saved)?, bytes);
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
     #[cfg(unix)]
     #[test]
     fn linked_sources_are_rejected_before_vault_or_db_creation() -> Result<()> {
