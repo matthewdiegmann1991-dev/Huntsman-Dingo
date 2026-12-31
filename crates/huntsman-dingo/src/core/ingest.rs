@@ -16,7 +16,8 @@ pub fn is_safe_archive_path(entry_path: &str) -> bool {
     if entry_path.is_empty()
         || entry_path.contains('\0')
         || entry_path.contains("//")
-        || entry_path.contains("\\\\")
+        || entry_path.contains('\\\\')
+        || entry_path.ends_with('/')
         || entry_path.starts_with('/')
         || entry_path.starts_with('\\')
     {
@@ -82,6 +83,11 @@ mod tests {
         assert!(!is_safe_archive_path("/abs/path"));
         assert!(!is_safe_archive_path("C:\\windows\\system32"));
         assert!(!is_safe_archive_path("bad\0name"));
+        assert!(!is_safe_archive_path("a/./b"));
+        assert!(!is_safe_archive_path("./a"));
+        assert!(!is_safe_archive_path("a/"));
+        assert!(!is_safe_archive_path("a\\\\b"));
+        assert!(is_safe_archive_path("a/.hidden/file.txt"));
     }
 
     #[test]
