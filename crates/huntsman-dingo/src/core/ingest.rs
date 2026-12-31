@@ -17,6 +17,7 @@ pub fn is_safe_archive_path(entry_path: &str) -> bool {
         || entry_path.contains('\0')
         || entry_path.contains("//")
         || entry_path.contains('\\')
+        || entry_path.contains(':')
         || entry_path.ends_with('/')
         || entry_path.starts_with('/')
         || entry_path.starts_with('\\')
@@ -88,6 +89,8 @@ mod tests {
         assert!(!is_safe_archive_path("a/./b"));
         assert!(!is_safe_archive_path("./a"));
         assert!(!is_safe_archive_path("a/"));
+        assert!(!is_safe_archive_path("records/file.txt:alternate"));
+        assert!(!is_safe_archive_path("records/a:b"));
         assert!(is_safe_archive_path("a/.hidden/file.txt"));
     }
 
