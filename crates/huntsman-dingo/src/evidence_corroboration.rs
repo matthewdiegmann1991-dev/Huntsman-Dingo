@@ -29,6 +29,7 @@ pub const MAX_CLAIMS: usize = 256;
 pub const MAX_FIELD_BYTES: usize = 512;
 
 /// Deterministic grouping. Repeated mirrors of one origin never count twice.
+/// Ignore surrounding whitespace in origin IDs only. Keep claim text verbatim.
 /// A conflicting value makes every candidate for that subject/predicate CONFLICTED.
 /// A verified origin is not an authentication of the underlying claim.
 pub fn assess(claims: &[Claim<'_>]) -> Result<Vec<Assessment>, &'static str> {
@@ -41,7 +42,7 @@ pub fn assess(claims: &[Claim<'_>]) -> Result<Vec<Assessment>, &'static str> {
     for claim in claims {
         if [claim.subject, claim.predicate, claim.value, claim.origin]
             .iter()
-            .any(|field| field.is_empty() || field.len() > MAX_FIELD_BYTES)
+            .any(|field| field.len() > MAX_FIELD_BYTES || field.trim().is_empty())
         {
             return Err("invalid claim field");
         }
@@ -50,7 +51,7 @@ pub fn assess(claims: &[Claim<'_>]) -> Result<Vec<Assessment>, &'static str> {
             .or_default()
             .entry(claim.value)
             .or_default();
-        let verified = origins.entry(claim.origin).or_default();
+        let verified = origins.entry(claim.origin.trim()).or_default();
         *verified |= claim.verified;
     }
     let mut output = Vec::new();
@@ -106,6 +107,31 @@ mod tests {
         .expect("bounded input");
         assert_eq!(result[0].distinct_origins, 1);
         assert_eq!(result[0].status, "SINGLE_VERIFIED_ORIGIN");
+    }
+
+    #[test]
+    fn padded_origins_cannot_inflate_corroboration() {
+        let claims = [
+            claim("100", "ledger", true),
+            claim("100", "\u{a0}ledger\t", true),
+        ];
+        let result = assess(&claims).expect("bounded input");
+        assert_eq!(result[0].distinct_origins, 1);
+        assert_eq!(result[0].verified_origins, 1);
+        assert_eq!(result[0].status, "SINGLE_VERIFIED_ORIGIN");
+        assert_eq!(claims[1].origin, "\u{a0}ledger\t");
+    }
+
+    #[test]
+    fn blank_fields_and_oversized_padding_are_rejected() {
+        let padding = " ".repeat(MAX_FIELD_BYTES) + "a";
+        for input in [
+            claim("100", " \t", true),
+            claim("\u{a0}", "ledger", true),
+            claim("100", &padding, true),
+        ] {
+            assert_eq!(assess(&[input]), Err("invalid claim field"));
+        }
     }
 
     #[test]
