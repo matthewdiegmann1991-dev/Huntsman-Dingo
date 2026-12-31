@@ -49,6 +49,26 @@ pub fn is_blocked_public_target(ip: IpAddr) -> bool {
                 || v4.is_broadcast()
                 || v4.is_unspecified()
                 || v4.is_multicast()
+                // Special-use ranges are not generally reachable public targets.
+                // Use explicit CIDR masks for compatibility with the Android toolchain.
+                || {
+                    let addr = u32::from(v4);
+                    [
+                        (0x0000_0000_u32, 8),  // 0.0.0.0/8
+                        (0x6440_0000, 10),     // shared address space (CGNAT)
+                        (0xc000_0000, 24),     // IETF protocol assignments
+                        (0xc000_0200, 24),     // TEST-NET-1
+                        (0xc612_0000, 15),     // benchmarking
+                        (0xc633_6400, 24),     // TEST-NET-2
+                        (0xcb00_7100, 24),     // TEST-NET-3
+                        (0xf000_0000, 4),      // reserved
+                    ]
+                    .iter()
+                    .any(|&(prefix, bits)| {
+                        let mask = u32::MAX << (32 - bits);
+                        addr & mask == prefix
+                    })
+                }
         }
         IpAddr::V6(v6) => {
             if let Some(mapped) = v6.to_ipv4_mapped() {
@@ -100,6 +120,34 @@ mod tests {
             is_blocked_public_target(IpAddr::V6(addr.to_ipv6_mapped())),
             is_blocked_public_target(IpAddr::V4(addr))
         );
+    }
+
+    #[test]
+    fn rejects_special_use_ipv4_and_mapped_ipv6() {
+        for addr in [
+            Ipv4Addr::new(0, 1, 2, 3),
+            Ipv4Addr::new(100, 64, 0, 1),
+            Ipv4Addr::new(100, 127, 255, 254),
+            Ipv4Addr::new(192, 0, 0, 9),
+            Ipv4Addr::new(192, 0, 2, 1),
+            Ipv4Addr::new(198, 18, 0, 1),
+            Ipv4Addr::new(198, 19, 255, 254),
+            Ipv4Addr::new(198, 51, 100, 1),
+            Ipv4Addr::new(203, 0, 113, 1),
+            Ipv4Addr::new(240, 0, 0, 1),
+        ] {
+            assert!(is_blocked_public_target(IpAddr::V4(addr)), "{addr}");
+            assert!(is_blocked_public_target(IpAddr::V6(addr.to_ipv6_mapped())), "{addr}");
+        }
+        for addr in [
+            Ipv4Addr::new(100, 63, 255, 255),
+            Ipv4Addr::new(100, 128, 0, 1),
+            Ipv4Addr::new(198, 17, 255, 255),
+            Ipv4Addr::new(198, 20, 0, 1),
+            Ipv4Addr::new(1, 1, 1, 1),
+        ] {
+            assert!(!is_blocked_public_target(IpAddr::V4(addr)), "{addr}");
+        }
     }
 
     #[test]
