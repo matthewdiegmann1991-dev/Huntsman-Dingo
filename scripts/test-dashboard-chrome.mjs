@@ -131,6 +131,37 @@ async function test() {
     }
   })()`), true);
 
+  // A delayed older discovery result must not replace the newest tool state.
+  assert.equal(await js(`(async () => {
+    const original = window.fetch.bind(window);
+    let releaseOld;
+    const oldGate = new Promise(resolve => {releaseOld = resolve});
+    let calls = 0;
+    window.fetch = async (url, options) => {
+      if (url !== '/api/tools') return original(url, options);
+      const n = ++calls;
+      if (n === 1) await oldGate;
+      return new Response(JSON.stringify({tools:[{
+        name:n === 1 ? 'Stale' : 'Current',
+        status:'ready',url:'http://127.0.0.1:18867/'
+      }]}), {status:200,headers:{'Content-Type':'application/json'}});
+    };
+    try {
+      const older = refreshTools();
+      await Promise.resolve();
+      const newer = refreshTools();
+      await newer;
+      releaseOld();
+      await older;
+      return el('tool-list').textContent.includes('Current') &&
+        !el('tool-list').textContent.includes('Stale');
+    } finally {
+      releaseOld();
+      window.fetch = original;
+      await refreshTools();
+    }
+  })()`), true);
+
   for (const id of [1,2]) {
     await js("el('case-title').value='Case " + id + "'; el('case-create').click()");
     await waitFor('case ' + id, () => js("!el('case-create').disabled && el('graph-case').value === '" + id + "'"));
