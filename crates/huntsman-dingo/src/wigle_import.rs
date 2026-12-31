@@ -195,14 +195,50 @@ fn preserve_reader(input: &Path, vault: &Path, reader: impl Read, length: u64, h
     options.write(true).create_new(true);
     #[cfg(unix)]
     options.mode(0o600);
-    match options.open(&target) {
-        Ok(mut file) => {
-            std::io::copy(&mut reader.take(length + 1), &mut file)?;
-            file.sync_all()?;
+    // Stage new evidence under a private name. Never expose unverified bytes at
+    // the content-addressed destination, and never overwrite an existing object.
+    let mut staged = None;
+    for attempt in 0..32 {
+        let temporary = vault.join(format!(
+            ".{hash}.{ext}.stage-{}-{}-{attempt}",
+            std::process::id(),
+            now_unix()
+        ));
+        match options.open(&temporary) {
+            Ok(file) => {
+                staged = Some((temporary, file));
+                break;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.into()),
         }
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-        Err(e) => return Err(e.into()),
     }
+    let (temporary, mut staged_file) =
+        staged.ok_or("unable to allocate private evidence staging file")?;
+    let staged_result: Result<()> = (|| {
+        let copied = std::io::copy(&mut reader.take(length + 1), &mut staged_file)?;
+        if copied != length {
+            return Err("unexpected evidence length".into());
+        }
+        staged_file.sync_all()?;
+        staged_file.rewind()?;
+        if stream_hash(&mut staged_file, length)? != hash {
+            return Err("vault collision or modified original".into());
+        }
+        #[cfg(unix)]
+        staged_file.set_permissions(fs::Permissions::from_mode(0o400))?;
+        // hard_link is atomic and fails if the destination already exists.
+        match fs::hard_link(&temporary, &target) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e.into()),
+        }
+        Ok(())
+    })();
+    drop(staged_file);
+    let cleanup = fs::remove_file(&temporary);
+    staged_result?;
+    cleanup?;
     let entry = fs::symlink_metadata(&target)?;
     if !entry.is_file() || entry.len() != length {
         return Err("invalid vault object type or size".into());
@@ -958,7 +994,7 @@ mod tests{
     }
 
     #[test]
-    fn vault_rejects_hash_mismatch_and_exposes_uncommitted_object() -> Result<()> {
+    fn vault_rejects_hash_mismatch_without_publishing_object() -> Result<()> {
         let root = std::env::temp_dir().join(format!(
             "wigle-vault-mismatch-{}-{:?}",
             std::process::id(),
@@ -977,8 +1013,8 @@ mod tests{
             &expected
         ).is_err());
         let orphan = vault.join(format!("{expected}.csv"));
-        assert!(orphan.exists(), "failed acquisition currently leaves an uncommitted vault object");
-        assert_eq!(fs::read(&orphan)?, modified);
+        assert!(!orphan.exists(), "failed acquisition must not publish unverified evidence");
+        assert_eq!(fs::read_dir(&vault)?.count(), 0, "failed acquisition must clean staging");
         fs::remove_dir_all(&root)?;
         Ok(())
     }
