@@ -173,8 +173,8 @@ class WorkflowActionPinTests(unittest.TestCase):
         return [
             line.strip()
             for line in source.splitlines()
-            if re.match(r"^\\s*(?:-\\s*)?uses:\\s*", line)
-            and not re.search(r"@(?:[0-9a-f]{40})(?:\\s|$)", line)
+            if re.match(r"^\s*(?:-\s*)?uses:\s*", line)
+            and not re.search(r"@(?:[0-9a-f]{40})(?:\s|$)", line)
         ]
 
     def test_all_workflow_actions_are_commit_pinned(self):
