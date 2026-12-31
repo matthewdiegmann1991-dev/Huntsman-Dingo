@@ -162,6 +162,25 @@ async function test() {
     }
   })()`), true);
 
+  // Periodic dashboard reads must be abortable on a stalled local service.
+  assert.equal(await js(`(async () => {
+    const original = window.fetch.bind(window);
+    const seen = new Set();
+    window.fetch = (url, options) => {
+      if (['/api/status','/api/tools','/api/investigations'].includes(url)) {
+        if (!(options?.signal instanceof AbortSignal)) throw Error('Missing timeout signal: ' + url);
+        seen.add(url);
+      }
+      return original(url, options);
+    };
+    try {
+      await Promise.all([refreshStatus(), refreshTools(), refreshInvestigations()]);
+      return seen.size === 3;
+    } finally {
+      window.fetch = original;
+    }
+  })()`), true);
+
   for (const id of [1,2]) {
     await js("el('case-title').value='Case " + id + "'; el('case-create').click()");
     await waitFor('case ' + id, () => js("!el('case-create').disabled && el('graph-case').value === '" + id + "'"));
