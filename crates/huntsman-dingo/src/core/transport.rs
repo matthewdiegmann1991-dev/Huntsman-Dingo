@@ -34,7 +34,7 @@ impl ProxyPolicy {
         }
         if !url.username().is_empty()
             || url.password().is_some()
-            || url.path() != "/"
+            || !matches!(url.path(), "" | "/")
             || url.query().is_some()
             || url.fragment().is_some()
         {
