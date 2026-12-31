@@ -221,12 +221,48 @@ fn json_escape(input: &str) -> String {
     out
 }
 
+/// Weak components of this page only. Number by smallest member ID so
+/// permutations of the same nodes and edges give the same group labels.
+fn visible_components(graph: &GraphResponse) -> BTreeMap<&str, usize> {
+    let mut links = BTreeMap::new();
+    for node in &graph.nodes {
+        links.insert(node.id.as_str(), Vec::new());
+    }
+    for edge in &graph.edges {
+        let (a, b) = (edge.source.as_str(), edge.target.as_str());
+        if links.contains_key(a) && links.contains_key(b) {
+            if let Some(list) = links.get_mut(a) {
+                list.push(b);
+            }
+            if let Some(list) = links.get_mut(b) {
+                list.push(a);
+            }
+        }
+    }
+    let mut groups = BTreeMap::new();
+    let mut pending = Vec::new();
+    let mut group = 0;
+    while let Some((root, neighbours)) = links.pop_first() {
+        group += 1;
+        groups.insert(root, group);
+        pending.extend(neighbours);
+        while let Some(id) = pending.pop() {
+            if let Some(next) = links.remove(id) {
+                groups.insert(id, group);
+                pending.extend(next);
+            }
+        }
+    }
+    groups
+}
+
 pub fn serialize_graph_json(graph: &GraphResponse) -> String {
     let mut out = String::new();
     out.push_str(&format!(
         r#"{{"investigation_id":{},"is_synthetic":{},"truncated":{},"nodes":["#,
         graph.investigation_id, graph.is_synthetic, graph.truncated
     ));
+    let groups = visible_components(graph);
     // Count only returned edges so a truncated export can be replayed exactly.
     let mut degrees: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
     for edge in &graph.edges {
@@ -239,12 +275,13 @@ pub fn serialize_graph_json(graph: &GraphResponse) -> String {
             out.push(',');
         }
         out.push_str(&format!(
-            r#"{{"id":"{}","kind":"{}","label":"{}","source_tool":"{}","corroboration_count":{},"visible_in":{incoming},"visible_out":{outgoing}}}"#,
+            r#"{{"id":"{}","kind":"{}","label":"{}","source_tool":"{}","corroboration_count":{},"visible_in":{incoming},"visible_out":{outgoing},"visible_group":{}}}"#,
             json_escape(&n.id),
             json_escape(&n.kind),
             json_escape(&n.label),
             json_escape(&n.source_tool),
-            n.corroboration_count
+            n.corroboration_count,
+            groups[n.id.as_str()]
         ));
     }
     out.push_str(r#"],"edges":["#);
@@ -604,6 +641,15 @@ mod tests {
         assert_eq!(page["nodes"][0]["visible_out"], 1);
         assert_eq!(page["nodes"][2]["visible_in"], 0);
         assert_eq!(json, serialize_graph_json(&limited));
+        let group = |index: usize| &page["nodes"][index]["visible_group"];
+        assert_eq!(group(0), group(1));
+        assert_ne!(group(0), group(2));
+        assert_ne!(group(2), group(3));
+        let mut shuffled = graph.clone();
+        shuffled.nodes.reverse();
+        shuffled.edges.reverse();
+        assert_eq!(visible_components(&graph), visible_components(&shuffled));
+        assert!(visible_components(&graph).values().all(|&id| id == 1));
         assert!(!serialized.contains("private-account"));
         assert!(!serialized.contains("private-domain"));
         let other =
