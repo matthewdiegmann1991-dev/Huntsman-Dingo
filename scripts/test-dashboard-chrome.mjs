@@ -99,6 +99,69 @@ async function test() {
   await page('Page.navigate', {url:origin + '/'});
   await waitFor('dashboard', () => js("document.querySelector('#engine')?.textContent === 'Ready'"));
   await js("window.el = id => document.getElementById(id); true");
+  // URL fragment navigation must remain accessible through browser history.
+  assert.equal(await js("document.querySelectorAll('nav a[aria-current=page]').length"), 1);
+  await js("location.hash = '#incidents'");
+  await waitFor('incident navigation', () => js("document.querySelector('nav a[aria-current=page]')?.getAttribute('href') === '#incidents'"));
+  await js("location.hash = '#overview'");
+  await waitFor('overview navigation', () => js("document.querySelector('nav a[aria-current=page]')?.getAttribute('href') === '#overview'"));
+  assert.equal(await js("document.querySelectorAll('nav a[aria-current=page]').length"), 1);
+  assert.equal(await js("document.querySelector('a.skip-link')?.getAttribute('href')"), '#main-content');
+  assert.equal(await js("document.querySelector('main#main-content')?.getAttribute('tabindex')"), '-1');
+
+  // API metadata must never become a javascript:, remote, or credentialed link.
+  assert.equal(await js(`(async () => {
+    const original = window.fetch.bind(window);
+    window.fetch = async (url, options) => {
+      if (url === '/api/tools') return new Response(JSON.stringify({tools:[
+        {name:'Unsafe',status:'ready',url:'javascript:alert(1)'},
+        {name:'Remote',status:'ready',url:'https://example.org/collect'},
+        {name:'Local',status:'ready',url:'http://127.0.0.1:18867/'}
+      ]}), {status:200,headers:{'Content-Type':'application/json'}});
+      return original(url,options);
+    };
+    try {
+      await refreshTools();
+      const links = [...el('tool-list').querySelectorAll('a')];
+      return links.length === 1 && links[0].hostname === '127.0.0.1' &&
+        el('tool-list').textContent.includes('No verified local endpoint');
+    } finally {
+      window.fetch = original;
+      await refreshTools();
+    }
+  })()`), true);
+
+  // A delayed older discovery result must not replace the newest tool state.
+  assert.equal(await js(`(async () => {
+    const original = window.fetch.bind(window);
+    let releaseOld;
+    const oldGate = new Promise(resolve => {releaseOld = resolve});
+    let calls = 0;
+    window.fetch = async (url, options) => {
+      if (url !== '/api/tools') return original(url, options);
+      const n = ++calls;
+      if (n === 1) await oldGate;
+      return new Response(JSON.stringify({tools:[{
+        name:n === 1 ? 'Stale' : 'Current',
+        status:'ready',url:'http://127.0.0.1:18867/'
+      }]}), {status:200,headers:{'Content-Type':'application/json'}});
+    };
+    try {
+      const older = refreshTools();
+      await Promise.resolve();
+      const newer = refreshTools();
+      await newer;
+      releaseOld();
+      await older;
+      return el('tool-list').textContent.includes('Current') &&
+        !el('tool-list').textContent.includes('Stale');
+    } finally {
+      releaseOld();
+      window.fetch = original;
+      await refreshTools();
+    }
+  })()`), true);
+
   for (const id of [1,2]) {
     await js("el('case-title').value='Case " + id + "'; el('case-create').click()");
     await waitFor('case ' + id, () => js("!el('case-create').disabled && el('graph-case').value === '" + id + "'"));
