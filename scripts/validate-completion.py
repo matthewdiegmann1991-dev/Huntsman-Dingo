@@ -119,12 +119,13 @@ def validate_inventory(path: pathlib.Path) -> None:
             error("feature must be an object")
             continue
         feature_id = feature.get("id")
-        if not isinstance(feature_id, str) or not feature_id.strip() or feature_id in ids:
-            error("duplicate or missing feature ID")
+        if (not isinstance(feature_id, str) or not feature_id
+                or feature_id != feature_id.strip() or feature_id in ids):
+            error("duplicate, missing or noncanonical feature ID")
             continue
         ids.add(feature_id)
         evidence_sha = feature.get("evidence_sha", "")
-        if evidence_sha and not full_sha(evidence_sha):
+        if not isinstance(evidence_sha, str) or (evidence_sha and not full_sha(evidence_sha)):
             error(f"invalid feature evidence SHA: {feature_id}")
         evidence = feature.get("evidence", [])
         valid_evidence = isinstance(evidence, list) and all(
