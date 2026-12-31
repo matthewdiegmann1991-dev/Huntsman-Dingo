@@ -197,8 +197,17 @@ fn preserve_reader(input: &Path, vault: &Path, reader: impl Read, length: u64, h
     options.mode(0o600);
     match options.open(&target) {
         Ok(mut file) => {
-            std::io::copy(&mut reader.take(length + 1), &mut file)?;
-            file.sync_all()?;
+            let copied = std::io::copy(&mut reader.take(length + 1), &mut file);
+            let synced = copied.as_ref().ok().filter(|&&n| n == length).map(|_| file.sync_all());
+            if !matches!(synced, Some(Ok(()))) {
+                drop(file);
+                let _ = fs::remove_file(&target);
+                let copied = copied?;
+                if copied != length {
+                    return Err("unexpected evidence length".into());
+                }
+                return Err("failed to sync vault evidence".into());
+            }
         }
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(e) => return Err(e.into()),
@@ -947,6 +956,28 @@ fn import_path(input:&Path,vault:&Path,db_path:&Path)->Result<Value>{
 #[cfg(test)]
 mod tests{
     use super::*;
+
+    #[test]
+    fn failed_new_vault_stream_does_not_leave_content_addressed_object() -> Result<()> {
+        let root = std::env::temp_dir().join(format!(
+            "wigle-vault-length-{}-{}", std::process::id(), now_unix()
+        ));
+        fs::create_dir(&root)?;
+        let vault = root.join("vault");
+        let input = root.join("evidence.csv");
+        let bytes = b"verified evidence";
+        let hash = sha256(bytes);
+        let target = vault.join(format!("{hash}.csv"));
+        assert!(preserve_reader(&input, &vault, &bytes[..bytes.len() - 1], bytes.len() as u64, &hash).is_err());
+        assert!(!target.exists(), "short stream must not leave a vault object");
+        assert!(preserve_reader(&input, &vault, b"verified evidence extra".as_slice(), bytes.len() as u64, &hash).is_err());
+        assert!(!target.exists(), "growing stream must not leave a vault object");
+        let saved = preserve_reader(&input, &vault, bytes.as_slice(), bytes.len() as u64, &hash)?;
+        assert_eq!(saved, target);
+        assert_eq!(fs::read(saved)?, bytes);
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
     #[cfg(unix)]
     #[test]
     fn linked_sources_are_rejected_before_vault_or_db_creation() -> Result<()> {
