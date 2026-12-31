@@ -79,6 +79,8 @@ pub fn is_blocked_public_target(ip: IpAddr) -> bool {
                 || v6.is_multicast()
                 || v6.is_unique_local()
                 || v6.is_unicast_link_local()
+                // RFC 3849 documentation prefix is not a public destination.
+                || (u128::from(v6) >> 96) == 0x2001_0db8
         }
     }
 }
@@ -139,6 +141,12 @@ mod tests {
             assert!(is_blocked_public_target(IpAddr::V4(addr)), "{addr}");
             assert!(is_blocked_public_target(IpAddr::V6(addr.to_ipv6_mapped())), "{addr}");
         }
+        assert!(is_blocked_public_target(IpAddr::V6(
+            "2001:db8::1".parse().expect("valid documentation IPv6"),
+        )));
+        assert!(!is_blocked_public_target(IpAddr::V6(
+            "2606:4700:4700::1111".parse().expect("valid public IPv6"),
+        )));
         for addr in [
             Ipv4Addr::new(100, 63, 255, 255),
             Ipv4Addr::new(100, 128, 0, 1),
