@@ -80,16 +80,16 @@ mod tests {
 
     #[test]
     fn exact_cli_fixtures() -> Result<(), Box<dyn std::error::Error>> {
-        let input = include_bytes!("case.json").as_slice();
+        let input = include_bytes!("fixtures/case.json").as_slice();
         let mut out = Vec::new();
         run(std::iter::empty(), input, &mut out)?;
         let actual: serde_json::Value = serde_json::from_slice(&out)?;
-        let expected: serde_json::Value = serde_json::from_str(include_str!("expected.json"))?;
+        let expected: serde_json::Value = serde_json::from_str(include_str!("fixtures/expected.json"))?;
         assert_eq!(actual, expected);
 
         out.clear();
         run(["--html".into()].into_iter(), input, &mut out)?;
-        assert_eq!(out.as_slice(), include_bytes!("sample.html"));
+        assert_eq!(out.as_slice(), include_bytes!("fixtures/sample.html"));
         Ok(())
     }
 
@@ -116,7 +116,7 @@ mod tests {
         }
         for flags in [vec![], vec!["--html"], vec!["--help"]] {
             let args = flags.into_iter().map(OsString::from);
-            let err = run(args, include_bytes!("case.json").as_slice(), FailFlush)
+            let err = run(args, include_bytes!("fixtures/case.json").as_slice(), FailFlush)
                 .expect_err("output flush failure must propagate");
             assert_eq!(err.to_string(), "fixture flush failure");
         }
