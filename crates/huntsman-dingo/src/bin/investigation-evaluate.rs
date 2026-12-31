@@ -2,6 +2,7 @@
 #![cfg_attr(test, allow(clippy::unwrap_used))]
 //! Offline, bounded JSON entry point for evidence assessment and investigation planning.
 use huntsman_dingo::{evidence_corroboration, investigation_dag};
+use ring::digest::{SHA256, digest};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::io::{self, Read};
@@ -38,6 +39,11 @@ struct PlanInput {
 }
 
 fn evaluate(mode: &str, input: &[u8]) -> Result<Value, String> {
+    let input_sha256 = digest(&SHA256, input)
+        .as_ref()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
     match mode {
         "corroborate" => {
             let claims: Vec<ClaimInput> =
@@ -59,6 +65,7 @@ fn evaluate(mode: &str, input: &[u8]) -> Result<Value, String> {
             Ok(json!({
                 "schema": "huntsman-evidence-assessment-v1",
                 "network_action": false,
+                "input_sha256": input_sha256,
                 "verification_is_caller_asserted": true,
                 "assessments": results.iter().map(|a| json!({
                     "subject": a.subject,
@@ -91,6 +98,7 @@ fn evaluate(mode: &str, input: &[u8]) -> Result<Value, String> {
             Ok(json!({
                 "schema": "huntsman-investigation-plan-v1",
                 "network_action": false,
+                "input_sha256": input_sha256,
                 "grants_authorisation": false,
                 "batches": result.batches,
                 "blocked": result.blocked,
@@ -148,6 +156,16 @@ mod tests {
         assert_eq!(result["assessments"][0]["status"], "CONFLICTED");
         assert_eq!(result["assessments"][1]["status"], "CONFLICTED");
         assert_eq!(result["network_action"], false);
+        assert_eq!(result["input_sha256"].as_str().expect("digest").len(), 64);
+        assert_eq!(result["input_sha256"], sha256_hex(data));
+    }
+
+    fn sha256_hex(data: &[u8]) -> String {
+        digest(&SHA256, data)
+            .as_ref()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
     }
 
     #[test]
@@ -161,6 +179,15 @@ mod tests {
         assert_eq!(result["blocked"], json!(["a", "b"]));
         assert_eq!(result["batches"], json!([["c"]]));
         assert_eq!(result["total_cost"], 1);
+        assert_eq!(result["input_sha256"], sha256_hex(data));
+    }
+
+    #[test]
+    fn input_digest_tracks_exact_bytes() {
+        let a = evaluate("corroborate", b"[]").expect("valid empty input");
+        let b = evaluate("corroborate", b"[] ").expect("valid whitespace");
+        assert_ne!(a["input_sha256"], b["input_sha256"]);
+        assert_eq!(a["input_sha256"], sha256_hex(b"[]"));
     }
 
     #[test]
