@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import pathlib
+import re
 import stat
 import subprocess
 import sys
@@ -164,6 +165,39 @@ class ArchiveTests(unittest.TestCase):
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("VERIFICATION=PASS", result.stdout)
+
+
+class WorkflowActionPinTests(unittest.TestCase):
+    @staticmethod
+    def unpinned_actions(source):
+        return [
+            line.strip()
+            for line in source.splitlines()
+            if re.match(r"^\\s*(?:-\\s*)?uses:\\s*", line)
+            and not re.search(r"@(?:[0-9a-f]{40})(?:\\s|$)", line)
+        ]
+
+    def test_all_workflow_actions_are_commit_pinned(self):
+        workflows = SCRIPT.parent.parent / ".github" / "workflows"
+        self.assertTrue(workflows.is_dir())
+        for workflow in sorted(workflows.glob("*.yml")):
+            with self.subTest(workflow=workflow.name):
+                self.assertEqual(
+                    self.unpinned_actions(workflow.read_text(encoding="utf-8")),
+                    [],
+                )
+
+    def test_rejects_mutable_action_tag(self):
+        self.assertEqual(
+            self.unpinned_actions("      - uses: actions/checkout@v4"),
+            ["- uses: actions/checkout@v4"],
+        )
+        self.assertEqual(
+            self.unpinned_actions(
+                "      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6"
+            ),
+            [],
+        )
 
 
 if __name__ == "__main__":
