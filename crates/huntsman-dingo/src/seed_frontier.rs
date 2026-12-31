@@ -94,11 +94,20 @@ pub fn select(candidates: &[Candidate], limits: Limits) -> Result<Selection, Fro
         used_sources.insert(next.source.clone());
         selected.insert(next.key.clone());
     }
+    // Exhausted budgets defer work; only explicit denial or depth constraints block.
     for c in candidates {
-        if !c.authorised || c.depth > limits.max_depth
-            || c.parent.as_ref().is_some_and(|p| !selected.contains(p)) {
+        if !c.authorised || c.depth > limits.max_depth {
             blocked.insert(c.key.clone());
         }
+    }
+    loop {
+        let before = blocked.len();
+        for c in candidates {
+            if c.parent.as_ref().is_some_and(|p| blocked.contains(p)) {
+                blocked.insert(c.key.clone());
+            }
+        }
+        if blocked.len() == before { break; }
     }
     let deferred = nodes.keys().filter(|k| !selected.contains(*k) && !blocked.contains(*k))
         .map(|k| (*k).to_owned()).collect();
