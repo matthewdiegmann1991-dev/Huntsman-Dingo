@@ -9,3 +9,4 @@ pub mod evidence_traversal;
 pub mod identity_link;
 pub mod investigation_dag;
 pub mod retrieval_status;
+pub mod seed_frontier;
