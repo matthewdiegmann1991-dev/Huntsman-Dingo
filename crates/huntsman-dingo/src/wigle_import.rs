@@ -128,6 +128,18 @@ fn check_destination_handle(path: &Path, file: &File, directory: bool) -> Result
     Ok(())
 }
 
+fn same_source_identity(left: &fs::Metadata, right: &fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        left.dev() == right.dev() && left.ino() == right.ino()
+    }
+    #[cfg(not(unix))]
+    {
+        left.len() == right.len() && left.modified().ok() == right.modified().ok()
+    }
+}
+
 fn stream_hash(reader: impl Read, length: u64) -> Result<String> {
     let mut context = ring::digest::Context::new(&SHA256);
     let mut buffer = [0; 16 * 1024];
@@ -855,7 +867,14 @@ fn import_path(input:&Path,vault:&Path,db_path:&Path)->Result<Value>{
     if input.canonicalize().ok()==db_path.canonicalize().ok()&&db_path.exists(){return Err("derived database must not be the source file".into());}
     use std::io::Seek;
     let mut file = File::open(input)?;
-    let length = before.len();
+    let opened = file.metadata()?;
+    if !opened.is_file() || opened.len() != before.len() {
+        return Err("source changed before acquisition".into());
+    }
+    if !same_source_identity(&before, &opened) {
+        return Err("source path changed before acquisition".into());
+    }
+    let length = opened.len();
     let mut header = [0; 16];
     let prefix = &mut header[..length.min(16) as usize];
     file.read_exact(prefix)?;
@@ -865,8 +884,11 @@ fn import_path(input:&Path,vault:&Path,db_path:&Path)->Result<Value>{
     file.rewind()?;
     let vault_path = preserve_reader(input, vault, file, length, &hash)?;
     let after = fs::metadata(input)?;
-    if after.len() != length || after.modified().ok() != before.modified().ok() {
+    if after.len() != length || after.modified().ok() != opened.modified().ok() {
         return Err("input changed during acquisition".into());
+    }
+    if !same_source_identity(&opened, &after) {
+        return Err("source path replaced during acquisition".into());
     }
     if let Some(parent)=db_path.parent().filter(|p|!p.as_os_str().is_empty()){fs::create_dir_all(parent)?;}
     let db = open_derived(db_path, input, &vault_path)?;
@@ -892,6 +914,27 @@ fn import_path(input:&Path,vault:&Path,db_path:&Path)->Result<Value>{
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[cfg(unix)]
+    #[test]
+    fn source_identity_rejects_same_size_replacement() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("wigle-identity-{}-{}", std::process::id(), now_unix()));
+        fs::create_dir(&root)?;
+        let source = root.join("source.csv");
+        let replacement = root.join("replacement.csv");
+        fs::write(&source, b"first")?;
+        fs::write(&replacement, b"other")?;
+        let opened = File::open(&source)?;
+        let original = opened.metadata()?;
+        fs::rename(&replacement, &source)?;
+        let current = fs::metadata(&source)?;
+        assert_eq!(original.len(), current.len());
+        assert!(!same_source_identity(&original, &current));
+        assert!(same_source_identity(&original, &opened.metadata()?));
+        drop(opened);
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
     #[test]fn csv_quotes_crlf_and_metadata(){
         let b=b"WigleWifi-1.6,model=fixture,release=15\r\nMAC,SSID,FirstSeen,RSSI,CurrentLatitude,CurrentLongitude\r\nAA:BB:CC:DD:EE:FF,\"Cafe, \"\"North\"\"\",2026-12-26 01:02:03,-61,-27.4,153.0\r\n";
         let db = Connection::open_in_memory().expect("db");
