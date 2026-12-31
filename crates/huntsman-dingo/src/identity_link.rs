@@ -222,11 +222,13 @@ mod tests {
         assert!(assess_identity_link("", "b", &[]).is_err());
         assert!(assess_identity_link("a", " a ", &[]).is_err());
         assert!(assess_identity_link("a", "b", &[evidence(" ", true, true, false)]).is_err());
-        assert!(assess_identity_link(
-            "a",
-            "b",
-            &vec![evidence("a", false, false, false); MAX_LINK_EVIDENCE + 1]
-        )
-        .is_err());
+        assert!(
+            assess_identity_link(
+                "a",
+                "b",
+                &vec![evidence("a", false, false, false); MAX_LINK_EVIDENCE + 1]
+            )
+            .is_err()
+        );
     }
 }
