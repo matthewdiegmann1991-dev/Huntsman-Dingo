@@ -67,13 +67,21 @@ impl Checkpoint {
 
     pub fn next(&self) -> Result<Option<&str>, CheckpointError> {
         self.validate()?;
-        Ok(self.execution_order.iter().find(|key| !self.completed.contains(*key)).map(String::as_str))
+        Ok(self
+            .execution_order
+            .iter()
+            .find(|key| !self.completed.contains(*key))
+            .map(String::as_str))
     }
 
     /// Record completion only after the caller has durably verified the task.
     pub fn complete(&mut self, key: &str) -> Result<(), CheckpointError> {
         let expected = self.next()?;
-        if !self.execution_order.iter().any(|candidate| candidate == key) {
+        if !self
+            .execution_order
+            .iter()
+            .any(|candidate| candidate == key)
+        {
             return Err(CheckpointError::UnknownTask);
         }
         if expected != Some(key) {
