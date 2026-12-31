@@ -48,9 +48,28 @@ def unique_object(pairs):
     return record
 
 
+def repository_file(value) -> bool:
+    """Require a relative reference whose resolved file remains in this checkout."""
+    if not isinstance(value, str) or not value.strip():
+        return False
+    relative = pathlib.Path(value)
+    if relative.is_absolute() or ".." in relative.parts:
+        return False
+    try:
+        resolved = (ROOT / relative).resolve(strict=True)
+        return resolved.is_relative_to(ROOT) and resolved.is_file()
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
+# Validate every mandatory record's location before parsing any record.
 for filename in REQUIRED:
-    if not (BASE / filename).is_file():
-        error(f"missing: {filename}")
+    if not repository_file(str((BASE / filename).relative_to(ROOT))):
+        error(f"invalid or missing completion file: {filename}")
+if ERRORS:
+    for message in ERRORS:
+        print(f"FAIL: {message}", file=sys.stderr)
+    sys.exit(1)
 
 for filename, headers in CSV_HEADERS.items():
     path = BASE / filename
@@ -83,20 +102,6 @@ for filename, headers in CSV_HEADERS.items():
                 error(f"VERIFIED without evidence: {filename}:{line}")
             if row.get("parity_status") in ("PARITY", "EXCEEDS") and not row.get("evidence_sha"):
                 error(f"parity without evidence: {filename}:{line}")
-
-def repository_file(value) -> bool:
-    """Require a relative reference whose resolved file remains in this checkout."""
-    if not isinstance(value, str) or not value.strip():
-        return False
-    relative = pathlib.Path(value)
-    if relative.is_absolute() or ".." in relative.parts:
-        return False
-    try:
-        resolved = (ROOT / relative).resolve(strict=True)
-        return resolved.is_relative_to(ROOT) and resolved.is_file()
-    except (OSError, RuntimeError, ValueError):
-        return False
-
 
 def validate_inventory(path: pathlib.Path) -> None:
     try:
