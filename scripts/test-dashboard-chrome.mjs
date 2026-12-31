@@ -288,9 +288,14 @@ async function test() {
     assert.equal(result.status, 0, String(result.stderr));
   }
   assert.equal((await get('/api/organisation-audits?case_id=1&case_id=2')).status, 400);
-  await js("el('audit-load').click()");
+  await js(`
+    el('graph-case').value = '2';
+    el('graph-case').dispatchEvent(new Event('change'));
+    el('audit-load').click();
+  `);
   await waitFor('audit history', () => js("el('audit-list').textContent.includes('Demo2')"));
   assert.equal(await js("el('audit-list').children.length"), 1);
+  assert.equal(await js("el('audit-list').textContent.includes('Demo1')"), false);
   const expected = await (await get('/api/graph?investigation_id=2')).json();
   assert.equal(expected.investigation_id, 2);
   assert(expected.nodes.some(n => n.label === 'Example2'));
