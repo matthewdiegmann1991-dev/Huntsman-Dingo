@@ -139,7 +139,10 @@ mod tests {
             Ipv4Addr::new(240, 0, 0, 1),
         ] {
             assert!(is_blocked_public_target(IpAddr::V4(addr)), "{addr}");
-            assert!(is_blocked_public_target(IpAddr::V6(addr.to_ipv6_mapped())), "{addr}");
+            assert!(
+                is_blocked_public_target(IpAddr::V6(addr.to_ipv6_mapped())),
+                "{addr}"
+            );
         }
         assert!(is_blocked_public_target(IpAddr::V6(
             "2001:db8::1".parse().expect("valid documentation IPv6"),
