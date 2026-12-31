@@ -227,12 +227,19 @@ pub fn serialize_graph_json(graph: &GraphResponse) -> String {
         r#"{{"investigation_id":{},"is_synthetic":{},"truncated":{},"nodes":["#,
         graph.investigation_id, graph.is_synthetic, graph.truncated
     ));
+    // Count only returned edges so a truncated export can be replayed exactly.
+    let mut degrees: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
+    for edge in &graph.edges {
+        degrees.entry(edge.source.as_str()).or_default().1 += 1;
+        degrees.entry(edge.target.as_str()).or_default().0 += 1;
+    }
     for (i, n) in graph.nodes.iter().enumerate() {
+        let (incoming, outgoing) = degrees.get(n.id.as_str()).copied().unwrap_or_default();
         if i > 0 {
             out.push(',');
         }
         out.push_str(&format!(
-            r#"{{"id":"{}","kind":"{}","label":"{}","source_tool":"{}","corroboration_count":{}}}"#,
+            r#"{{"id":"{}","kind":"{}","label":"{}","source_tool":"{}","corroboration_count":{},"visible_in":{incoming},"visible_out":{outgoing}}}"#,
             json_escape(&n.id),
             json_escape(&n.kind),
             json_escape(&n.label),
@@ -586,6 +593,17 @@ mod tests {
         assert_eq!(graph.nodes.len(), 4);
         assert_eq!(graph.edges.len(), 3);
         let serialized = serialize_graph_json(&graph);
+        let view: serde_json::Value = serde_json::from_str(&serialized).expect("graph JSON");
+        assert_eq!(view["nodes"][0]["visible_out"], 3);
+        assert_eq!(view["nodes"][1]["visible_in"], 1);
+        let mut limited = graph.clone();
+        limited.edges.truncate(1);
+        limited.truncated = true;
+        let json = serialize_graph_json(&limited);
+        let page: serde_json::Value = serde_json::from_str(&json).expect("limited graph JSON");
+        assert_eq!(page["nodes"][0]["visible_out"], 1);
+        assert_eq!(page["nodes"][2]["visible_in"], 0);
+        assert_eq!(json, serialize_graph_json(&limited));
         assert!(!serialized.contains("private-account"));
         assert!(!serialized.contains("private-domain"));
         let other =
