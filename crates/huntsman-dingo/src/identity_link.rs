@@ -1,6 +1,6 @@
 //! Conservative, bounded identity-link gate for historical and consent-based records.
 //! Similar names, shared locations and mirrors never establish identity.
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 pub const MAX_LINK_EVIDENCE: usize = 128;
 pub const MAX_IDENTIFIER_BYTES: usize = 256;
@@ -39,7 +39,7 @@ pub fn assess_identity_link(
     if left == right {
         return Err("identity records must be distinct");
     }
-    let mut seen = BTreeSet::new();
+    let mut seen = BTreeMap::new();
     let mut linked = false;
     let mut excluded = false;
     for item in evidence {
@@ -48,7 +48,10 @@ pub fn assess_identity_link(
             return Err("invalid evidence origin");
         }
         // Multiple copies of the same underlying document are not independent.
-        if !seen.insert(origin) {
+        if let Some(previous) = seen.insert(origin, (item.direct_identifier, item.connects_both, item.excludes_match)) {
+            if previous != (item.direct_identifier, item.connects_both, item.excludes_match) {
+                return Err("conflicting duplicate origin");
+            }
             continue;
         }
         if item.direct_identifier {
@@ -95,7 +98,7 @@ mod tests {
         assert_eq!(assess_identity_link("a", "b", &[
             evidence("court", false, true, false),
             evidence(" court ", true, true, false)
-        ]), Ok(LinkStatus::Candidate));
+        ]), Err("conflicting duplicate origin"));
     }
     #[test]
     fn invalid_inputs_are_rejected() {
