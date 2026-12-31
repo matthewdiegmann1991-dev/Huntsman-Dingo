@@ -7,7 +7,6 @@ use std::{env, fs, io::Read, process::ExitCode};
 mod audit;
 use audit::{Audit, Result, LIMIT};
 
-
 fn run() -> Result<String> {
     let mut args = env::args_os().skip(1);
     let dir = args
