@@ -41,10 +41,8 @@ pub fn plan(
     }
     let mut seen = BTreeSet::new();
     let mut pivots = Vec::new();
-    for (index, seed) in seeds.iter().enumerate() {
-        if pivots.len() >= max_pivots {
-            break;
-        }
+    let mut per_seed = Vec::new();
+    for seed in seeds {
         let proposals: Vec<(PivotKind, String)> = match seed.kind {
             SeedKind::Text => {
                 let exact = seed.value.replace('"', " ");
@@ -64,25 +62,37 @@ pub fn plan(
             SeedKind::Url => {
                 // Query only the host; paths and query strings can contain secrets.
                 let Ok(url) = url::Url::parse(&seed.value) else {
+                    per_seed.push(Vec::new());
                     continue;
                 };
-                let Some(host) = url.host_str() else { continue };
+                let Some(host) = url.host_str() else {
+                    per_seed.push(Vec::new());
+                    continue;
+                };
                 vec![(PivotKind::Host, format!("site:{}", host))]
             }
             SeedKind::Sha256 => vec![(PivotKind::Digest, format!("\"{}\"", seed.value))],
         };
-        for (kind, query) in proposals {
+        per_seed.push(proposals);
+    }
+    // Fair breadth-first scheduling: each seed receives a first pivot before
+    // any seed receives a second, subject to deduplication and byte budgets.
+    for round in 0..3 {
+        for (index, proposals) in per_seed.iter().enumerate() {
             if pivots.len() >= max_pivots {
-                break;
+                return Ok(pivots);
             }
-            if query.len() > max_query_bytes || query.is_empty() {
+            let Some((kind, query)) = proposals.get(round) else {
+                continue;
+            };
+            if query.is_empty() || query.len() > max_query_bytes {
                 continue;
             }
             if seen.insert(query.clone()) {
                 pivots.push(Pivot {
                     seed_index: index,
-                    kind,
-                    query,
+                    kind: kind.clone(),
+                    query: query.clone(),
                 });
             }
         }
@@ -140,6 +150,18 @@ mod tests {
         assert_eq!(plan(&input, 2, 10, 0), Err(PivotError::InvalidLimit));
         assert!(plan(&input, 2, 0, 100).expect("valid").is_empty());
         assert!(plan(&input, 2, 10, 2).expect("valid").is_empty());
+    }
+    #[test]
+    fn small_budget_covers_distinct_seeds_before_context_expansion() {
+        let input = [
+            seed(SeedKind::Text, "Bilal Houcher"),
+            seed(SeedKind::Text, "separate archival subject"),
+            seed(SeedKind::Domain, "example.org"),
+        ];
+        let result = plan(&input, 3, 3, 200).expect("valid");
+        assert_eq!(result.len(), 3);
+        assert_eq!(result.iter().map(|p| p.seed_index).collect::<Vec<_>>(), vec![0, 1, 2]);
+        assert!(result.iter().all(|p| p.kind != PivotKind::Context));
     }
     #[test]
     fn all_seed_kinds_have_a_pivot() {
