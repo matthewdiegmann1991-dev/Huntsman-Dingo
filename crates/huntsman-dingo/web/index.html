@@ -804,7 +804,7 @@
       const revision = incidentRevision;
       try {
         const response = await fetch('/api/incidents/' + document.getElementById('page-format').value, {
-          method: 'POST', body: file, signal: AbortSignal.timeout(30000), headers: {'Content-Type': 'application/json', 'X-Huntsman-Case': id}
+          method: 'POST', body: file, headers: {'Content-Type': 'application/json', 'X-Huntsman-Case': id}
         });
         if (!response.ok) throw Error();
         const r = await response.json();
