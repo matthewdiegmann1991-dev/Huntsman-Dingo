@@ -146,7 +146,7 @@ mod tests {
         let input = [
             seed(SeedKind::Text, "example"),
             seed(SeedKind::Domain, "example.org"),
-            seed(SeedKind::Url, "https://example.org/path"),
+            seed(SeedKind::Url, "https://another.example.net/path"),
             seed(SeedKind::Sha256, &"a".repeat(64)),
         ];
         let result = plan(&input, 4, 20, 200).expect("valid");
