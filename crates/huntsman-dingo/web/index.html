@@ -824,12 +824,13 @@
       const saved = localStorage.getItem('huntsman.refreshSeconds');
       if (['0','60','300'].includes(saved)) refreshRate.value = saved;
     } catch { /* Storage may be disabled in a private tab. */ }
+    let pageSuspended = false;
     let refreshTimer = null;
     function scheduleRefresh() {
       clearTimeout(refreshTimer);
       refreshTimer = null;
       const interval = Number(refreshRate.value) * 1000;
-      if (!interval || dashboardRefresh || document.visibilityState !== 'visible') return;
+      if (pageSuspended || !interval || dashboardRefresh || document.visibilityState !== 'visible') return;
       const elapsed = Math.max(0, Date.now() - lastDashboardRefresh);
       refreshTimer = setTimeout(() => {
         refreshTimer = null;
@@ -863,6 +864,7 @@
       scheduleRefresh();
     };
     function resumeDashboard() {
+      if (pageSuspended) return;
       if (document.visibilityState === 'visible' && (!lastDashboardRefresh ||
           (refreshRate.value === '60' && Date.now() - lastDashboardRefresh >= 15000))) {
         refreshDashboard();
@@ -871,13 +873,14 @@
       }
     }
     document.addEventListener('visibilitychange', resumeDashboard);
-    window.addEventListener('pageshow', resumeDashboard);
+    window.addEventListener('pageshow', () => { pageSuspended = false; resumeDashboard(); });
     window.addEventListener('pagehide', () => {
+      pageSuspended = true;
       clearTimeout(refreshTimer);
       refreshTimer = null;
     });
     window.addEventListener('online', () => {
-      if (document.visibilityState === 'visible' && refreshRate.value === '60') refreshDashboard();
+      if (!pageSuspended && document.visibilityState === 'visible' && refreshRate.value === '60') refreshDashboard();
     });
     resumeDashboard();
   </script>

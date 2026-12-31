@@ -190,7 +190,9 @@ async function test() {
     if (refreshTimer !== null || localStorage.getItem('huntsman.refreshSeconds') !== '0') return false;
     change('300');
     if (refreshTimer === null) return false;
+    const finishing = refreshDashboard();
     window.dispatchEvent(new Event('pagehide'));
+    await finishing;
     if (refreshTimer !== null) return false;
     window.dispatchEvent(new Event('pageshow'));
     if (refreshTimer === null) return false;

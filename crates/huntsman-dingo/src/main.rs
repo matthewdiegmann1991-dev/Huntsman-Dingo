@@ -879,7 +879,11 @@ mod tests {
         assert!(UI.contains("aria-label=\"Refresh local API status\""));
         assert!(UI.contains("cache: 'no-store'"));
         assert!(UI.contains("['online', 'ready'].includes(tool.status)"));
-        assert!(UI.contains("window.setInterval"));
+        assert!(!UI.contains("window.setInterval"));
+        assert!(UI.contains("refreshTimer = setTimeout("));
+        assert!(UI.contains("clearTimeout(refreshTimer)"));
+        assert!(UI.contains("visibilitychange"));
+        assert!(UI.contains("Manual only"));
         assert!(UI.contains("document.visibilityState === 'visible'"));
         assert!(UI.contains("id=\"tool-list\" aria-live=\"polite\""));
     }
