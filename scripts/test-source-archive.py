@@ -170,22 +170,47 @@ class ArchiveTests(unittest.TestCase):
 class WorkflowActionPinTests(unittest.TestCase):
     @staticmethod
     def unpinned_actions(source):
-        return [
-            line.strip()
-            for line in source.splitlines()
-            if re.match(r"^\s*(?:-\s*)?uses:\s*", line)
-            and not re.search(r"@(?:[0-9a-f]{40})(?:\s|$)", line)
-        ]
+        invalid = []
+        for line in source.splitlines():
+            match = re.match(r"^\s*(?:-\s*)?uses:\s*(\S+)", line)
+            if not match:
+                continue
+            action = match.group(1).strip("'\"")
+            # Match the action reference itself, not an unrelated SHA in a comment.
+            if action.startswith("./"):
+                continue  # Local actions are versioned by the checked-out commit.
+            if not re.fullmatch(r"[^@\s]+@[0-9a-f]{40}", action):
+                invalid.append(line.strip())
+        return invalid
 
     def test_all_workflow_actions_are_commit_pinned(self):
         workflows = SCRIPT.parent.parent / ".github" / "workflows"
         self.assertTrue(workflows.is_dir())
-        for workflow in sorted(workflows.glob("*.yml")):
+        for workflow in sorted(path for path in workflows.iterdir() if path.suffix in {".yml", ".yaml"}):
             with self.subTest(workflow=workflow.name):
                 self.assertEqual(
                     self.unpinned_actions(workflow.read_text(encoding="utf-8")),
                     [],
                 )
+
+    def test_rejects_comment_sha_spoof_and_suffix(self):
+        sha = "d23441a48e516b6c34aea4fa41551a30e30af803"
+        for line in (
+            f"- uses: actions/checkout@v4 # @{sha}",
+            f"- uses: actions/checkout@{sha}extra",
+            "- uses: actions/checkout@main",
+        ):
+            with self.subTest(line=line):
+                self.assertEqual(self.unpinned_actions(line), [line])
+
+    def test_allows_local_action_and_quoted_pinned_reference(self):
+        sha = "d23441a48e516b6c34aea4fa41551a30e30af803"
+        self.assertEqual(
+            self.unpinned_actions(
+                f"- uses: 'actions/checkout@{sha}'\n- uses: ./local-action"
+            ),
+            [],
+        )
 
     def test_rejects_mutable_action_tag(self):
         self.assertEqual(
