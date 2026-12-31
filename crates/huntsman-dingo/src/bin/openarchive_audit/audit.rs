@@ -141,7 +141,6 @@ impl Audit {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
