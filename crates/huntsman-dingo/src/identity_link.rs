@@ -193,9 +193,9 @@ mod tests {
 
     #[test]
     fn control_characters_cannot_poison_identity_or_provenance() {
-        assert_eq!(assess_identity_link("a\\n", "b", &[]), Err("invalid identity link input"));
-        assert_eq!(assess_identity_link("a", "b", &[evidence("court\\nmirror", true, true, false)]), Err("invalid evidence origin"));
-        assert_eq!(assess_identity_link("a", "b", &[evidence("court\\t", true, true, false)]), Err("invalid evidence origin"));
+        assert_eq!(assess_identity_link("a\n", "b", &[]), Err("invalid identity link input"));
+        assert_eq!(assess_identity_link("a", "b", &[evidence("court\nmirror", true, true, false)]), Err("invalid evidence origin"));
+        assert_eq!(assess_identity_link("a", "b", &[evidence("court\t", true, true, false)]), Err("invalid evidence origin"));
     }
 
     #[test]
