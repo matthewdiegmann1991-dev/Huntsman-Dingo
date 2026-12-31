@@ -364,6 +364,32 @@ async function test() {
     console.log('Verified export',count);
   }
   assert.equal(transfers.size,2);
+  for (const query of ['case_id=', 'case_id=0','case_id=-1','case_id=1&case_id=2','case_id=9223372036854775808','other=1']) {
+    assert.equal((await get('/api/incidents?' + query)).status, 400, query);
+  }
+  assert.equal(await js(`(async () => {
+    for (let i=0; i<51; i++) {
+      const r = await fetch('/api/incidents/hibp', {method:'POST',
+        headers:{'Content-Type':'application/json','X-Huntsman-Case':'2'},
+        body:JSON.stringify({Name:'Fixture'+i,BreachDate:'2024-02-29',IsVerified:true,DataClasses:['Names']})});
+      if ((await r.json()).inserted !== 1) return false;
+    }
+    return true;
+  })()`),true);
+  const all = await (await get('/api/incidents')).json();
+  assert.equal(all.length,50);
+  assert(all.every(row => row.investigation === 2));
+  const scoped = await (await get('/api/incidents?case_id=1')).json();
+  assert.equal(scoped.length,1);
+  assert.equal(scoped[0].investigation,1);
+  assert.match(scoped[0].sources[0].sha256,/^[a-f0-9]{64}$/);
+  await js("el('incident-case').value='1'; el('incident-load').click()");
+  await waitFor('case receipt', () => js("el('incident-list').textContent.includes('SHA-256')"));
+  assert((await js("el('incident-list').textContent")).includes(scoped[0].sources[0].sha256));
+  assert.equal(await js("el('incident-export').getAttribute('href')"), '/api/incidents?case_id=1');
+  await js("el('incident-case').value='2'; el('incident-case').dispatchEvent(new Event('input'))");
+  assert.equal(await js("el('incident-list').textContent"),'');
+  console.log('INCIDENT_SCOPE_PASS global=50 case1=1 receipt=verified');
   assert.equal(await (await get('/api/service')).text(),String(app.pid));
   await send('Browser.close');
   console.log('CHROME_GRAPH_PASS cases=2 stale_response=discarded verified_downloads=2 widths=320,390,768');

@@ -16,7 +16,9 @@ CREATE TABLE IF NOT EXISTS hd_incident_v1(
 CREATE INDEX IF NOT EXISTS hd_incident_v1_history
  ON hd_incident_v1(investigation,provider,incident);
 CREATE INDEX IF NOT EXISTS hd_incident_v1_recent
- ON hd_incident_v1(seq DESC);";
+ ON hd_incident_v1(seq DESC);
+CREATE INDEX IF NOT EXISTS hd_incident_v1_case_recent
+ ON hd_incident_v1(investigation,seq DESC);";
 
 #[derive(Serialize)]
 struct Observation {
@@ -1208,16 +1210,19 @@ fn page_sources(
     rows.collect()
 }
 
-pub fn recent() -> io::Result<String> {
+pub fn recent(case: Option<i64>) -> io::Result<String> {
     with_db(false, |db| {
         let has_receipts = db.query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='hd_page_lineage_v1')", [], |r|r.get::<_,bool>(0)
         )?;
-        let mut stmt = db.prepare(
+        let mut stmt = db.prepare(if case.is_some() {
             "SELECT seq,investigation,provider,acquired,observation FROM hd_incident_v1
-             ORDER BY seq DESC LIMIT 50",
-        )?;
-        let rows = stmt.query_map([], |r| {
+             WHERE investigation=?1 ORDER BY seq DESC LIMIT 50"
+        } else {
+            "SELECT seq,investigation,provider,acquired,observation FROM hd_incident_v1
+             ORDER BY seq DESC LIMIT 50"
+        })?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(case), |r| {
             let record: serde_json::Value = serde_json::from_str(&r.get::<_, String>(4)?)
                 .map_err(|_| rusqlite::Error::InvalidQuery)?;
             let investigation: i64 = r.get(1)?;
@@ -1578,6 +1583,11 @@ mod tests {
             .collect::<rusqlite::Result<_>>()?;
         assert!(names.iter().any(|name| name == "hd_incident_v1_history"));
         assert!(names.iter().any(|name| name == "hd_incident_v1_recent"));
+        assert!(
+            names
+                .iter()
+                .any(|name| name == "hd_incident_v1_case_recent")
+        );
         Ok(())
     }
 
