@@ -75,9 +75,9 @@ impl Audit {
             }
             let part = if let Some(header) = line.strip_prefix('#') {
                 let (id, rest) = header.split_once(' ').ok_or(INVALID)?;
-                id.parse::<usize>().map_err(|_| INVALID)?;
+                let row_id = id.parse::<usize>().map_err(|_| INVALID)?;
                 count += 1;
-                if count > expected {
+                if count > expected || row_id != count {
                     return Err(INVALID);
                 }
                 active = true;
@@ -232,6 +232,17 @@ mod tests {
         assert!(a.report().contains("[63,64,1,1]"));
         assert_eq!(a.add(SAMPLE), Err(LIMIT));
         Ok(())
+    }
+
+    #[test]
+    fn rejects_duplicate_or_out_of_order_row_numbers() {
+        for bad in [
+            SAMPLE.replace("#2 private", "#1 private"),
+            SAMPLE.replace("#2 private", "#3 private"),
+            SAMPLE.replace("#1 private", "#0 private"),
+        ] {
+            assert_eq!(Audit::default().add(&bad), Err(INVALID));
+        }
     }
 
     #[test]
