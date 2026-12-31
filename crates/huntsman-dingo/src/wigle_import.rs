@@ -8,7 +8,7 @@ use std::{
     error::Error,
     ffi::OsString,
     fs::{self, File, OpenOptions},
-    io::Read,
+    io::{Read, Seek},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -77,7 +77,7 @@ fn open_derived(path: &Path, input: &Path, vault_object: &Path) -> Result<Connec
     }
 
     let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
+    options.read(true).write(true).create_new(true);
     #[cfg(unix)]
     options.mode(0o600);
     let handle = match options.open(path) {
