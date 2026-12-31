@@ -181,6 +181,24 @@ async function test() {
     }
   })()`), true);
 
+  // A synchronous widget failure must not prevent other refresh tasks.
+  assert.equal(await js(`(async () => {
+    const original = refreshTools;
+    let statusCalled = false, casesCalled = false;
+    const previousStatus = refreshStatus, previousCases = refreshInvestigations;
+    try {
+      refreshTools = () => { throw Error('synthetic tool failure'); };
+      refreshStatus = () => { statusCalled = true; };
+      refreshInvestigations = () => { casesCalled = true; };
+      await refreshDashboard();
+      return statusCalled && casesCalled && dashboardRefresh === null;
+    } finally {
+      refreshTools = original;
+      refreshStatus = previousStatus;
+      refreshInvestigations = previousCases;
+    }
+  })()`), true);
+
   for (const id of [1,2]) {
     await js("el('case-title').value='Case " + id + "'; el('case-create').click()");
     await waitFor('case ' + id, () => js("!el('case-create').disabled && el('graph-case').value === '" + id + "'"));
