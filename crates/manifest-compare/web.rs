@@ -105,7 +105,9 @@ fn request(s: &TcpStream, host: &str) -> Result<Reply, u16> {
     }
     let form = match route {
         "GET / HTTP/1.1" => return Ok((200, HTML, PAGE.into())),
-        "GET /example HTTP/1.1" => return Ok((200, JSON, include_str!("case.json").into())),
+        "GET /example HTTP/1.1" => {
+            return Ok((200, JSON, include_str!("fixtures/case.json").into()));
+        }
         "POST /report HTTP/1.1" => true,
         "POST /compare HTTP/1.1" => false,
         _ => return Err(404),
@@ -193,10 +195,10 @@ mod tests {
     }
     #[test]
     fn api() {
-        let r = exchange("/compare", "", JSON, include_str!("case.json"));
+        let r = exchange("/compare", "", JSON, include_str!("fixtures/case.json"));
         assert!(
             r.ends_with(
-                &crate::compare(include_bytes!("case.json"))
+                &crate::compare(include_bytes!("fixtures/case.json"))
                     .expect("valid API fixture")
                     .to_string()
             )
@@ -208,10 +210,10 @@ mod tests {
             "/report",
             "",
             "text/plain",
-            &format!("data={}\r\n", include_str!("case.json")),
+            &format!("data={}\r\n", include_str!("fixtures/case.json")),
         );
         assert!(r.ends_with(&crate::report::render(
-            &crate::compare(include_bytes!("case.json")).expect("valid report fixture")
+            &crate::compare(include_bytes!("fixtures/case.json")).expect("valid report fixture")
         )));
     }
     #[test]
@@ -355,8 +357,9 @@ mod tests {
         assert!(markup.contains("enctype=\"text/plain\""));
         let example = get("/example")?;
         let input = body(&example, JSON)?;
-        assert_eq!(input, include_str!("case.json"));
-        let expected: serde_json::Value = serde_json::from_str(include_str!("expected.json"))?;
+        assert_eq!(input, include_str!("fixtures/case.json"));
+        let expected: serde_json::Value =
+            serde_json::from_str(include_str!("fixtures/expected.json"))?;
 
         let mut cli_json = Vec::new();
         crate::cli::run(std::iter::empty(), input.as_bytes(), &mut cli_json)?;
@@ -376,12 +379,12 @@ mod tests {
             input.as_bytes(),
             &mut cli_html,
         )?;
-        assert_eq!(cli_html.as_slice(), include_bytes!("sample.html"));
+        assert_eq!(cli_html.as_slice(), include_bytes!("fixtures/sample.html"));
         // The browser converts newlines in text/plain form values to CRLF.
         let form = format!("data={}\r\n", input.replace('\n', "\r\n"));
         let report = exchange("/report", "", "text/plain", &form);
         assert_eq!(body(&report, HTML)?.as_bytes(), cli_html.as_slice());
-        assert_eq!(body(&report, HTML)?, include_str!("sample.html"));
+        assert_eq!(body(&report, HTML)?, include_str!("fixtures/sample.html"));
 
         let mut rejected = Vec::new();
         assert!(crate::cli::run(std::iter::empty(), b"[]".as_slice(), &mut rejected).is_err());

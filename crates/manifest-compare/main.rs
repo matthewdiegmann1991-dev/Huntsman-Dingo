@@ -117,8 +117,8 @@ mod tests {
     #[test]
     fn parity() {
         assert_eq!(
-            compare(include_bytes!("case.json")).expect("valid comparison fixture"),
-            serde_json::from_str::<Value>(include_str!("expected.json"))
+            compare(include_bytes!("fixtures/case.json")).expect("valid comparison fixture"),
+            serde_json::from_str::<Value>(include_str!("fixtures/expected.json"))
                 .expect("valid expected fixture")
         )
     }
