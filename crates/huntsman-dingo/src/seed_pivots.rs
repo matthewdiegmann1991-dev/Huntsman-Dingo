@@ -160,7 +160,10 @@ mod tests {
         ];
         let result = plan(&input, 3, 3, 200).expect("valid");
         assert_eq!(result.len(), 3);
-        assert_eq!(result.iter().map(|p| p.seed_index).collect::<Vec<_>>(), vec![0, 1, 2]);
+        assert_eq!(
+            result.iter().map(|p| p.seed_index).collect::<Vec<_>>(),
+            vec![0, 1, 2]
+        );
         assert!(result.iter().all(|p| p.kind != PivotKind::Context));
     }
     #[test]
