@@ -80,6 +80,9 @@ def validate_registry(path: Path, resolver=None):
     except (OSError, json.JSONDecodeError) as error:
         raise ValueError(f"cannot read endpoint registry: {error}") from error
 
+    if not isinstance(config, dict):
+        raise ValueError("endpoint registry root must be an object")
+
     policy = config.get("policy")
     required_policy = {
         "public_only": True,
