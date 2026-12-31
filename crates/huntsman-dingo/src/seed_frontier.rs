@@ -100,7 +100,7 @@ pub fn select(candidates: &[Candidate], limits: Limits) -> Result<Selection, Fro
             blocked.insert(c.key.clone());
         }
     }
-    let deferred = nodes.keys().filter(|k| !selected.contains(**k) && !blocked.contains(**k))
+    let deferred = nodes.keys().filter(|k| !selected.contains(*k) && !blocked.contains(*k))
         .map(|k| (*k).to_owned()).collect();
     Ok(Selection { selected: selected.into_iter().collect(),
         blocked: blocked.into_iter().collect(), deferred, spent })
