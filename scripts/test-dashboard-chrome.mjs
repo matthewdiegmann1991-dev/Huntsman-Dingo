@@ -410,6 +410,43 @@ async function test() {
   assert.equal(await js("el('incident-list').textContent"),'');
   console.log('INCIDENT_SCOPE_PASS global=50 case1=1 receipt=verified');
   assert.equal(await (await get('/api/service')).text(),String(app.pid));
+  // Simulate stalled requests without waiting eight seconds in CI.
+  await js("el('refresh-rate').value='0'; scheduleRefresh()");
+  assert.equal(await js(`(async () => {
+    const get = id => document.getElementById(id);
+    const original = window.fetch;
+    const timeout = AbortSignal.timeout;
+    const buttons = [get('ip-form').querySelector('button'), get('case-create'), get('page-submit')];
+    const calls = [];
+    try {
+      AbortSignal.timeout = ms => {
+        calls.push(ms);
+        return timeout.call(AbortSignal, 25);
+      };
+      window.fetch = (_, options) => new Promise((resolve, reject) => {
+        const signal = options?.signal;
+        signal?.addEventListener('abort', () => reject(signal.reason), {once:true});
+      });
+      get('ip-address').value = '192.0.2.1';
+      get('case-title').value = 'Timeout test';
+      get('page-case').value = '1';
+      const transfer = new DataTransfer();
+      transfer.items.add(new File(['{}'], 'test.json'));
+      get('page-file').files = transfer.files;
+      get('ip-form').dispatchEvent(new Event('submit', {cancelable:true}));
+      buttons[1].click();
+      buttons[2].click();
+      if (!buttons.every(button => button.disabled)) return false;
+      await new Promise(done => setTimeout(done, 250));
+      return calls.join() === '8000,8000,8000' && buttons.every(button => !button.disabled)
+        && get('ip-result').textContent.includes('timed out')
+        && get('case-status').textContent.includes('before retrying')
+        && get('page-result').textContent.includes('could not be confirmed');
+    } finally {
+      window.fetch = original;
+      AbortSignal.timeout = timeout;
+    }
+  })()`), true, 'stalled actions must recover');
   await send('Browser.close');
   console.log('CHROME_GRAPH_PASS cases=2 stale_response=discarded verified_downloads=2 widths=320,390,768');
 }

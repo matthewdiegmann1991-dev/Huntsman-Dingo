@@ -296,12 +296,14 @@
       output.textContent = 'Inspecting locally…';
       try {
         const response = await fetch('/api/ip-intel?ip=' + encodeURIComponent(address),
-          {cache: 'no-store'});
+          {cache: 'no-store', signal: AbortSignal.timeout(8000)});
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || 'Inspection failed');
         output.textContent = JSON.stringify(data, null, 2);
       } catch (error) {
-        output.textContent = String(error.message || error);
+        output.textContent = error.name === 'TimeoutError'
+          ? 'Local inspection timed out. Try again.'
+          : String(error.message || error);
       } finally {
         button.disabled = false;
       }
@@ -678,7 +680,7 @@
       button.disabled = true;
       try {
         const response = await fetch('/api/investigations', {
-          method: 'POST',
+          method: 'POST', signal: AbortSignal.timeout(8000),
           headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({title: title.value})
         });
@@ -690,7 +692,9 @@
         document.getElementById('graph-case').value = String(result.id);
         await refreshGraph();
       } catch (error) {
-        status.textContent = error.message || 'Investigation creation failed';
+        status.textContent = error.name === 'TimeoutError'
+          ? 'Creation timed out. Refresh investigations before retrying to avoid duplicates.'
+          : error.message || 'Investigation creation failed';
       } finally {
         button.disabled = false;
       }
@@ -804,7 +808,7 @@
       const revision = incidentRevision;
       try {
         const response = await fetch('/api/incidents/' + document.getElementById('page-format').value, {
-          method: 'POST', body: file, headers: {'Content-Type': 'application/json', 'X-Huntsman-Case': id}
+          method: 'POST', signal: AbortSignal.timeout(8000), body: file, headers: {'Content-Type': 'application/json', 'X-Huntsman-Case': id}
         });
         if (!response.ok) throw Error();
         const r = await response.json();
