@@ -28,6 +28,18 @@ impl ProxyPolicy {
         if !trimmed.starts_with(expected_prefix) {
             return Err("proxy endpoint scheme does not match mode");
         }
+        let url = url::Url::parse(trimmed).map_err(|_| "invalid proxy endpoint URL")?;
+        if url.host().is_none() || url.port().is_none() {
+            return Err("proxy endpoint requires a host and explicit port");
+        }
+        if !url.username().is_empty()
+            || url.password().is_some()
+            || url.path() != "/"
+            || url.query().is_some()
+            || url.fragment().is_some()
+        {
+            return Err("proxy endpoint must not contain credentials, path, query or fragment");
+        }
         Ok(Self {
             mode,
             endpoint: trimmed.to_string(),
@@ -78,6 +90,24 @@ mod tests {
         }
         assert!(ProxyPolicy::validated(ProxyMode::Socks5h, "http://127.0.0.1:8080").is_err());
         assert!(ProxyPolicy::validated(ProxyMode::HttpConnect, " ").is_err());
+        for endpoint in [
+            "http://",
+            "http://localhost",
+            "http://localhost:0",
+            "http://user:password@localhost:8080",
+            "http://localhost:8080/path",
+            "http://localhost:8080/?token=synthetic",
+            "http://localhost:8080/#fragment",
+            "http://localhost:8080@evil.invalid:9000",
+            "http://localhost:8080:bad",
+        ] {
+            assert!(
+                ProxyPolicy::validated(ProxyMode::HttpConnect, endpoint).is_err(),
+                "accepted invalid proxy endpoint: {endpoint}"
+            );
+        }
+        assert!(ProxyPolicy::validated(ProxyMode::HttpConnect, "http://[::1]:8080").is_ok());
+        assert!(ProxyPolicy::validated(ProxyMode::Socks5h, "socks5h://localhost:9050").is_ok());
     }
 
     #[test]
