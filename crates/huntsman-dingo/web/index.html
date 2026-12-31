@@ -440,7 +440,9 @@
       finally { link.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000); }
     };
 
+    let statusRevision = 0;
     async function refreshStatus() {
+      const revision = ++statusRevision;
       refresh.disabled = true;
       connection.dataset.state = 'checking';
       connection.textContent = 'Checking local API…';
@@ -448,6 +450,7 @@
         const response = await fetch('/api/status', { cache: 'no-store', signal: AbortSignal.timeout(8000) });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const data = await response.json();
+        if (revision !== statusRevision) return;
         engine.textContent = data.status === 'ready' ? 'Ready' : String(data.status || 'Unknown');
         mode.textContent = String(data.mode || 'Unknown');
         version.textContent = String(data.version || 'Unknown');
@@ -455,6 +458,7 @@
         connection.dataset.state = data.status === 'ready' ? 'ready' : 'error';
         connection.textContent = data.status === 'ready' ? 'Local API connected' : 'Local API status unknown';
       } catch (error) {
+        if (revision !== statusRevision) return;
         engine.textContent = 'Offline';
         mode.textContent = '—';
         version.textContent = '—';
@@ -462,8 +466,10 @@
         connection.dataset.state = 'error';
         connection.textContent = 'Local API unavailable';
       } finally {
-        checked.textContent = new Date().toLocaleTimeString();
-        refresh.disabled = false;
+        if (revision === statusRevision) {
+          checked.textContent = new Date().toLocaleTimeString();
+          refresh.disabled = false;
+        }
       }
     }
 
