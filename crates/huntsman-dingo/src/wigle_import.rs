@@ -197,8 +197,17 @@ fn preserve_reader(input: &Path, vault: &Path, reader: impl Read, length: u64, h
     options.mode(0o600);
     match options.open(&target) {
         Ok(mut file) => {
-            std::io::copy(&mut reader.take(length + 1), &mut file)?;
-            file.sync_all()?;
+            let copied = std::io::copy(&mut reader.take(length + 1), &mut file);
+            let synced = copied.as_ref().ok().filter(|&&n| n == length).map(|_| file.sync_all());
+            if !matches!(synced, Some(Ok(()))) {
+                drop(file);
+                let _ = fs::remove_file(&target);
+                let copied = copied?;
+                if copied != length {
+                    return Err("unexpected evidence length".into());
+                }
+                return Err("failed to sync vault evidence".into());
+            }
         }
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(e) => return Err(e.into()),
