@@ -51,7 +51,11 @@ pub fn assess_identity_link(
         if origin.is_empty() || item.origin.len() > MAX_IDENTIFIER_BYTES {
             return Err("invalid evidence origin");
         }
-        // A source cannot assert a direct match or exclusion while denying direct evidence.\n        if !item.direct_identifier && (item.connects_both || item.excludes_match) {\n            return Err("inconsistent evidence flags");\n        }\n        let assertions = (
+        // A source cannot assert a direct match or exclusion while denying direct evidence.
+        if !item.direct_identifier && (item.connects_both || item.excludes_match) {
+            return Err("inconsistent evidence flags");
+        }
+        let assertions = (
             item.direct_identifier,
             item.connects_both,
             item.excludes_match,
@@ -170,7 +174,20 @@ mod tests {
         );
     }
 
-    #[test]\n    fn contradictory_flags_fail_closed() {\n        assert_eq!(\n            assess_identity_link("a", "b", &[evidence("name-only", false, true, false)]),\n            Err("inconsistent evidence flags")\n        );\n        assert_eq!(\n            assess_identity_link("a", "b", &[evidence("name-only", false, false, true)]),\n            Err("inconsistent evidence flags")\n        );\n    }\n\n    #[test]\n    fn invalid_inputs_are_rejected() {
+    #[test]
+    fn contradictory_flags_fail_closed() {
+        assert_eq!(
+            assess_identity_link("a", "b", &[evidence("name-only", false, true, false)]),
+            Err("inconsistent evidence flags")
+        );
+        assert_eq!(
+            assess_identity_link("a", "b", &[evidence("name-only", false, false, true)]),
+            Err("inconsistent evidence flags")
+        );
+    }
+
+    #[test]
+    fn invalid_inputs_are_rejected() {
         assert!(assess_identity_link("", "b", &[]).is_err());
         assert!(assess_identity_link("a", " a ", &[]).is_err());
         assert!(assess_identity_link("a", "b", &[evidence(" ", true, true, false)]).is_err());
