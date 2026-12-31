@@ -76,7 +76,7 @@ fn escaped() {
 }
 #[test]
 fn report_counts() -> Result<(), String> {
-    let r = compare(include_bytes!("case.json"))?;
+    let r = compare(include_bytes!("fixtures/case.json"))?;
     let html = render(&r);
     assert_eq!(html.matches("<article>").count(), 5);
     assert!(html.contains("Rows [0,1]"));
