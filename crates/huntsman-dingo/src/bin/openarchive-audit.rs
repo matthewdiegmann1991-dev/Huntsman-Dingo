@@ -5,7 +5,7 @@ use std::{env, fs, io::Read, process::ExitCode};
 
 #[path = "openarchive_audit/audit.rs"]
 mod audit;
-use audit::{Audit, Result, LIMIT};
+use audit::{Audit, LIMIT, Result};
 
 fn run() -> Result<String> {
     let mut args = env::args_os().skip(1);
@@ -59,4 +59,3 @@ fn main() -> ExitCode {
         }
     }
 }
-
