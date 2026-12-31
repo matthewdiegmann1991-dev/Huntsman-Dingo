@@ -231,10 +231,17 @@ async function test() {
     }
   })()`), true);
 
+  for (const id of [1,2]) {
+    await js("el('case-title').value='Case " + id + "'; el('case-create').click()");
+    await waitFor('case ' + id, () => js("!el('case-create').disabled && el('graph-case').value === '" + id + "'"));
+    const inserted = await js("(async () => {const r=await fetch('/api/incidents/hibp',{method:'POST',headers:{'Content-Type':'application/json','X-Huntsman-Case':'" + id + "'},body:JSON.stringify({Name:'Example" + id + "',BreachDate:'2024-02-29',IsVerified:true,DataClasses:['Names']})}); return (await r.json()).inserted})()");
+    assert.equal(inserted, 1);
+  }
   // Transient API outages must not destroy the last rendered case list.
   assert.equal(await js(`(async () => {
     const original = window.fetch.bind(window);
     const before = el('case-list').textContent;
+    if (!before.includes('Case 1') || !before.includes('Case 2')) throw Error('Missing baseline cases');
     const selected = el('graph-case').value;
     window.fetch = (url, options) => {
       if (url === '/api/investigations') return Promise.reject(Error('synthetic offline'));
@@ -251,12 +258,6 @@ async function test() {
     }
   })()`), true);
 
-  for (const id of [1,2]) {
-    await js("el('case-title').value='Case " + id + "'; el('case-create').click()");
-    await waitFor('case ' + id, () => js("!el('case-create').disabled && el('graph-case').value === '" + id + "'"));
-    const inserted = await js("(async () => {const r=await fetch('/api/incidents/hibp',{method:'POST',headers:{'Content-Type':'application/json','X-Huntsman-Case':'" + id + "'},body:JSON.stringify({Name:'Example" + id + "',BreachDate:'2024-02-29',IsVerified:true,DataClasses:['Names']})}); return (await r.json()).inserted})()");
-    assert.equal(inserted, 1);
-  }
   for (const id of [1,2]) {
     const result = spawnSync(binary, ['organisation-audit', String(id)], {
       env: {...process.env, HUNTSMAN_INVESTIGATIONS_DB:join(root,'cases.sqlite3')},
