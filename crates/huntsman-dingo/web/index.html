@@ -316,10 +316,23 @@
           title.textContent = tool.name;
           const link = document.createElement('p');
           const anchor = document.createElement('a');
-          anchor.href = tool.url;
-          anchor.textContent = tool.url;
-          anchor.rel = 'noreferrer';
-          link.append(anchor);
+          // Never turn API-provided strings into arbitrary navigable schemes.
+          // Only local loopback HTTP endpoints are trusted as tool links.
+          let safeUrl = null;
+          try {
+            const candidate = new URL(tool.url);
+            if (candidate.protocol === 'http:' &&
+                ['127.0.0.1', '[::1]', 'localhost'].includes(candidate.hostname) &&
+                !candidate.username && !candidate.password) safeUrl = candidate.href;
+          } catch { /* Untrusted or malformed tool URL. */ }
+          if (safeUrl) {
+            anchor.href = safeUrl;
+            anchor.textContent = safeUrl;
+            anchor.rel = 'noreferrer noopener';
+            link.append(anchor);
+          } else {
+            link.textContent = 'No verified local endpoint';
+          }
           item.append(status, title, link);
           toolList.append(item);
         }
