@@ -140,6 +140,17 @@ fn same_source_identity(left: &fs::Metadata, right: &fs::Metadata) -> bool {
     }
 }
 
+#[cfg(unix)]
+fn source_metadata_changed(before: &fs::Metadata, after: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    !same_source_identity(before, after)
+        || before.len() != after.len()
+        || before.mtime() != after.mtime()
+        || before.mtime_nsec() != after.mtime_nsec()
+        || before.ctime() != after.ctime()
+        || before.ctime_nsec() != after.ctime_nsec()
+}
+
 fn stream_hash(reader: impl Read, length: u64) -> Result<String> {
     let mut context = ring::digest::Context::new(&SHA256);
     let mut buffer = [0; 16 * 1024];
@@ -862,12 +873,26 @@ fn import_xml(
 }
 
 fn import_path(input:&Path,vault:&Path,db_path:&Path)->Result<Value>{
-    let before=fs::metadata(input)?;if !before.is_file(){return Err("input must be a regular file".into());}
+    let before=fs::symlink_metadata(input)?;
+    if !before.is_file(){return Err("input must be an unlinked regular file".into());}
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if before.nlink() != 1 { return Err("source must have exactly one hard link".into()); }
+    }
     if before.len()>MAX_INPUT{return Err("input exceeds 512 MiB safety limit".into());}
     if input.canonicalize().ok()==db_path.canonicalize().ok()&&db_path.exists(){return Err("derived database must not be the source file".into());}
     use std::io::Seek;
     let mut file = File::open(input)?;
     let opened = file.metadata()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if opened.nlink() != 1 { return Err("opened source has multiple hard links".into()); }
+        if source_metadata_changed(&before, &opened) {
+            return Err("source identity changed before acquisition".into());
+        }
+    }
     if !opened.is_file() || opened.len() != before.len() {
         return Err("source changed before acquisition".into());
     }
@@ -883,7 +908,15 @@ fn import_path(input:&Path,vault:&Path,db_path:&Path)->Result<Value>{
     let hash = stream_hash(&mut file, length)?;
     file.rewind()?;
     let vault_path = preserve_reader(input, vault, file, length, &hash)?;
-    let after = fs::metadata(input)?;
+    let after = fs::symlink_metadata(input)?;
+    if !after.is_file() { return Err("source path is no longer a regular file".into()); }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if after.nlink() != 1 || source_metadata_changed(&opened, &after) {
+            return Err("source identity or metadata changed during acquisition".into());
+        }
+    }
     if after.len() != length || after.modified().ok() != opened.modified().ok() {
         return Err("input changed during acquisition".into());
     }
@@ -914,6 +947,29 @@ fn import_path(input:&Path,vault:&Path,db_path:&Path)->Result<Value>{
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[cfg(unix)]
+    #[test]
+    fn linked_sources_are_rejected_before_vault_or_db_creation() -> Result<()> {
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir().join(format!("wigle-source-links-{}-{}", std::process::id(), now_unix()));
+        fs::create_dir(&root)?;
+        let original = root.join("source.csv");
+        fs::write(&original, b"MAC,SSID\n")?;
+        let symlink_path = root.join("linked.csv");
+        let hardlink_path = root.join("hardlinked.csv");
+        symlink(&original, &symlink_path)?;
+        fs::hard_link(&original, &hardlink_path)?;
+        let vault = root.join("vault");
+        let db = root.join("derived.sqlite3");
+        for path in [&symlink_path, &hardlink_path, &original] {
+            assert!(import_path(path, &vault, &db).is_err());
+            assert!(!vault.exists());
+            assert!(!db.exists());
+        }
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
     #[cfg(unix)]
     #[test]
     fn source_identity_rejects_same_size_replacement() -> Result<()> {
