@@ -554,10 +554,10 @@
         status.textContent = items.length ? 'Most recent local investigations' : 'No local investigations';
       } catch (error) {
         if (revision !== caseRevision) return;
-        list.replaceChildren();
-        document.getElementById('graph-case').replaceChildren(new Option('Select an investigation', ''));
-        clearGraph();
-        status.textContent = error.message || 'Local store unavailable';
+        // Preserve the last successfully rendered investigation list on
+        // transient local API failures; never present it as fresh evidence.
+        status.textContent = 'Local store unavailable; showing last loaded investigations (unverified): ' +
+          String(error.message || error);
       }
     }
 
