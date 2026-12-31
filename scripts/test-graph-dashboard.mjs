@@ -23,8 +23,8 @@ function get(id) {
 }
 vm.runInNewContext(page.slice(start, end), {
   document: { getElementById: get, createElement: element, body: element() },
-  fetch: url => new Promise(resolve => pending.push([url, graph => resolve({ok: true, json: async () => graph})])),
-  Blob, URL: { createObjectURL: blob => blob, revokeObjectURL: blob => { blob.revoked = true; } },
+  fetch: (url, options) => new Promise(resolve => pending.push([url, options, graph => resolve({ok: true, json: async () => graph})])),
+  AbortSignal, Blob, URL: { createObjectURL: blob => blob, revokeObjectURL: blob => { blob.revoked = true; } },
   setTimeout: fn => timers.push(fn)
 });
 const selector = get('graph-case'), save = get('graph-export');
@@ -33,7 +33,9 @@ function load(id) {
   selector.change();
   assert.equal(save.disabled, true);
   const ready = get('graph-load').onclick();
-  const [url, resolve] = pending.shift();
+  assert.equal(pending.length, 1);
+  const [url, options, resolve] = pending.shift();
+  assert.ok(options.signal instanceof AbortSignal);
   assert.equal(url, '/api/graph?investigation_id=' + id);
   return async data => { resolve(data); await ready; };
 }
