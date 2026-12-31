@@ -99,6 +99,16 @@ async function test() {
   await page('Page.navigate', {url:origin + '/'});
   await waitFor('dashboard', () => js("document.querySelector('#engine')?.textContent === 'Ready'"));
   await js("window.el = id => document.getElementById(id); true");
+  // URL fragment navigation must remain accessible through browser history.
+  assert.equal(await js("document.querySelectorAll('nav a[aria-current=page]').length"), 1);
+  await js("location.hash = '#incidents'");
+  await waitFor('incident navigation', () => js("document.querySelector('nav a[aria-current=page]')?.getAttribute('href') === '#incidents'"));
+  await js("location.hash = '#overview'");
+  await waitFor('overview navigation', () => js("document.querySelector('nav a[aria-current=page]')?.getAttribute('href') === '#overview'"));
+  assert.equal(await js("document.querySelectorAll('nav a[aria-current=page]').length"), 1);
+  assert.equal(await js("document.querySelector('a.skip-link')?.getAttribute('href')"), '#main-content');
+  assert.equal(await js("document.querySelector('main#main-content')?.getAttribute('tabindex')"), '-1');
+
   for (const id of [1,2]) {
     await js("el('case-title').value='Case " + id + "'; el('case-create').click()");
     await waitFor('case ' + id, () => js("!el('case-create').disabled && el('graph-case').value === '" + id + "'"));
