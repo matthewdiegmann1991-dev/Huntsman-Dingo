@@ -57,7 +57,9 @@ pub fn assess_identity_link(
             return Err("invalid evidence origin");
         }
         // A source cannot assert a direct match or exclusion while denying direct evidence.
-        if !item.direct_identifier && (item.connects_both || item.excludes_match) {
+        if (!item.direct_identifier && (item.connects_both || item.excludes_match))
+            || (item.connects_both && item.excludes_match)
+        {
             return Err("inconsistent evidence flags");
         }
         let assertions = (
@@ -192,10 +194,27 @@ mod tests {
     }
 
     #[test]
+    fn single_source_cannot_assert_both_match_and_exclusion() {
+        assert_eq!(
+            assess_identity_link("a", "b", &[evidence("court", true, true, true)]),
+            Err("inconsistent evidence flags")
+        );
+    }
+
+    #[test]
     fn control_characters_cannot_poison_identity_or_provenance() {
-        assert_eq!(assess_identity_link("a\n", "b", &[]), Err("invalid identity link input"));
-        assert_eq!(assess_identity_link("a", "b", &[evidence("court\nmirror", true, true, false)]), Err("invalid evidence origin"));
-        assert_eq!(assess_identity_link("a", "b", &[evidence("court\t", true, true, false)]), Err("invalid evidence origin"));
+        assert_eq!(
+            assess_identity_link("a\n", "b", &[]),
+            Err("invalid identity link input")
+        );
+        assert_eq!(
+            assess_identity_link("a", "b", &[evidence("court\nmirror", true, true, false)]),
+            Err("invalid evidence origin")
+        );
+        assert_eq!(
+            assess_identity_link("a", "b", &[evidence("court\t", true, true, false)]),
+            Err("invalid evidence origin")
+        );
     }
 
     #[test]
