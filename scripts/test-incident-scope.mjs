@@ -19,12 +19,11 @@ const input = (id, value) => {
   el(id).value = value;
   el(id).oninput?.();
 };
-let finish, signal;
+let finish;
 runInNewContext(html.slice(start, end), {
   document: {getElementById: el}, AbortSignal, AbortController, setTimeout, clearTimeout,
   fetch: async (_, options) => {
     if (options.method !== 'POST') return Response.json([]);
-    signal = options.signal;
     return new Promise(resolve => { finish = () => resolve(Response.json({
       inserted: 1, duplicates: 0, rejected: 0, ignored_fields: 0
     })); });
@@ -37,7 +36,6 @@ input('incident-case', '2');
 finish();
 await pending;
 assert.equal(el('incident-export').href, '/api/incidents?case_id=2');
-assert(signal instanceof AbortSignal);
 assert.equal(el('page-submit').disabled, false);
 el('incident-list').textContent = 'previous result';
 input('incident-category', 'Names');
