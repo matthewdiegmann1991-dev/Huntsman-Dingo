@@ -281,11 +281,19 @@ mod tests {
             c("other", None, 0, "three", true),
         ];
         let forward = select(&input, limits()).expect("valid");
-        let reverse = select(&[input[2].clone(), input[1].clone(), input[0].clone()], limits())
-            .expect("valid");
+        let reverse = select(
+            &[input[2].clone(), input[1].clone(), input[0].clone()],
+            limits(),
+        )
+        .expect("valid");
         assert_eq!(forward, reverse);
-        assert!(forward.execution_order.iter().position(|key| key == "root")
-            < forward.execution_order.iter().position(|key| key == "child"));
+        assert!(
+            forward.execution_order.iter().position(|key| key == "root")
+                < forward
+                    .execution_order
+                    .iter()
+                    .position(|key| key == "child")
+        );
     }
 
     #[test]
