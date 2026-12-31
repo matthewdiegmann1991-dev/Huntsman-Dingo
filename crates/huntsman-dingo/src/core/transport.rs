@@ -29,7 +29,7 @@ impl ProxyPolicy {
             return Err("proxy endpoint scheme does not match mode");
         }
         let url = url::Url::parse(trimmed).map_err(|_| "invalid proxy endpoint URL")?;
-        if url.host().is_none() || url.port().is_none() {
+        if url.host().is_none() || url.port().is_none_or(|port| port == 0) {
             return Err("proxy endpoint requires a host and explicit port");
         }
         if !url.username().is_empty()
