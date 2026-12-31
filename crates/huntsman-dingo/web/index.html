@@ -250,6 +250,19 @@
     </main>
   </div>
   <script>
+    // Keep the active location in sync with hash navigation, including browser Back.
+    const navigation = [...document.querySelectorAll('nav[aria-label="Investigation navigation"] a[href^="#"]')];
+    function syncNavigation() {
+      const hash = location.hash;
+      const active = navigation.find(link => link.getAttribute('href') === hash) || navigation[0];
+      for (const link of navigation) {
+        if (link === active) link.setAttribute('aria-current', 'page');
+        else link.removeAttribute('aria-current');
+      }
+    }
+    window.addEventListener('hashchange', syncNavigation);
+    syncNavigation();
+
     const connection = document.getElementById('connection');
     const engine = document.getElementById('engine');
     const mode = document.getElementById('mode');
