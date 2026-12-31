@@ -66,6 +66,8 @@ fn evaluate(mode: &str, input: &[u8]) -> Result<Value, String> {
                 "schema": "huntsman-evidence-assessment-v1",
                 "network_action": false,
                 "input_sha256": input_sha256,
+                "input_bytes": input.len(),
+                "input_digest_algorithm": "sha256",
                 "verification_is_caller_asserted": true,
                 "assessments": results.iter().map(|a| json!({
                     "subject": a.subject,
@@ -99,6 +101,8 @@ fn evaluate(mode: &str, input: &[u8]) -> Result<Value, String> {
                 "schema": "huntsman-investigation-plan-v1",
                 "network_action": false,
                 "input_sha256": input_sha256,
+                "input_bytes": input.len(),
+                "input_digest_algorithm": "sha256",
                 "grants_authorisation": false,
                 "batches": result.batches,
                 "blocked": result.blocked,
@@ -158,6 +162,8 @@ mod tests {
         assert_eq!(result["network_action"], false);
         assert_eq!(result["input_sha256"].as_str().expect("digest").len(), 64);
         assert_eq!(result["input_sha256"], sha256_hex(data));
+        assert_eq!(result["input_bytes"], data.len());
+        assert_eq!(result["input_digest_algorithm"], "sha256");
     }
 
     fn sha256_hex(data: &[u8]) -> String {
@@ -180,6 +186,8 @@ mod tests {
         assert_eq!(result["batches"], json!([["c"]]));
         assert_eq!(result["total_cost"], 1);
         assert_eq!(result["input_sha256"], sha256_hex(data));
+        assert_eq!(result["input_bytes"], data.len());
+        assert_eq!(result["input_digest_algorithm"], "sha256");
     }
 
     #[test]
@@ -187,6 +195,8 @@ mod tests {
         let a = evaluate("corroborate", b"[]").expect("valid empty input");
         let b = evaluate("corroborate", b"[] ").expect("valid whitespace");
         assert_ne!(a["input_sha256"], b["input_sha256"]);
+        assert_eq!(a["input_bytes"], 2);
+        assert_eq!(b["input_bytes"], 3);
         assert_eq!(a["input_sha256"], sha256_hex(b"[]"));
     }
 
