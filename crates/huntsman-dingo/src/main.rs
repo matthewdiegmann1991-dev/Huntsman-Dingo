@@ -97,35 +97,46 @@ fn http_status(response: &[u8]) -> Option<u16> {
         .filter(|code| (100..=599).contains(code))
 }
 
-fn loopback_health(tool: &LocalTool) -> String {
+fn probe_status(tool: &LocalTool) -> Option<u16> {
+    let deadline = Instant::now() + PROBE_TIMEOUT;
+    let remaining = || deadline.checked_duration_since(Instant::now());
     let address = SocketAddr::from(([127, 0, 0, 1], tool.port));
-    let status = match TcpStream::connect_timeout(&address, PROBE_TIMEOUT) {
-        Ok(mut stream) => {
-            let _ = stream.set_read_timeout(Some(PROBE_TIMEOUT));
-            let request = format!(
-                "GET {} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n\r\n",
-                tool.path, tool.port
-            );
-            if stream.write_all(request.as_bytes()).is_ok() {
-                let mut response = [0u8; 256];
-                let mut n = 0;
-                while n < response.len() && !response[..n].windows(2).any(|pair| pair == b"\r\n") {
-                    match stream.read(&mut response[n..]) {
-                        Ok(0) => break,
-                        Ok(read) => n += read,
-                        Err(_) => return tool_status(tool, "offline"),
-                    }
-                }
-                match http_status(&response[..n]) {
-                    Some(200..=299) => "online",
-                    Some(_) => "unhealthy",
-                    None => "offline",
-                }
-            } else {
-                "offline"
-            }
+    let mut stream = TcpStream::connect_timeout(&address, remaining()?).ok()?;
+    let request = format!(
+        "GET {} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n\r\n",
+        tool.path, tool.port
+    );
+    let mut bytes = request.as_bytes();
+    while !bytes.is_empty() {
+        stream.set_write_timeout(Some(remaining()?)).ok()?;
+        let written = stream.write(bytes).ok()?;
+        if written == 0 {
+            return None;
         }
-        Err(_) => "offline",
+        bytes = &bytes[written..];
+    }
+    let mut response = [0u8; 256];
+    let mut used = 0;
+    while used < response.len() {
+        stream.set_read_timeout(Some(remaining()?)).ok()?;
+        let read = stream.read(&mut response[used..]).ok()?;
+        if read == 0 || Instant::now() >= deadline {
+            return None;
+        }
+        let start = used.saturating_sub(1);
+        used += read;
+        if response[start..used].windows(2).any(|pair| pair == b"\r\n") {
+            return http_status(&response[..used]);
+        }
+    }
+    None
+}
+
+fn loopback_health(tool: &LocalTool) -> String {
+    let status = match probe_status(tool) {
+        Some(200..=299) => "online",
+        Some(_) => "unhealthy",
+        None => "offline",
     };
     tool_status(tool, status)
 }
@@ -966,6 +977,37 @@ mod tests {
             );
         }
         assert!(exchange("ip=127.0.0.1", false)?.starts_with("HTTP/1.1 404 Not Found"));
+        Ok(())
+    }
+
+    #[test]
+    fn fragmented_probe_shares_one_deadline() -> std::io::Result<()> {
+        for slow in [false, true] {
+            let listener = TcpListener::bind("127.0.0.1:0")?;
+            let tool = LocalTool {
+                name: "fixture",
+                port: listener.local_addr()?.port(),
+                path: "/",
+            };
+            let server = std::thread::spawn(move || -> std::io::Result<()> {
+                let (mut socket, _) = listener.accept()?;
+                socket.set_read_timeout(Some(Duration::from_secs(2)))?;
+                let mut request = [0; 256];
+                let _ = socket.read(&mut request)?;
+                for part in [b"HTTP/1.1 ".as_slice(), b"204 OK\r", b"\n"] {
+                    if socket.write_all(part).is_err() {
+                        break;
+                    }
+                    if slow && part != b"\n" {
+                        std::thread::sleep(Duration::from_millis(220));
+                    }
+                }
+                Ok(())
+            });
+            let result = probe_status(&tool);
+            server.join().unwrap()?;
+            assert_eq!(result, if slow { None } else { Some(204) });
+        }
         Ok(())
     }
 
