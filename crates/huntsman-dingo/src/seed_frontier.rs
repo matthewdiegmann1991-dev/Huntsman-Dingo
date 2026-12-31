@@ -234,6 +234,31 @@ mod tests {
         assert!(select(&input, l).expect("valid").selected.is_empty());
     }
     #[test]
+    fn budget_deferred_ancestor_does_not_block_authorised_descendant() {
+        let input = [
+            c("root", None, 0, "a", true),
+            c("child", Some("root"), 1, "b", true),
+        ];
+        let mut l = limits();
+        l.max_total_cost = 0;
+        let result = select(&input, l).expect("valid");
+        assert!(result.selected.is_empty());
+        assert!(result.execution_order.is_empty());
+        assert!(result.blocked.is_empty());
+        assert_eq!(result.deferred, vec!["child", "root"]);
+    }
+
+    #[test]
+    fn priority_order_is_preserved_independently_of_lexical_output() {
+        let mut high = c("z", None, 0, "one", true);
+        high.expected_gain = 20;
+        let low = c("a", None, 0, "one", true);
+        let result = select(&[low, high], limits()).expect("valid");
+        assert_eq!(result.selected, vec!["a", "z"]);
+        assert_eq!(result.execution_order, vec!["z", "a"]);
+    }
+
+    #[test]
     fn depth_and_capacity_are_enforced() {
         let input = [
             c("root", None, 0, "a", true),
