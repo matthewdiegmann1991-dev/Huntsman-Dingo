@@ -258,6 +258,26 @@ async function test() {
     }
   })()`), true);
 
+  // Graph reads must carry a bounded timeout even if the loopback API stalls.
+  assert.equal(await js(`(async () => {
+    const original = window.fetch.bind(window);
+    let observed = false;
+    window.fetch = (url, options) => {
+      if (String(url).startsWith('/api/graph?')) {
+        observed = options?.signal instanceof AbortSignal;
+        return Promise.reject(Error('synthetic graph failure'));
+      }
+      return original(url, options);
+    };
+    try {
+      el('graph-case').value = '1';
+      await refreshGraph();
+      return observed && !el('graph-load').disabled;
+    } finally {
+      window.fetch = original;
+    }
+  })()`), true);
+
   for (const id of [1,2]) {
     const result = spawnSync(binary, ['organisation-audit', String(id)], {
       env: {...process.env, HUNTSMAN_INVESTIGATIONS_DB:join(root,'cases.sqlite3')},

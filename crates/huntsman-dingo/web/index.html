@@ -577,7 +577,7 @@
       button.disabled = true;
       status.textContent = 'Loading persisted relationships…';
       try {
-        const response = await fetch('/api/graph?investigation_id=' + encodeURIComponent(id), {cache: 'no-store'});
+        const response = await fetch('/api/graph?investigation_id=' + encodeURIComponent(id), {cache: 'no-store', signal: AbortSignal.timeout(8000)});
         const graph = await response.json();
         if (revision !== graphRevision || selector.value !== id) return;
         if (!response.ok) throw new Error(graph.error || `HTTP ${response.status}`);
@@ -602,7 +602,8 @@
         document.getElementById('graph-export').disabled = false;
         status.textContent = `${nodes.children.length} entities, ${edges.children.length} relationships${graph.truncated ? ' (truncated)' : ''}`;
       } catch (error) {
-        if (revision === graphRevision) status.textContent = error.message || 'Graph unavailable';
+        if (revision === graphRevision && selector.value === id)
+          status.textContent = error.message || 'Graph unavailable';
       } finally {
         if (revision === graphRevision) button.disabled = false;
       }
