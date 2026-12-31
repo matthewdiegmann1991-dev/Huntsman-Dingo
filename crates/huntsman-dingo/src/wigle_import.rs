@@ -855,7 +855,18 @@ fn import_path(input:&Path,vault:&Path,db_path:&Path)->Result<Value>{
     if input.canonicalize().ok()==db_path.canonicalize().ok()&&db_path.exists(){return Err("derived database must not be the source file".into());}
     use std::io::Seek;
     let mut file = File::open(input)?;
-    let length = before.len();
+    let opened = file.metadata()?;
+    if !opened.is_file() || opened.len() != before.len() {
+        return Err("source changed before acquisition".into());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if (opened.dev(), opened.ino()) != (before.dev(), before.ino()) {
+            return Err("source path changed before acquisition".into());
+        }
+    }
+    let length = opened.len();
     let mut header = [0; 16];
     let prefix = &mut header[..length.min(16) as usize];
     file.read_exact(prefix)?;
@@ -865,8 +876,15 @@ fn import_path(input:&Path,vault:&Path,db_path:&Path)->Result<Value>{
     file.rewind()?;
     let vault_path = preserve_reader(input, vault, file, length, &hash)?;
     let after = fs::metadata(input)?;
-    if after.len() != length || after.modified().ok() != before.modified().ok() {
+    if after.len() != length || after.modified().ok() != opened.modified().ok() {
         return Err("input changed during acquisition".into());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if (after.dev(), after.ino()) != (opened.dev(), opened.ino()) {
+            return Err("source path replaced during acquisition".into());
+        }
     }
     if let Some(parent)=db_path.parent().filter(|p|!p.as_os_str().is_empty()){fs::create_dir_all(parent)?;}
     let db = open_derived(db_path, input, &vault_path)?;
