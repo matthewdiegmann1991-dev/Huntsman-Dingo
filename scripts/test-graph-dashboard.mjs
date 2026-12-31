@@ -23,7 +23,7 @@ function get(id) {
 }
 vm.runInNewContext(page.slice(start, end), {
   document: { getElementById: get, createElement: element, body: element() },
-  fetch: (url, options) => new Promise(resolve => pending.push([url, options, graph => resolve({ok: true, json: async () => graph})])),
+  fetch: (url, options) => new Promise((resolve, reject) => pending.push([url, options, graph => resolve({ok: true, json: async () => graph}), reject])),
   AbortSignal, Blob, URL: { createObjectURL: blob => blob, revokeObjectURL: blob => { blob.revoked = true; } },
   setTimeout: fn => timers.push(fn)
 });
@@ -64,4 +64,35 @@ for (const bad of [{investigation_id:1}, {is_synthetic:true}, {is_synthetic:null
   save.onclick();
   assert.equal(downloads.length, 2);
 }
+const audit = get('audit-load'), list = get('audit-list'), status = get('audit-status');
+function history(id) {
+  selector.value = String(id);
+  selector.change();
+  const done = audit.onclick();
+  assert.equal(audit.disabled, true);
+  const [url, options, resolve, reject] = pending.shift();
+  assert.equal(url, '/api/organisation-audits?case_id=' + id);
+  assert.ok(options.signal instanceof AbortSignal);
+  return {done, resolve, reject};
+}
+const timeout = history(1);
+timeout.reject(new DOMException('expired', 'TimeoutError'));
+await timeout.done;
+assert.match(status.textContent, /timed out/i);
+assert.equal(audit.disabled, false);
+const first = history(1), second = history(2);
+const row = {case_id: 2, organisation: 'Current', revision: 1, invalid_abns: 0, repeats: 0};
+first.resolve([{...row, case_id: 1, organisation: 'Old'}]);
+await first.done;
+assert.equal(list.children.length, 0);
+assert.equal(audit.disabled, true);
+second.resolve([row]);
+await second.done;
+assert.match(list.children[0].textContent, /Current/);
+assert.equal(audit.disabled, false);
+const mixed = history(2);
+mixed.resolve([row, {...row, case_id: 1}]);
+await mixed.done;
+assert.equal(list.children.length, 0);
+assert.match(status.textContent, /unavailable/);
 console.log('GRAPH_DASHBOARD_FIXTURE_PASS');
