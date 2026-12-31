@@ -121,6 +121,17 @@ mod tests {
         validate_root(&root)?;
         assert!(validate_root(member).is_err());
         let fixtures = root.join("crates/manifest-compare/fixtures");
+        let legacy = root.join("crates/manifest-compare");
+        for name in ["case.json", "expected.json", "sample.html"] {
+            assert!(
+                fixtures.join(name).is_file(),
+                "fixture missing from canonical directory: {name}"
+            );
+            assert!(
+                !legacy.join(name).exists(),
+                "obsolete root-level fixture reintroduced: {name}"
+            );
+        }
         let input = fs::read(fixtures.join("case.json"))?;
         assert!(input.len() <= 65536);
         let _: serde_json::Value = serde_json::from_slice(&input)?;
