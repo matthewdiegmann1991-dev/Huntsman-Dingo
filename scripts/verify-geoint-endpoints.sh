@@ -30,7 +30,7 @@ done
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-python3 "$PREFLIGHT" "$CONFIG" "$tmp/probes.tsv"
+python3 "$PREFLIGHT" "$CONFIG" "$tmp/probes.tsv" >&2
 
 probe_one() {
   local id="$1" protocol="$2" url="$3" probe="$4" kind="$5" host="$6" ips="$7"
