@@ -592,6 +592,10 @@
         for (const node of graph.nodes) {
           const item = document.createElement('li');
           item.textContent = `${node.kind}: ${node.label} · Source: ${node.source_tool}`;
+          if ([node.visible_in, node.visible_out].every(v =>
+              Number.isSafeInteger(v) && v >= 0 && v <= graph.edges.length)) {
+            item.append(` · Visible links: ${node.visible_in} incoming, ${node.visible_out} outgoing`);
+          }
           nodes.append(item);
         }
         for (const edge of graph.edges) {
