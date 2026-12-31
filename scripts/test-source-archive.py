@@ -207,7 +207,7 @@ class WorkflowActionPinTests(unittest.TestCase):
         sha = "d23441a48e516b6c34aea4fa41551a30e30af803"
         self.assertEqual(
             self.unpinned_actions(
-                f"- uses: 'actions/checkout@{sha}'\\n- uses: ./local-action"
+                f"- uses: 'actions/checkout@{sha}'\n- uses: ./local-action"
             ),
             [],
         )
