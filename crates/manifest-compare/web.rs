@@ -105,7 +105,9 @@ fn request(s: &TcpStream, host: &str) -> Result<Reply, u16> {
     }
     let form = match route {
         "GET / HTTP/1.1" => return Ok((200, HTML, PAGE.into())),
-        "GET /example HTTP/1.1" => return Ok((200, JSON, include_str!("fixtures/case.json").into())),
+        "GET /example HTTP/1.1" => {
+            return Ok((200, JSON, include_str!("fixtures/case.json").into()));
+        }
         "POST /report HTTP/1.1" => true,
         "POST /compare HTTP/1.1" => false,
         _ => return Err(404),
@@ -356,7 +358,8 @@ mod tests {
         let example = get("/example")?;
         let input = body(&example, JSON)?;
         assert_eq!(input, include_str!("fixtures/case.json"));
-        let expected: serde_json::Value = serde_json::from_str(include_str!("fixtures/expected.json"))?;
+        let expected: serde_json::Value =
+            serde_json::from_str(include_str!("fixtures/expected.json"))?;
 
         let mut cli_json = Vec::new();
         crate::cli::run(std::iter::empty(), input.as_bytes(), &mut cli_json)?;
