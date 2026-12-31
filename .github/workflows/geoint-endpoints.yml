@@ -30,6 +30,10 @@ jobs:
         run: |
           set -euo pipefail
           jq -e '.schema_version == 1 and ([.endpoints[].id] | length == (unique | length))' config/geoint/endpoints.json
+      - name: Run offline GEOINT policy regression tests
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s tests -p test_geoint_endpoints.py -v
       - name: Probe enabled public endpoints
         shell: bash
         env:
