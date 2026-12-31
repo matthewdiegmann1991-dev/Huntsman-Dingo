@@ -95,6 +95,26 @@ mod tests {
     }
 
     #[test]
+    fn archive_path_validation_rejects_aliases_at_every_segment() {
+        for prefix in ["", "parent/", "parent/child/"] {
+            for suffix in ["", "/tail"] {
+                for segment in [".", "..", "a:b", "a\\\\b"] {
+                    let path = format!("{prefix}{segment}{suffix}");
+                    assert!(!is_safe_archive_path(&path), "accepted alias: {path:?}");
+                }
+            }
+        }
+        for path in [
+            "one/two/three.json",
+            "one/.hidden/file",
+            "one/file name.txt",
+            "unicode/資料.json",
+        ] {
+            assert!(is_safe_archive_path(path), "rejected valid path: {path:?}");
+        }
+    }
+
+    #[test]
     fn guards_against_decompression_bombs() {
         assert!(within_decompression_budget(1_000, 10_000, 20, 100_000));
         assert!(!within_decompression_budget(1_000, 50_000, 20, 100_000));
