@@ -700,7 +700,9 @@
     const incidentExport = document.getElementById('incident-export');
     const incidentList = document.getElementById('incident-list');
     let incidentRequest;
+    let incidentRevision = 0;
     function resetIncidents() {
+      incidentRevision++;
       incidentRequest?.abort();
       incidentRequest = null;
       incidentList.replaceChildren();
@@ -717,6 +719,7 @@
       return path;
     }
     incidentCase.oninput = resetIncidents;
+    document.getElementById('incident-category').oninput = resetIncidents;
     document.getElementById('incident-load').onclick = async () => {
       const path = resetIncidents();
       if (!path) return;
@@ -798,17 +801,20 @@
       }
       this.disabled = true;
       out.textContent = 'Importing…';
+      const revision = incidentRevision;
       try {
         const response = await fetch('/api/incidents/' + document.getElementById('page-format').value, {
-          method: 'POST', body: file, headers: {'Content-Type': 'application/json', 'X-Huntsman-Case': id}
+          method: 'POST', body: file, signal: AbortSignal.timeout(30000), headers: {'Content-Type': 'application/json', 'X-Huntsman-Case': id}
         });
         if (!response.ok) throw Error();
         const r = await response.json();
-        out.textContent = 'Saved ' + r.inserted + ', duplicates ' + r.duplicates +
+        out.textContent = 'Case ' + id + ' · Saved ' + r.inserted + ', duplicates ' + r.duplicates +
           ', rejected ' + r.rejected + ', omitted fields ' + r.ignored_fields +
           (r.more ? '. More pages available.' : '');
-        incidentCase.value = id;
-        document.getElementById('incident-load').click();
+        if (revision === incidentRevision) {
+          incidentCase.value = id;
+          document.getElementById('incident-load').click();
+        }
         if (document.getElementById('graph-case').value === id) await refreshGraph();
       } catch {
         out.textContent = 'Import could not be confirmed. Check the case, store and file, then reload observations.';
