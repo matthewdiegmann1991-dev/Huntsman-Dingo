@@ -42,11 +42,10 @@ pub fn plan(seeds: &[Seed], max_seeds: usize, max_pivots: usize, max_query_bytes
                 (PivotKind::Context, format!("\"{}\" documentation", seed.value)),
             ],
             SeedKind::Url => {
-                // Do not include URL query strings: they may carry secrets.
-                let Ok(mut url) = url::Url::parse(&seed.value) else { continue };
-                url.set_query(None);
-                url.set_fragment(None);
-                vec![(PivotKind::Exact, format!("\"{}\"", url.as_str()))]
+                // Query only the host; paths and query strings can contain secrets.
+                let Ok(url) = url::Url::parse(&seed.value) else { continue };
+                let Some(host) = url.host_str() else { continue };
+                vec![(PivotKind::Host, format!("site:{}", host))]
             }
             SeedKind::Sha256 => vec![(PivotKind::Digest, format!("\"{}\"", seed.value))],
         };
