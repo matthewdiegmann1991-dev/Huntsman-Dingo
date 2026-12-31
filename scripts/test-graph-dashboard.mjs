@@ -11,6 +11,7 @@ function element() {
   return {
     value: '', children: [], disabled: false,
     replaceChildren(...items) { this.children = items; },
+    add(item) { this.children.push(item); },
     append(item) { this.children.push(item); },
     addEventListener(type, fn) { this[type] = fn; },
     click() { downloads.push([this.download, this.href]); },
@@ -22,6 +23,7 @@ function get(id) {
   return elements.get(id);
 }
 vm.runInNewContext(page.slice(start, end), {
+  Option: class { constructor(text, value) { Object.assign(this, {text, value}); } },
   document: { getElementById: get, createElement: element, body: element() },
   fetch: (url, options) => new Promise((resolve, reject) => pending.push([url, options, graph => resolve({ok: true, json: async () => graph}), reject])),
   AbortSignal, Blob, URL: { createObjectURL: blob => blob, revokeObjectURL: blob => { blob.revoked = true; } },
@@ -40,13 +42,24 @@ function load(id) {
   return async data => { resolve(data); await ready; };
 }
 const graph = {investigation_id: 2, is_synthetic: false, truncated: true,
-  nodes: [{kind:'service', label:'<img src=x>', source_tool:'fixture'}], edges:[]};
+  nodes: ['a','b','c'].map((id,i) => ({id,kind:'service', label:'<img src=x>', source_tool:'fixture',
+    visible_group:i === 2 ? 2 : 1, visible_in:Number(i === 1), visible_out:Number(i === 0)})),
+  edges:[{source:'a',target:'b',relation:'links',source_origin:'fixture'}]};
 const old = load(1), latest = load(2);
 await latest(graph);
 await old({...graph, investigation_id:1});
 assert.equal(save.disabled, false);
 assert.match(get('graph-status').textContent, /truncated/);
 assert.match(get('graph-nodes').children[0].textContent, /<img src=x>/);
+const group = get('graph-group');
+assert.equal(group.disabled, false);
+assert.match(get('graph-nodes').children[0].children[0], /0 incoming, 1 outgoing/);
+for (const [value, hidden] of [['1',[false,false,true]],['',[false,false,false]],['2',[true,true,false]]]) {
+  group.value = value;
+  group.onchange();
+  assert.deepEqual(get('graph-nodes').children.map(n => n.hidden), hidden);
+  assert.equal(get('graph-edges').children[0].hidden, value === '2');
+}
 save.onclick();
 save.onclick();
 assert.equal(downloads.length, 2);
@@ -60,6 +73,8 @@ for (const bad of [{investigation_id:1}, {is_synthetic:true}, {is_synthetic:null
                    {truncated:null}, {nodes:[null]}, {edges:[{}]}]) {
   await load(2)({...graph, ...bad});
   assert.equal(save.disabled, true);
+  assert.equal(group.disabled, true);
+  assert.equal(group.onchange, null);
   assert.equal(get('graph-nodes').children.length, 0);
   save.onclick();
   assert.equal(downloads.length, 2);

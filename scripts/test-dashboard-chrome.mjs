@@ -324,6 +324,8 @@ async function test() {
     window.fetch = original;
   })()`);
   const labels = await js("el('graph-nodes').textContent");
+  assert(expected.nodes.every(n => Number.isInteger(n.visible_group) && n.visible_group > 0));
+  assert.equal(await js("el('graph-group').options.length"), 1 + new Set(expected.nodes.map(n => n.visible_group)).size);
   assert(labels.includes('Example2') && !labels.includes('Example1'), labels);
   assert.equal(await js("el('graph-export').disabled"), false);
   await js("document.querySelector('#incidents details').open=true");

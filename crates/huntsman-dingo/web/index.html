@@ -168,8 +168,10 @@
           <h2>Entity relationships</h2>
           <label>Investigation <select id="graph-case"><option value="">Select an investigation</option></select></label>
           <button id="graph-load" type="button">Load relationships</button>
-          <button id="graph-export" type="button" disabled>Export selected graph as JSON</button>
+          <button id="graph-export" type="button" disabled>Export full loaded graph as JSON</button>
           <p id="graph-status" role="status">Select an investigation to load persisted relationships.</p>
+          <label>Connected group <select id="graph-group" disabled><option value="">All visible groups</option></select></label>
+          <p id="group-summary" role="status"></p>
           <ul id="graph-nodes"></ul>
           <ul id="graph-edges"></ul>
           <h3>Organisation audits</h3>
@@ -477,6 +479,11 @@
     let loadedGraph = null;
     function clearGraph() {
       loadedGraph = null;
+      const group = document.getElementById('graph-group');
+      group.disabled = true;
+      group.onchange = null;
+      group.replaceChildren(new Option('All visible groups', ''));
+      document.getElementById('group-summary').textContent = '';
       document.getElementById('graph-export').disabled = true;
       graphRevision++;
       document.getElementById('audit-list').replaceChildren();
@@ -602,6 +609,30 @@
           const item = document.createElement('li');
           item.textContent = `${edge.source} → ${edge.relation} → ${edge.target} · Source: ${edge.source_origin}`;
           edges.append(item);
+        }
+        const group = document.getElementById('graph-group');
+        if (graph.nodes.length && graph.nodes.every(n => typeof n.id === 'string' &&
+            Number.isInteger(n.visible_group) && n.visible_group > 0 && n.visible_group <= graph.nodes.length)) {
+          const membership = new Map(graph.nodes.map(n => [n.id, n.visible_group]));
+          const ids = [...new Set(membership.values())].sort((a, b) => a - b);
+          for (const id of ids) group.add(new Option('Group ' + id, String(id)));
+          group.disabled = ids.length < 2;
+          group.onchange = () => {
+            const selected = Number(group.value);
+            let count = 0;
+            graph.nodes.forEach((n, i) => {
+              nodes.children[i].hidden = !!selected && n.visible_group !== selected;
+              if (!nodes.children[i].hidden) count++;
+            });
+            graph.edges.forEach((e, i) => {
+              edges.children[i].hidden = !!selected &&
+                (membership.get(e.source) !== selected || membership.get(e.target) !== selected);
+            });
+            document.getElementById('group-summary').textContent =
+              `${count} of ${graph.nodes.length} entities shown across ${selected ? 1 : ids.length} group(s). ` +
+              'Groups use visible links in either direction. Export includes all loaded groups.';
+          };
+          group.onchange();
         }
         loadedGraph = graph;
         document.getElementById('graph-export').disabled = false;
