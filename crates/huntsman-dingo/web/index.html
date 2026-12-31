@@ -725,8 +725,12 @@
     let lastDashboardRefresh = 0;
     function refreshDashboard() {
       if (dashboardRefresh) return dashboardRefresh;
+      // Promise.resolve().then() converts synchronous setup errors into a
+      // settled refresh, so one broken widget cannot suppress the others.
       dashboardRefresh = Promise.allSettled([
-        refreshStatus(), refreshTools(), refreshInvestigations()
+        Promise.resolve().then(refreshStatus),
+        Promise.resolve().then(refreshTools),
+        Promise.resolve().then(refreshInvestigations)
       ]).then(() => {
         lastDashboardRefresh = Date.now();
       }).finally(() => { dashboardRefresh = null; });
