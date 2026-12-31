@@ -33,6 +33,8 @@ pub enum FrontierError {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Selection {
     pub selected: Vec<String>,
+    /// Priority-preserving execution order; selected is sorted for set comparison.
+    pub execution_order: Vec<String>,
     pub blocked: Vec<String>,
     pub deferred: Vec<String>,
     pub spent: u64,
@@ -69,6 +71,7 @@ pub fn select(candidates: &[Candidate], limits: Limits) -> Result<Selection, Fro
         }
     }
     let mut selected = BTreeSet::new();
+    let mut execution_order = Vec::new();
     let mut blocked = BTreeSet::new();
     let mut spent = 0u64;
     let mut used_sources = BTreeSet::new();
@@ -113,6 +116,7 @@ pub fn select(candidates: &[Candidate], limits: Limits) -> Result<Selection, Fro
         spent += u64::from(next.cost);
         used_sources.insert(next.source.clone());
         selected.insert(next.key.clone());
+        execution_order.push(next.key.clone());
     }
     // Exhausted budgets defer work; only explicit denial or depth constraints block.
     for c in candidates {
@@ -138,6 +142,7 @@ pub fn select(candidates: &[Candidate], limits: Limits) -> Result<Selection, Fro
         .collect();
     Ok(Selection {
         selected: selected.into_iter().collect(),
+        execution_order,
         blocked: blocked.into_iter().collect(),
         deferred,
         spent,
@@ -184,6 +189,7 @@ mod tests {
         ];
         let result = select(&input, limits()).expect("valid");
         assert_eq!(result.selected, vec!["child", "root"]);
+        assert_eq!(result.execution_order, vec!["root", "child"]);
         assert_eq!(result.blocked, vec!["denied", "descendant"]);
         assert_eq!(result.spent, 2);
     }
@@ -222,6 +228,7 @@ mod tests {
         l.max_selected = 2;
         let result = select(&input, l).expect("valid");
         assert_eq!(result.selected, vec!["a", "c"]);
+        assert_eq!(result.execution_order, vec!["a", "c"]);
         assert_eq!(result.deferred, vec!["b"]);
         l.max_total_cost = 0;
         assert!(select(&input, l).expect("valid").selected.is_empty());
