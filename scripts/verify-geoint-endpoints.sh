@@ -109,4 +109,11 @@ while IFS=$'\t' read -r id protocol url probe kind host ips; do
 done <"$tmp/probes.tsv"
 
 printf 'ENDPOINTS_CHECKED=%d FAILED_ENDPOINTS=%d\n' "$total" "$failed" >&2
-(( total > 0 && failed == 0 ))
+(( total > 0 )) || { echo "FAIL: no endpoints checked" >&2; exit 2; }
+if (( failed > 0 )); then
+  if [[ "${HUNTSMAN_GEOINT_REPORT_ONLY:-0}" == 1 ]]; then
+    echo "WARN: public endpoint failures recorded; strict mode remains the default" >&2
+    exit 0
+  fi
+  exit 1
+fi
