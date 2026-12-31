@@ -54,6 +54,9 @@ class CompletionReceiptTests(unittest.TestCase):
 
     def check(self, text, expected):
         self.results.write_text(text + "\n")
+        self.validate(expected)
+
+    def validate(self, expected):
         result = subprocess.run([sys.executable, "-B", str(self.validator)],
                                 capture_output=True, text=True, check=False)
         self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
@@ -172,6 +175,40 @@ class CompletionReceiptTests(unittest.TestCase):
     def test_explicit_empty_optional_evidence_sha(self):
         self.feature(evidence_sha="")
         self.row(0)
+
+    def test_completion_file_outside_checkout(self):
+        self.results.write_text(json.dumps(BASE) + "\n")
+        with tempfile.TemporaryDirectory() as outside:
+            for source in sorted(self.ledger.iterdir()):
+                with self.subTest(filename=source.name):
+                    target = pathlib.Path(outside) / source.name
+                    source.rename(target)
+                    try:
+                        source.symlink_to(target)
+                        self.validate(1)
+                    finally:
+                        source.unlink()
+                        target.rename(source)
+
+    def test_completion_directory_outside_checkout(self):
+        self.results.write_text(json.dumps(BASE) + "\n")
+        with tempfile.TemporaryDirectory() as outside:
+            target = pathlib.Path(outside) / "completion"
+            self.ledger.rename(target)
+            try:
+                self.ledger.symlink_to(target, target_is_directory=True)
+                self.validate(1)
+            finally:
+                self.ledger.unlink()
+                target.rename(self.ledger)
+
+    def test_completion_file_inside_checkout(self):
+        self.results.write_text(json.dumps(BASE) + "\n")
+        source = self.ledger / "PROJECT-STATUS.md"
+        target = pathlib.Path(self.temp.name) / "internal-status.md"
+        source.rename(target)
+        source.symlink_to(target)
+        self.validate(0)
 
     def test_valid_internal_reference(self):
         root = pathlib.Path(self.temp.name)
