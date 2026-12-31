@@ -28,6 +28,31 @@ impl ProxyPolicy {
         if !trimmed.starts_with(expected_prefix) {
             return Err("proxy endpoint scheme does not match mode");
         }
+        let url = url::Url::parse(trimmed).map_err(|_| "invalid proxy endpoint URL")?;
+        // URL normalisation may discard an explicit default port (for example :80).
+        // Inspect the original authority so explicitness survives normalisation.
+        let authority = trimmed[expected_prefix.len()..]
+            .split(['/', '?', '#'])
+            .next()
+            .unwrap_or("");
+        let explicit_port = authority
+            .rsplit_once(':')
+            .and_then(|(_, port)| port.parse::<u16>().ok())
+            .filter(|port| *port != 0);
+        if url.host().is_none()
+            || explicit_port.is_none()
+            || url.port_or_known_default() != explicit_port
+        {
+            return Err("proxy endpoint requires a host and explicit port");
+        }
+        if !url.username().is_empty()
+            || url.password().is_some()
+            || !matches!(url.path(), "" | "/")
+            || url.query().is_some()
+            || url.fragment().is_some()
+        {
+            return Err("proxy endpoint must not contain credentials, path, query or fragment");
+        }
         Ok(Self {
             mode,
             endpoint: trimmed.to_string(),
@@ -78,6 +103,29 @@ mod tests {
         }
         assert!(ProxyPolicy::validated(ProxyMode::Socks5h, "http://127.0.0.1:8080").is_err());
         assert!(ProxyPolicy::validated(ProxyMode::HttpConnect, " ").is_err());
+        for endpoint in [
+            "http://",
+            "http://localhost",
+            "http://localhost:0",
+            "http://user:password@localhost:8080",
+            "http://localhost:8080/path",
+            "http://localhost:8080/?token=synthetic",
+            "http://localhost:8080/#fragment",
+            "http://localhost:8080@evil.invalid:9000",
+            "http://localhost:8080:bad",
+        ] {
+            assert!(
+                ProxyPolicy::validated(ProxyMode::HttpConnect, endpoint).is_err(),
+                "accepted invalid proxy endpoint: {endpoint}"
+            );
+        }
+        // The URL parser may normalise :80 away, but it was explicitly supplied.
+        assert!(ProxyPolicy::validated(ProxyMode::HttpConnect, "http://localhost:80").is_ok());
+        assert!(ProxyPolicy::validated(ProxyMode::HttpConnect, "http://localhost").is_err());
+        assert!(ProxyPolicy::validated(ProxyMode::HttpConnect, "http://[::1]:80").is_ok());
+        assert!(ProxyPolicy::validated(ProxyMode::HttpConnect, "http://[::1]").is_err());
+        assert!(ProxyPolicy::validated(ProxyMode::HttpConnect, "http://[::1]:8080").is_ok());
+        assert!(ProxyPolicy::validated(ProxyMode::Socks5h, "socks5h://localhost:9050").is_ok());
     }
 
     #[test]
