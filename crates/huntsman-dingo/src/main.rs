@@ -499,7 +499,8 @@ fn handle(mut s: TcpStream, port: u16) -> std::io::Result<()> {
             let pid = std::process::id().to_string();
             send(&mut s, "200 OK", "text/plain; charset=utf-8", &pid)
         }
-        line if (line == "GET /api/incidents HTTP/1.1" || line.starts_with("GET /api/incidents?"))
+        line if (line == "GET /api/incidents HTTP/1.1"
+            || line.starts_with("GET /api/incidents?"))
             && case_request_allowed(&req, port) =>
         {
             let case = if line == "GET /api/incidents HTTP/1.1" {

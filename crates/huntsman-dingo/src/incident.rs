@@ -1583,7 +1583,11 @@ mod tests {
             .collect::<rusqlite::Result<_>>()?;
         assert!(names.iter().any(|name| name == "hd_incident_v1_history"));
         assert!(names.iter().any(|name| name == "hd_incident_v1_recent"));
-        assert!(names.iter().any(|name| name == "hd_incident_v1_case_recent"));
+        assert!(
+            names
+                .iter()
+                .any(|name| name == "hd_incident_v1_case_recent")
+        );
         Ok(())
     }
 
