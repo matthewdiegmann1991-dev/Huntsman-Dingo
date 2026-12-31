@@ -141,6 +141,13 @@
       <section id="overview">
         <h1>Investigation workspace</h1>
         <p class="intro">Local-first workspace · Designed for Android Termux · No root required</p>
+        <label>Dashboard refresh
+          <select id="refresh-rate">
+            <option value="60">Every minute</option>
+            <option value="300">Every 5 minutes</option>
+            <option value="0">Manual only</option>
+          </select>
+        </label>
         <div class="cards">
           <div class="card">
             <div class="k">Core engine</div>
@@ -812,10 +819,30 @@
 
     // Single-flight polling avoids overlapping SQLite reads and unnecessary CPU wakeups
     // on battery-powered, rootless Android devices.
+    const refreshRate = document.getElementById('refresh-rate');
+    try {
+      const saved = localStorage.getItem('huntsman.refreshSeconds');
+      if (['0','60','300'].includes(saved)) refreshRate.value = saved;
+    } catch { /* Storage may be disabled in a private tab. */ }
+    let pageSuspended = false;
+    let refreshTimer = null;
+    function scheduleRefresh() {
+      clearTimeout(refreshTimer);
+      refreshTimer = null;
+      const interval = Number(refreshRate.value) * 1000;
+      if (pageSuspended || !interval || dashboardRefresh || document.visibilityState !== 'visible') return;
+      const elapsed = Math.max(0, Date.now() - lastDashboardRefresh);
+      refreshTimer = setTimeout(() => {
+        refreshTimer = null;
+        if (document.visibilityState === 'visible' && refreshRate.value !== '0') refreshDashboard();
+      }, Math.max(0, interval - elapsed));
+    }
     let dashboardRefresh = null;
     let lastDashboardRefresh = 0;
     function refreshDashboard() {
       if (dashboardRefresh) return dashboardRefresh;
+      clearTimeout(refreshTimer);
+      refreshTimer = null;
       // Promise.resolve().then() converts synchronous setup errors into a
       // settled refresh, so one broken widget cannot suppress the others.
       dashboardRefresh = Promise.allSettled([
@@ -824,24 +851,38 @@
         Promise.resolve().then(refreshInvestigations)
       ]).then(() => {
         lastDashboardRefresh = Date.now();
-      }).finally(() => { dashboardRefresh = null; });
+      }).finally(() => {
+        dashboardRefresh = null;
+        scheduleRefresh();
+      });
       return dashboardRefresh;
     }
 
     refresh.addEventListener('click', refreshDashboard);
-    refreshDashboard();
-    // Refresh immediately when returning to a stale tab; avoid polling hidden tabs.
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible' &&
-          Date.now() - lastDashboardRefresh >= 15000) refreshDashboard();
+    refreshRate.onchange = () => {
+      try { localStorage.setItem('huntsman.refreshSeconds', refreshRate.value); } catch {}
+      scheduleRefresh();
+    };
+    function resumeDashboard() {
+      if (pageSuspended) return;
+      if (document.visibilityState === 'visible' && (!lastDashboardRefresh ||
+          (refreshRate.value === '60' && Date.now() - lastDashboardRefresh >= 15000))) {
+        refreshDashboard();
+      } else {
+        scheduleRefresh();
+      }
+    }
+    document.addEventListener('visibilitychange', resumeDashboard);
+    window.addEventListener('pageshow', () => { pageSuspended = false; resumeDashboard(); });
+    window.addEventListener('pagehide', () => {
+      pageSuspended = true;
+      clearTimeout(refreshTimer);
+      refreshTimer = null;
     });
     window.addEventListener('online', () => {
-      if (document.visibilityState === 'visible') refreshDashboard();
+      if (!pageSuspended && document.visibilityState === 'visible' && refreshRate.value === '60') refreshDashboard();
     });
-    window.setInterval(() => {
-      if (document.visibilityState === 'visible' &&
-          Date.now() - lastDashboardRefresh >= 60000) refreshDashboard();
-    }, 60000);
+    resumeDashboard();
   </script>
 </body>
 </html>

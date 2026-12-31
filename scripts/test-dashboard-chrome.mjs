@@ -181,6 +181,24 @@ async function test() {
     }
   })()`), true);
 
+  assert.equal(await js(`(async () => {
+    await refreshDashboard();
+    const rate = el('refresh-rate');
+    const change = value => { rate.value=value; rate.dispatchEvent(new Event('change')); };
+    change('0');
+    await refreshDashboard();
+    if (refreshTimer !== null || localStorage.getItem('huntsman.refreshSeconds') !== '0') return false;
+    change('300');
+    if (refreshTimer === null) return false;
+    const finishing = refreshDashboard();
+    window.dispatchEvent(new Event('pagehide'));
+    await finishing;
+    if (refreshTimer !== null) return false;
+    window.dispatchEvent(new Event('pageshow'));
+    if (refreshTimer === null) return false;
+    change('60');
+    return refreshTimer !== null;
+  })()`), true);
   // A synchronous widget failure must not prevent other refresh tasks.
   assert.equal(await js(`(async () => {
     const original = refreshTools;
