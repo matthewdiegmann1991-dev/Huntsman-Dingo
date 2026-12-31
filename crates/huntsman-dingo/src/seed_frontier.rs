@@ -101,17 +101,15 @@ pub fn select(candidates: &[Candidate], limits: Limits) -> Result<Selection, Fro
         ready.sort_by(|a, b| {
             let a_new = !used_sources.contains(&a.source);
             let b_new = !used_sources.contains(&b.source);
-            b_new
-                .cmp(&a_new)
-                .then_with(|| {
-                    let left = u128::from(a.expected_gain)
-                        * u128::from(a.verification)
-                        * u128::from(b.cost);
-                    let right = u128::from(b.expected_gain)
-                        * u128::from(b.verification)
-                        * u128::from(a.cost);
-                    right.cmp(&left)
-                })
+            let left = u128::from(a.expected_gain)
+                * u128::from(a.verification)
+                * u128::from(b.cost);
+            let right = u128::from(b.expected_gain)
+                * u128::from(b.verification)
+                * u128::from(a.cost);
+            right
+                .cmp(&left)
+                .then_with(|| b_new.cmp(&a_new))
                 .then_with(|| a.key.cmp(&b.key))
         });
         let next = ready[0];
@@ -294,6 +292,21 @@ mod tests {
                     .iter()
                     .position(|key| key == "child")
         );
+    }
+
+    #[test]
+    fn verified_information_gain_outranks_source_novelty() {
+        let mut high = c("high", None, 0, "same", true);
+        high.expected_gain = 100;
+        let mut low = c("low", None, 0, "other", true);
+        low.expected_gain = 1;
+        let mut mid = c("mid", None, 0, "same", true);
+        mid.expected_gain = 90;
+        let mut l = limits();
+        l.max_selected = 2;
+        let result = select(&[high, low, mid], l).expect("valid");
+        assert_eq!(result.execution_order, vec!["high", "mid"]);
+        assert_eq!(result.deferred, vec!["low"]);
     }
 
     #[test]
