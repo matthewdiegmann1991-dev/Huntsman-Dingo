@@ -98,6 +98,15 @@ class GeoIntEndpointPolicyTests(unittest.TestCase):
         self.assertIn('HUNTSMAN_GEOINT_REPORT_ONLY:-0', script)
         self.assertIn('(( total > 0 ))', script)
 
+    def test_rejects_non_object_registry_roots(self):
+        for root in (None, [], "invalid", 1, True):
+            with self.subTest(root=root):
+                with tempfile.TemporaryDirectory() as directory:
+                    path = Path(directory) / "invalid.json"
+                    path.write_text(json.dumps(root), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "root must be an object"):
+                        target.validate_registry(path, resolver=lambda _: ("1.1.1.1",))
+
     def test_rejects_boolean_resource_limits(self):
         registry = (
             Path(__file__).resolve().parents[1]
