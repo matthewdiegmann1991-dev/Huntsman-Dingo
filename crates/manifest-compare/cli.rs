@@ -84,7 +84,8 @@ mod tests {
         let mut out = Vec::new();
         run(std::iter::empty(), input, &mut out)?;
         let actual: serde_json::Value = serde_json::from_slice(&out)?;
-        let expected: serde_json::Value = serde_json::from_str(include_str!("fixtures/expected.json"))?;
+        let expected: serde_json::Value =
+            serde_json::from_str(include_str!("fixtures/expected.json"))?;
         assert_eq!(actual, expected);
 
         out.clear();
@@ -116,8 +117,12 @@ mod tests {
         }
         for flags in [vec![], vec!["--html"], vec!["--help"]] {
             let args = flags.into_iter().map(OsString::from);
-            let err = run(args, include_bytes!("fixtures/case.json").as_slice(), FailFlush)
-                .expect_err("output flush failure must propagate");
+            let err = run(
+                args,
+                include_bytes!("fixtures/case.json").as_slice(),
+                FailFlush,
+            )
+            .expect_err("output flush failure must propagate");
             assert_eq!(err.to_string(), "fixture flush failure");
         }
     }
