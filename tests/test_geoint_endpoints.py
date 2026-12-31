@@ -87,6 +87,17 @@ class GeoIntEndpointPolicyTests(unittest.TestCase):
         self.assertIn("--max-filesize 1048576", script)
         self.assertIn("--write-out '%{http_code}\\t%{time_total}\\n' \"$probe\"", script)
 
+    def test_probe_report_stdout_is_machine_readable(self):
+        script = (
+            Path(__file__).resolve().parents[1]
+            / "scripts"
+            / "verify-geoint-endpoints.sh"
+        ).read_text(encoding="utf-8")
+        self.assertIn('python3 "$PREFLIGHT" "$CONFIG" "$tmp/probes.tsv" >&2', script)
+        self.assertIn("printf 'id\\tprotocol\\tstatus\\thttp\\tseconds\\turl\\n'", script)
+        self.assertIn('HUNTSMAN_GEOINT_REPORT_ONLY:-0', script)
+        self.assertIn('(( total > 0 ))', script)
+
     def test_policy_rejects_private_targets(self):
         registry = (
             Path(__file__).resolve().parents[1]
