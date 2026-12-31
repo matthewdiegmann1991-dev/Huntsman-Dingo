@@ -301,7 +301,7 @@
     async function refreshTools() {
       const revision = ++toolsRevision;
       try {
-        const response = await fetch('/api/tools', { cache: 'no-store' });
+        const response = await fetch('/api/tools', { cache: 'no-store', signal: AbortSignal.timeout(8000) });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const data = await response.json();
         if (revision !== toolsRevision) return;
@@ -445,7 +445,7 @@
       connection.dataset.state = 'checking';
       connection.textContent = 'Checking local API…';
       try {
-        const response = await fetch('/api/status', { cache: 'no-store' });
+        const response = await fetch('/api/status', { cache: 'no-store', signal: AbortSignal.timeout(8000) });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const data = await response.json();
         engine.textContent = data.status === 'ready' ? 'Ready' : String(data.status || 'Unknown');
@@ -525,7 +525,7 @@
       const status = document.getElementById('case-status');
       const list = document.getElementById('case-list');
       try {
-        const response = await fetch('/api/investigations', { cache: 'no-store' });
+        const response = await fetch('/api/investigations', { cache: 'no-store', signal: AbortSignal.timeout(8000) });
         const data = await response.json();
         if (revision !== caseRevision) return;
         if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
