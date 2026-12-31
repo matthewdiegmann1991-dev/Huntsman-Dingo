@@ -192,7 +192,7 @@ fn preserve_reader(input: &Path, vault: &Path, reader: impl Read, length: u64, h
         .filter(|s| !s.is_empty() && s.len() <= 12 && s.bytes().all(|b| b.is_ascii_alphanumeric())).unwrap_or("bin");
     let target = vault.join(format!("{hash}.{ext}"));
     let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
+    options.read(true).write(true).create_new(true);
     #[cfg(unix)]
     options.mode(0o600);
     // Stage new evidence under a private name. Never expose unverified bytes at
