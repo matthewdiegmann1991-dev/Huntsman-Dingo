@@ -101,12 +101,10 @@ pub fn select(candidates: &[Candidate], limits: Limits) -> Result<Selection, Fro
         ready.sort_by(|a, b| {
             let a_new = !used_sources.contains(&a.source);
             let b_new = !used_sources.contains(&b.source);
-            let left = u128::from(a.expected_gain)
-                * u128::from(a.verification)
-                * u128::from(b.cost);
-            let right = u128::from(b.expected_gain)
-                * u128::from(b.verification)
-                * u128::from(a.cost);
+            let left =
+                u128::from(a.expected_gain) * u128::from(a.verification) * u128::from(b.cost);
+            let right =
+                u128::from(b.expected_gain) * u128::from(b.verification) * u128::from(a.cost);
             right
                 .cmp(&left)
                 .then_with(|| b_new.cmp(&a_new))
