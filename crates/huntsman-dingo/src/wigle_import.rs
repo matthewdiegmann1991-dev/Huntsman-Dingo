@@ -1019,6 +1019,28 @@ mod tests{
         Ok(())
     }
 
+    #[test]
+    fn vault_publish_is_idempotent_and_preserves_existing_object() -> Result<()> {
+        let root = std::env::temp_dir().join(format!(
+            "wigle-vault-idempotent-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let vault = root.join("vault");
+        let bytes = b"synthetic original";
+        let hash = sha256(bytes);
+        let input = Path::new("fixture.csv");
+        let first = preserve_reader(input, &vault, &bytes[..], bytes.len() as u64, &hash)?;
+        let original = fs::read(&first)?;
+        let second = preserve_reader(input, &vault, &bytes[..], bytes.len() as u64, &hash)?;
+        assert_eq!(first, second);
+        assert_eq!(fs::read(&second)?, original);
+        assert_eq!(fs::read_dir(&vault)?.count(), 1, "staging objects must be removed");
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
     #[cfg(unix)]
     #[test]
     fn linked_sources_are_rejected_before_vault_or_db_creation() -> Result<()> {
