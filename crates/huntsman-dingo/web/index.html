@@ -243,11 +243,12 @@
           <button type="button" id="page-submit">Import into case</button>
           <p id="page-result" role="status"></p>
         </details>
-        <p>Latest 50 imports across all cases. Source flags are unconfirmed.</p>
+        <p>Latest 50 imports in scope. Source flags are unconfirmed. Category filters apply to the display only.</p>
+        <label>Investigation ID <input id="incident-case" inputmode="numeric" placeholder="Blank for all cases"></label>
         <label>Data category <input id="incident-category" type="search"></label>
         <button id="incident-load" type="button">Load and filter</button>
         <ul id="incident-list"></ul>
-        <a href="/api/incidents" download="incidents.json">Export latest 50 across all cases as JSON</a>
+        <a id="incident-export" href="/api/incidents" download="incidents.json">Export latest 50 across all cases as JSON</a>
       </section>
     </main>
   </div>
@@ -688,17 +689,47 @@
       }
     };
 
+    const incidentCase = document.getElementById('incident-case');
+    const incidentExport = document.getElementById('incident-export');
+    const incidentList = document.getElementById('incident-list');
+    let incidentRequest;
+    function resetIncidents() {
+      incidentRequest?.abort();
+      incidentRequest = null;
+      incidentList.replaceChildren();
+      const id = incidentCase.value.trim();
+      if (id && !/^[1-9][0-9]*$/.test(id)) {
+        incidentExport.removeAttribute('href');
+        incidentExport.textContent = 'Enter a positive investigation ID';
+        return null;
+      }
+      const path = '/api/incidents' + (id ? '?case_id=' + id : '');
+      incidentExport.href = path;
+      incidentExport.download = id ? 'incidents-case-' + id + '.json' : 'incidents.json';
+      incidentExport.textContent = 'Export latest 50 ' + (id ? 'for case ' + id : 'across all cases') + ' as JSON';
+      return path;
+    }
+    incidentCase.oninput = resetIncidents;
     document.getElementById('incident-load').onclick = async () => {
-      const out = document.getElementById('incident-list');
+      const path = resetIncidents();
+      if (!path) return;
+      const id = incidentCase.value.trim();
+      const out = incidentList;
+      const controller = new AbortController();
+      incidentRequest = controller;
+      const timer = setTimeout(() => controller.abort(), 8000);
       out.textContent = 'Loading…';
       try {
-        const response = await fetch('/api/incidents');
+        const response = await fetch(path, {cache:'no-store', signal:controller.signal});
         if (!response.ok) throw Error();
         const rows = await response.json();
+        if (controller.signal.aborted) throw Error();
+        if (!Array.isArray(rows) || rows.length > 50 ||
+            (id && rows.some(row => String(row.investigation) !== id))) throw Error();
         const filter = document.getElementById('incident-category').value.trim().toLowerCase();
         out.replaceChildren();
-        for (const {investigation, provider, acquired, record, relationships, assessment: finding} of rows) {
-          if (!record.categories.some(c => c.toLowerCase().includes(filter))) continue;
+        for (const {investigation, provider, acquired, record, relationships, assessment: finding, sources} of rows) {
+          if (filter && !record.categories.some(c => c.toLowerCase().includes(filter))) continue;
           const li = document.createElement('li');
           const source = record.source_event;
           const details = source ? [source.vendor, source.product] : [];
@@ -726,11 +757,27 @@
             ...(record.event?.syslog ? ['Syslog ' + record.event.syslog.timestamp, 'Priority ' + record.event.syslog.priority] : []),
             ...(record.version ? ['Modified ' + record.version.modified, 'Source confidence ' + (record.version.confidence ?? 'unknown')] : []),
             ...details, ...assessment, record.parser, record.ignored_fields + ' omitted fields'].join(' · ');
+          if (sources?.length) {
+            const receipts = document.createElement('details');
+            const summary = document.createElement('summary');
+            summary.textContent = 'Source receipts shown: ' + sources.length;
+            receipts.append(summary);
+            for (const receipt of sources) {
+              const entry = document.createElement('p');
+              entry.style.overflowWrap = 'anywhere';
+              entry.textContent = receipt.parser_schema + ' · ' + receipt.bytes + ' bytes · SHA-256 ' + receipt.sha256;
+              receipts.append(entry);
+            }
+            li.append(receipts);
+          }
           out.append(li);
         }
         if (!out.children.length) out.textContent = 'No matching observations';
       } catch {
-        out.textContent = 'Incident store unavailable. Import a report first.';
+        if (incidentRequest === controller && incidentCase.value.trim() === id)
+          out.textContent = 'Incident data unavailable. Check the case and retry.';
+      } finally {
+        clearTimeout(timer);
       }
     };
 
@@ -753,6 +800,7 @@
         out.textContent = 'Saved ' + r.inserted + ', duplicates ' + r.duplicates +
           ', rejected ' + r.rejected + ', omitted fields ' + r.ignored_fields +
           (r.more ? '. More pages available.' : '');
+        incidentCase.value = id;
         document.getElementById('incident-load').click();
         if (document.getElementById('graph-case').value === id) await refreshGraph();
       } catch {

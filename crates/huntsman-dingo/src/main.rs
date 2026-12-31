@@ -421,6 +421,14 @@ fn import_requires_same_origin_and_bounded_length() {
     }
 }
 
+fn query_case(line: &str, prefix: &str) -> Option<i64> {
+    let value = line.strip_prefix(prefix)?.strip_suffix(" HTTP/1.1")?;
+    if !value.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    value.parse::<i64>().ok().filter(|id| *id > 0)
+}
+
 fn handle(mut s: TcpStream, port: u16) -> std::io::Result<()> {
     let _metrics_guard = metrics::Guard::begin();
     let timeout = Duration::from_secs(3);
@@ -491,8 +499,18 @@ fn handle(mut s: TcpStream, port: u16) -> std::io::Result<()> {
             let pid = std::process::id().to_string();
             send(&mut s, "200 OK", "text/plain; charset=utf-8", &pid)
         }
-        "GET /api/incidents HTTP/1.1" if case_request_allowed(&req, port) => {
-            match incident::recent() {
+        line if (line == "GET /api/incidents HTTP/1.1" || line.starts_with("GET /api/incidents?"))
+            && case_request_allowed(&req, port) =>
+        {
+            let case = if line == "GET /api/incidents HTTP/1.1" {
+                None
+            } else {
+                let Some(id) = query_case(line, "GET /api/incidents?case_id=") else {
+                    return send(&mut s, "400 Bad Request", "text/plain", "Invalid case");
+                };
+                Some(id)
+            };
+            match incident::recent(case) {
                 Ok(body) => send(&mut s, "200 OK", "application/json", &body),
                 Err(_) => send(
                     &mut s,
@@ -505,12 +523,7 @@ fn handle(mut s: TcpStream, port: u16) -> std::io::Result<()> {
         line if line.starts_with("GET /api/organisation-audits?")
             && case_request_allowed(&req, port) =>
         {
-            let case = line
-                .strip_prefix("GET /api/organisation-audits?case_id=")
-                .and_then(|v| v.strip_suffix(" HTTP/1.1"))
-                .filter(|v| v.bytes().all(|b| b.is_ascii_digit()))
-                .and_then(|v| v.parse::<i64>().ok())
-                .filter(|id| *id > 0);
+            let case = query_case(line, "GET /api/organisation-audits?case_id=");
             let Some(id) = case else {
                 return send(&mut s, "400 Bad Request", "text/plain", "Invalid case");
             };
