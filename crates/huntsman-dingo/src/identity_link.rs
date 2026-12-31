@@ -36,6 +36,8 @@ pub fn assess_identity_link(
         || right.trim().is_empty()
         || left.len() > MAX_IDENTIFIER_BYTES
         || right.len() > MAX_IDENTIFIER_BYTES
+        || left.chars().any(char::is_control)
+        || right.chars().any(char::is_control)
         || evidence.len() > MAX_LINK_EVIDENCE
     {
         return Err("invalid identity link input");
@@ -48,7 +50,10 @@ pub fn assess_identity_link(
     let mut excluded = false;
     for item in evidence {
         let origin = item.origin.trim();
-        if origin.is_empty() || item.origin.len() > MAX_IDENTIFIER_BYTES {
+        if origin.is_empty()
+            || item.origin.len() > MAX_IDENTIFIER_BYTES
+            || item.origin.chars().any(char::is_control)
+        {
             return Err("invalid evidence origin");
         }
         // A source cannot assert a direct match or exclusion while denying direct evidence.
@@ -184,6 +189,13 @@ mod tests {
             assess_identity_link("a", "b", &[evidence("name-only", false, false, true)]),
             Err("inconsistent evidence flags")
         );
+    }
+
+    #[test]
+    fn control_characters_cannot_poison_identity_or_provenance() {
+        assert_eq!(assess_identity_link("a\\n", "b", &[]), Err("invalid identity link input"));
+        assert_eq!(assess_identity_link("a", "b", &[evidence("court\\nmirror", true, true, false)]), Err("invalid evidence origin"));
+        assert_eq!(assess_identity_link("a", "b", &[evidence("court\\t", true, true, false)]), Err("invalid evidence origin"));
     }
 
     #[test]
