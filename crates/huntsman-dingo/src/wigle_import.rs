@@ -947,6 +947,39 @@ fn import_path(input:&Path,vault:&Path,db_path:&Path)->Result<Value>{
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn stream_hash_rejects_truncated_and_extended_evidence() -> Result<()> {
+        let evidence = b"synthetic evidence";
+        let expected = sha256(evidence);
+        assert_eq!(stream_hash(&evidence[..], evidence.len() as u64)?, expected);
+        assert!(stream_hash(&evidence[..], evidence.len() as u64 + 1).is_err());
+        assert!(stream_hash(&evidence[..], evidence.len() as u64 - 1).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn vault_rejects_hash_mismatch_without_database_creation() -> Result<()> {
+        let root = std::env::temp_dir().join(format!(
+            "wigle-vault-mismatch-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let vault = root.join("vault");
+        let original = b"synthetic original";
+        let modified = b"synthetic modified";
+        let expected = sha256(original);
+        assert!(preserve_reader(
+            Path::new("fixture.csv"),
+            &vault,
+            &modified[..],
+            modified.len() as u64,
+            &expected
+        ).is_err());
+        fs::remove_dir_all(&root)?;
+        Ok(())
+    }
+
     #[cfg(unix)]
     #[test]
     fn linked_sources_are_rejected_before_vault_or_db_creation() -> Result<()> {
