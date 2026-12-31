@@ -958,7 +958,7 @@ mod tests{
     }
 
     #[test]
-    fn vault_rejects_hash_mismatch_without_database_creation() -> Result<()> {
+    fn vault_rejects_hash_mismatch_and_exposes_uncommitted_object() -> Result<()> {
         let root = std::env::temp_dir().join(format!(
             "wigle-vault-mismatch-{}-{:?}",
             std::process::id(),
@@ -976,6 +976,9 @@ mod tests{
             modified.len() as u64,
             &expected
         ).is_err());
+        let orphan = vault.join(format!("{expected}.csv"));
+        assert!(orphan.exists(), "failed acquisition currently leaves an uncommitted vault object");
+        assert_eq!(fs::read(&orphan)?, modified);
         fs::remove_dir_all(&root)?;
         Ok(())
     }
