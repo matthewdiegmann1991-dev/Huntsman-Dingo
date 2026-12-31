@@ -274,6 +274,21 @@ mod tests {
     }
 
     #[test]
+    fn selection_is_invariant_under_candidate_input_permutation() {
+        let input = [
+            c("root", None, 0, "one", true),
+            c("child", Some("root"), 1, "two", true),
+            c("other", None, 0, "three", true),
+        ];
+        let forward = select(&input, limits()).expect("valid");
+        let reverse = select(&[input[2].clone(), input[1].clone(), input[0].clone()], limits())
+            .expect("valid");
+        assert_eq!(forward, reverse);
+        assert!(forward.execution_order.iter().position(|key| key == "root")
+            < forward.execution_order.iter().position(|key| key == "child"));
+    }
+
+    #[test]
     fn depth_and_capacity_are_enforced() {
         let input = [
             c("root", None, 0, "a", true),
