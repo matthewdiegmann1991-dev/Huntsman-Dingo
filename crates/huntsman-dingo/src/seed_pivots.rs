@@ -1,10 +1,15 @@
 //! Bounded, offline query planning from normalised investigation seeds.
 //! Produces search suggestions, not verified facts or authorised network requests.
-use std::collections::BTreeSet;
 use crate::seed_normalize::{Seed, SeedKind};
+use std::collections::BTreeSet;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub enum PivotKind { Exact, Context, Host, Digest }
+pub enum PivotKind {
+    Exact,
+    Context,
+    Host,
+    Digest,
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Pivot {
@@ -14,20 +19,32 @@ pub struct Pivot {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub enum PivotError { TooManySeeds, InvalidLimit }
+pub enum PivotError {
+    TooManySeeds,
+    InvalidLimit,
+}
 
 /// Generates deterministic, non-speculative pivots.
 /// Input must already be validated with seed_normalize::normalize.
 /// No relationship, alias, or identity is inferred from text.
-pub fn plan(seeds: &[Seed], max_seeds: usize, max_pivots: usize, max_query_bytes: usize)
-    -> Result<Vec<Pivot>, PivotError>
-{
-    if seeds.len() > max_seeds { return Err(PivotError::TooManySeeds); }
-    if max_query_bytes == 0 { return Err(PivotError::InvalidLimit); }
+pub fn plan(
+    seeds: &[Seed],
+    max_seeds: usize,
+    max_pivots: usize,
+    max_query_bytes: usize,
+) -> Result<Vec<Pivot>, PivotError> {
+    if seeds.len() > max_seeds {
+        return Err(PivotError::TooManySeeds);
+    }
+    if max_query_bytes == 0 {
+        return Err(PivotError::InvalidLimit);
+    }
     let mut seen = BTreeSet::new();
     let mut pivots = Vec::new();
     for (index, seed) in seeds.iter().enumerate() {
-        if pivots.len() >= max_pivots { break; }
+        if pivots.len() >= max_pivots {
+            break;
+        }
         let proposals: Vec<(PivotKind, String)> = match seed.kind {
             SeedKind::Text => {
                 let exact = seed.value.replace('"', " ");
@@ -39,21 +56,34 @@ pub fn plan(seeds: &[Seed], max_seeds: usize, max_pivots: usize, max_query_bytes
             }
             SeedKind::Domain => vec![
                 (PivotKind::Host, format!("site:{}", seed.value)),
-                (PivotKind::Context, format!("\"{}\" documentation", seed.value)),
+                (
+                    PivotKind::Context,
+                    format!("\"{}\" documentation", seed.value),
+                ),
             ],
             SeedKind::Url => {
                 // Query only the host; paths and query strings can contain secrets.
-                let Ok(url) = url::Url::parse(&seed.value) else { continue };
+                let Ok(url) = url::Url::parse(&seed.value) else {
+                    continue;
+                };
                 let Some(host) = url.host_str() else { continue };
                 vec![(PivotKind::Host, format!("site:{}", host))]
             }
             SeedKind::Sha256 => vec![(PivotKind::Digest, format!("\"{}\"", seed.value))],
         };
         for (kind, query) in proposals {
-            if pivots.len() >= max_pivots { break; }
-            if query.len() > max_query_bytes || query.is_empty() { continue; }
+            if pivots.len() >= max_pivots {
+                break;
+            }
+            if query.len() > max_query_bytes || query.is_empty() {
+                continue;
+            }
             if seen.insert(query.clone()) {
-                pivots.push(Pivot { seed_index: index, kind, query });
+                pivots.push(Pivot {
+                    seed_index: index,
+                    kind,
+                    query,
+                });
             }
         }
     }
@@ -63,9 +93,12 @@ pub fn plan(seeds: &[Seed], max_seeds: usize, max_pivots: usize, max_query_bytes
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::seed_normalize::{normalize, SeedKind};
+    use crate::seed_normalize::{SeedKind, normalize};
     fn seed(kind: SeedKind, value: &str) -> Seed {
-        Seed { kind, value: value.into() }
+        Seed {
+            kind,
+            value: value.into(),
+        }
     }
     #[test]
     fn text_queries_are_deterministic_and_bounded() {
@@ -78,13 +111,19 @@ mod tests {
     }
     #[test]
     fn duplicate_seeds_do_not_multiply_pivots() {
-        let input = [seed(SeedKind::Domain, "example.org"), seed(SeedKind::Domain, "example.org")];
+        let input = [
+            seed(SeedKind::Domain, "example.org"),
+            seed(SeedKind::Domain, "example.org"),
+        ];
         let result = plan(&input, 2, 20, 200).expect("valid");
         assert_eq!(result.len(), 2);
     }
     #[test]
     fn url_query_parameters_never_enter_pivots() {
-        let input = [seed(SeedKind::Url, "https://example.org/path?token=secret#part")];
+        let input = [seed(
+            SeedKind::Url,
+            "https://example.org/path?token=secret#part",
+        )];
         let result = plan(&input, 1, 5, 200).expect("valid");
         assert_eq!(result.len(), 1);
         assert!(!result[0].query.contains("secret"));
@@ -93,7 +132,10 @@ mod tests {
     }
     #[test]
     fn resource_limits_are_enforced() {
-        let input = [seed(SeedKind::Text, "first"), seed(SeedKind::Text, "second")];
+        let input = [
+            seed(SeedKind::Text, "first"),
+            seed(SeedKind::Text, "second"),
+        ];
         assert_eq!(plan(&input, 1, 10, 100), Err(PivotError::TooManySeeds));
         assert_eq!(plan(&input, 2, 10, 0), Err(PivotError::InvalidLimit));
         assert!(plan(&input, 2, 0, 100).expect("valid").is_empty());
