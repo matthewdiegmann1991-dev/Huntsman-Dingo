@@ -99,11 +99,11 @@ def validate_registry(path: Path, resolver=None):
     timeout = config.get("default_timeout_seconds")
     connect_timeout = config.get("connect_timeout_seconds")
     concurrency = config.get("max_concurrent_probes")
-    if not isinstance(timeout, int) or not 1 <= timeout <= 60:
+    if type(timeout) is not int or not 1 <= timeout <= 60:
         raise ValueError("default timeout must be between 1 and 60 seconds")
-    if not isinstance(connect_timeout, int) or not 1 <= connect_timeout <= 15:
+    if type(connect_timeout) is not int or not 1 <= connect_timeout <= 15:
         raise ValueError("connect timeout must be between 1 and 15 seconds")
-    if not isinstance(concurrency, int) or not 1 <= concurrency <= 8:
+    if type(concurrency) is not int or not 1 <= concurrency <= 8:
         raise ValueError("max concurrency must be between 1 and 8")
 
     endpoints = config.get("endpoints")
