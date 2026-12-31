@@ -8,3 +8,4 @@ pub mod evidence_corroboration;
 pub mod evidence_traversal;
 pub mod investigation_dag;
 pub mod retrieval_status;
+pub mod identity_link;
