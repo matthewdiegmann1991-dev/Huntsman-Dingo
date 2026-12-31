@@ -8,7 +8,7 @@ use std::{
     error::Error,
     ffi::OsString,
     fs::{self, File, OpenOptions},
-    io::Read,
+    io::{Read, Seek},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -77,7 +77,7 @@ fn open_derived(path: &Path, input: &Path, vault_object: &Path) -> Result<Connec
     }
 
     let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
+    options.read(true).write(true).create_new(true);
     #[cfg(unix)]
     options.mode(0o600);
     let handle = match options.open(path) {
@@ -192,17 +192,53 @@ fn preserve_reader(input: &Path, vault: &Path, reader: impl Read, length: u64, h
         .filter(|s| !s.is_empty() && s.len() <= 12 && s.bytes().all(|b| b.is_ascii_alphanumeric())).unwrap_or("bin");
     let target = vault.join(format!("{hash}.{ext}"));
     let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
+    options.read(true).write(true).create_new(true);
     #[cfg(unix)]
     options.mode(0o600);
-    match options.open(&target) {
-        Ok(mut file) => {
-            std::io::copy(&mut reader.take(length + 1), &mut file)?;
-            file.sync_all()?;
+    // Stage new evidence under a private name. Never expose unverified bytes at
+    // the content-addressed destination, and never overwrite an existing object.
+    let mut staged = None;
+    for attempt in 0..32 {
+        let temporary = vault.join(format!(
+            ".{hash}.{ext}.stage-{}-{}-{attempt}",
+            std::process::id(),
+            now_unix()
+        ));
+        match options.open(&temporary) {
+            Ok(file) => {
+                staged = Some((temporary, file));
+                break;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.into()),
         }
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-        Err(e) => return Err(e.into()),
     }
+    let (temporary, mut staged_file) =
+        staged.ok_or("unable to allocate private evidence staging file")?;
+    let staged_result: Result<()> = (|| {
+        let copied = std::io::copy(&mut reader.take(length + 1), &mut staged_file)?;
+        if copied != length {
+            return Err("unexpected evidence length".into());
+        }
+        staged_file.sync_all()?;
+        staged_file.rewind()?;
+        if stream_hash(&mut staged_file, length)? != hash {
+            return Err("vault collision or modified original".into());
+        }
+        #[cfg(unix)]
+        staged_file.set_permissions(fs::Permissions::from_mode(0o400))?;
+        // hard_link is atomic and fails if the destination already exists.
+        match fs::hard_link(&temporary, &target) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e.into()),
+        }
+        Ok(())
+    })();
+    drop(staged_file);
+    let cleanup = fs::remove_file(&temporary);
+    staged_result?;
+    cleanup?;
     let entry = fs::symlink_metadata(&target)?;
     if !entry.is_file() || entry.len() != length {
         return Err("invalid vault object type or size".into());
@@ -947,6 +983,64 @@ fn import_path(input:&Path,vault:&Path,db_path:&Path)->Result<Value>{
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn stream_hash_rejects_truncated_and_extended_evidence() -> Result<()> {
+        let evidence = b"synthetic evidence";
+        let expected = sha256(evidence);
+        assert_eq!(stream_hash(&evidence[..], evidence.len() as u64)?, expected);
+        assert!(stream_hash(&evidence[..], evidence.len() as u64 + 1).is_err());
+        assert!(stream_hash(&evidence[..], evidence.len() as u64 - 1).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn vault_rejects_hash_mismatch_without_publishing_object() -> Result<()> {
+        let root = std::env::temp_dir().join(format!(
+            "wigle-vault-mismatch-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let vault = root.join("vault");
+        let original = b"synthetic original";
+        let modified = b"synthetic modified";
+        let expected = sha256(original);
+        assert!(preserve_reader(
+            Path::new("fixture.csv"),
+            &vault,
+            &modified[..],
+            modified.len() as u64,
+            &expected
+        ).is_err());
+        let orphan = vault.join(format!("{expected}.csv"));
+        assert!(!orphan.exists(), "failed acquisition must not publish unverified evidence");
+        assert_eq!(fs::read_dir(&vault)?.count(), 0, "failed acquisition must clean staging");
+        fs::remove_dir_all(&root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn vault_publish_is_idempotent_and_preserves_existing_object() -> Result<()> {
+        let root = std::env::temp_dir().join(format!(
+            "wigle-vault-idempotent-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let vault = root.join("vault");
+        let bytes = b"synthetic original";
+        let hash = sha256(bytes);
+        let input = Path::new("fixture.csv");
+        let first = preserve_reader(input, &vault, &bytes[..], bytes.len() as u64, &hash)?;
+        let original = fs::read(&first)?;
+        let second = preserve_reader(input, &vault, &bytes[..], bytes.len() as u64, &hash)?;
+        assert_eq!(first, second);
+        assert_eq!(fs::read(&second)?, original);
+        assert_eq!(fs::read_dir(&vault)?.count(), 1, "staging objects must be removed");
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
     #[cfg(unix)]
     #[test]
     fn linked_sources_are_rejected_before_vault_or_db_creation() -> Result<()> {
