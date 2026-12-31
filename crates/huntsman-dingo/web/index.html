@@ -506,7 +506,7 @@
       this.disabled = true;
       status.textContent = 'Loading audits…';
       try {
-        const response = await fetch('/api/organisation-audits?case_id=' + id, {cache:'no-store'});
+        const response = await fetch('/api/organisation-audits?case_id=' + id, {cache:'no-store', signal: AbortSignal.timeout(8000)});
         if (!response.ok) throw new Error();
         const rows = await response.json();
         if (!current()) return;
@@ -518,8 +518,9 @@
           return item;
         }));
         status.textContent = rows.length ? 'Latest audits (up to 20)' : 'No saved audits for this investigation.';
-      } catch {
-        if (current()) status.textContent = 'Audit history unavailable.';
+      } catch (error) {
+        if (current()) status.textContent = error?.name === 'TimeoutError'
+          ? 'Audit history timed out. Try again.' : 'Audit history unavailable.';
       } finally {
         if (current()) this.disabled = false;
       }
