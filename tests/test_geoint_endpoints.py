@@ -98,6 +98,28 @@ class GeoIntEndpointPolicyTests(unittest.TestCase):
         self.assertIn('HUNTSMAN_GEOINT_REPORT_ONLY:-0', script)
         self.assertIn('(( total > 0 ))', script)
 
+    def test_rejects_boolean_resource_limits(self):
+        registry = (
+            Path(__file__).resolve().parents[1]
+            / "config"
+            / "geoint"
+            / "endpoints.json"
+        )
+        original = json.loads(registry.read_text(encoding="utf-8"))
+        for key in (
+            "default_timeout_seconds",
+            "connect_timeout_seconds",
+            "max_concurrent_probes",
+        ):
+            with self.subTest(key=key):
+                config = dict(original)
+                config[key] = True
+                with tempfile.TemporaryDirectory() as directory:
+                    path = Path(directory) / "invalid.json"
+                    path.write_text(json.dumps(config), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "must be between|max concurrency"):
+                        target.validate_registry(path, resolver=lambda _: ("1.1.1.1",))
+
     def test_policy_rejects_private_targets(self):
         registry = (
             Path(__file__).resolve().parents[1]
