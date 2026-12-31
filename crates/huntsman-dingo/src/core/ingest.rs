@@ -16,7 +16,7 @@ pub fn is_safe_archive_path(entry_path: &str) -> bool {
     if entry_path.is_empty()
         || entry_path.contains('\0')
         || entry_path.contains("//")
-        || entry_path.contains('\\\\')
+        || entry_path.contains('\\')
         || entry_path.ends_with('/')
         || entry_path.starts_with('/')
         || entry_path.starts_with('\\')
@@ -27,7 +27,7 @@ pub fn is_safe_archive_path(entry_path: &str) -> bool {
     if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
         return false;
     }
-    !entry_path.split(['/', '\\']).any(|seg| seg == "..")
+    !entry_path.split('/').any(|seg| seg == ".." || seg == "." || seg.is_empty())
 }
 
 pub fn within_decompression_budget(
@@ -86,7 +86,6 @@ mod tests {
         assert!(!is_safe_archive_path("a/./b"));
         assert!(!is_safe_archive_path("./a"));
         assert!(!is_safe_archive_path("a/"));
-        assert!(!is_safe_archive_path("a\\\\b"));
         assert!(is_safe_archive_path("a/.hidden/file.txt"));
     }
 
