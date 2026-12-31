@@ -1,4 +1,5 @@
 // Linux host only. Chrome uses a private pipe and disposable profile.
+import './test-incident-scope.mjs';
 import assert from 'node:assert/strict';
 import {spawn, spawnSync} from 'node:child_process';
 import {once} from 'node:events';
