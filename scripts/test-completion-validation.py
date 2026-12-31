@@ -159,6 +159,20 @@ class CompletionReceiptTests(unittest.TestCase):
         self.feature(verification_status="VERIFIED", evidence=["  "], evidence_sha="a" * 40)
         self.row(1)
 
+    def test_padded_feature_id(self):
+        self.feature(id=" fixture ")
+        self.row(1)
+
+    def test_nonstring_optional_evidence_sha(self):
+        for value in (None, False, 0, [], {}):
+            with self.subTest(value=value):
+                self.feature(evidence_sha=value)
+                self.row(1)
+
+    def test_explicit_empty_optional_evidence_sha(self):
+        self.feature(evidence_sha="")
+        self.row(0)
+
     def test_valid_internal_reference(self):
         root = pathlib.Path(self.temp.name)
         (root / "fixture.txt").write_text("test-only evidence")
