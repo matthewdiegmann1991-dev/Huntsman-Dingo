@@ -697,15 +697,34 @@
       }
     };
 
-    async function refreshDashboard() {
-      await Promise.all([refreshStatus(), refreshTools(), refreshInvestigations()]);
+    // Single-flight polling avoids overlapping SQLite reads and unnecessary CPU wakeups
+    // on battery-powered, rootless Android devices.
+    let dashboardRefresh = null;
+    let lastDashboardRefresh = 0;
+    function refreshDashboard() {
+      if (dashboardRefresh) return dashboardRefresh;
+      dashboardRefresh = Promise.allSettled([
+        refreshStatus(), refreshTools(), refreshInvestigations()
+      ]).then(() => {
+        lastDashboardRefresh = Date.now();
+      }).finally(() => { dashboardRefresh = null; });
+      return dashboardRefresh;
     }
 
     refresh.addEventListener('click', refreshDashboard);
     refreshDashboard();
-    window.setInterval(() => {
+    // Refresh immediately when returning to a stale tab; avoid polling hidden tabs.
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' &&
+          Date.now() - lastDashboardRefresh >= 15000) refreshDashboard();
+    });
+    window.addEventListener('online', () => {
       if (document.visibilityState === 'visible') refreshDashboard();
-    }, 15000);
+    });
+    window.setInterval(() => {
+      if (document.visibilityState === 'visible' &&
+          Date.now() - lastDashboardRefresh >= 60000) refreshDashboard();
+    }, 60000);
   </script>
 </body>
 </html>
