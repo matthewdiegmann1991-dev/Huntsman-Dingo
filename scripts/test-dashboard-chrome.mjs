@@ -109,6 +109,28 @@ async function test() {
   assert.equal(await js("document.querySelector('a.skip-link')?.getAttribute('href')"), '#main-content');
   assert.equal(await js("document.querySelector('main#main-content')?.getAttribute('tabindex')"), '-1');
 
+  // API metadata must never become a javascript:, remote, or credentialed link.
+  assert.equal(await js(`(async () => {
+    const original = window.fetch.bind(window);
+    window.fetch = async (url, options) => {
+      if (url === '/api/tools') return new Response(JSON.stringify({tools:[
+        {name:'Unsafe',status:'ready',url:'javascript:alert(1)'},
+        {name:'Remote',status:'ready',url:'https://example.org/collect'},
+        {name:'Local',status:'ready',url:'http://127.0.0.1:18867/'}
+      ]}), {status:200,headers:{'Content-Type':'application/json'}});
+      return original(url,options);
+    };
+    try {
+      await refreshTools();
+      const links = [...el('tool-list').querySelectorAll('a')];
+      return links.length === 1 && links[0].hostname === '127.0.0.1' &&
+        el('tool-list').textContent.includes('No verified local endpoint');
+    } finally {
+      window.fetch = original;
+      await refreshTools();
+    }
+  })()`), true);
+
   for (const id of [1,2]) {
     await js("el('case-title').value='Case " + id + "'; el('case-create').click()");
     await waitFor('case ' + id, () => js("!el('case-create').disabled && el('graph-case').value === '" + id + "'"));
