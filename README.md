@@ -200,3 +200,25 @@ The stricter log validator requires the binding, timing and shutdown records.
 Earlier logs remain historical evidence but cannot satisfy this gate. Host CI
 uses a separate two-slot release test, including a wrong-identity rejection.
 It cannot produce a native acceptance receipt.
+
+### Offline profile audit
+
+Run `huntsman-dingo profile-audit < batch.json` or select **Profile audit**
+on the loopback dashboard. The page includes an editable sample. The CLI
+and same-origin JSON POST to `/api/profile-audit` call the same Rust parser.
+
+```json
+{"version":1,"records":[{"id":"example","status":200,"body":"Member page","profile_marker":"Member page","missing_marker":"No such member","blocked":false,"redirected":false}]}
+```
+
+Supply authorised saved excerpts and site-specific, case-sensitive literal
+markers (1–256 bytes each, neither containing the other). Set status to null
+for no response. Flag challenges and login gates as blocked and any followed
+redirect as redirected. Use 1–256 unique opaque IDs (1–64 ASCII letters,
+digits, dots, underscores or hyphens). The whole batch must fit in 256 KiB.
+
+A profile marker alone on HTTP 200 gives a profile signal. A missing marker
+alone on 200, 404 or 410 gives a missing signal. Ambiguity, gating, redirects
+and incompatible statuses give unknown. Invalid batches fail atomically.
+Results preserve order and omit bodies. These are caller-defined signals,
+never proof of ownership. The audit does no site discovery or fetching.

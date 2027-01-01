@@ -8,5 +8,6 @@ pub mod evidence_corroboration;
 pub mod evidence_traversal;
 pub mod identity_link;
 pub mod investigation_dag;
+pub mod profile_evidence;
 pub mod retrieval_status;
 pub mod seed_frontier;
