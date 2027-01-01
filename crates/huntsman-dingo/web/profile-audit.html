@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Profile audit · Huntsman-Dingo</title>
+<style>
+body {color-scheme:dark; background:#101923;color:#ecf4fa;font:1rem/1.5 system-ui;max-width:44rem;margin:auto;padding:1rem}
+a {color:#81e8cc} textarea,button {font:inherit;padding:.6rem;border-radius:.4rem}
+textarea {box-sizing:border-box;width:100%;font-family:monospace}
+button {background:#81e8cc;color:#10221e} pre {white-space:pre-wrap;overflow-wrap:anywhere}
+</style>
+<a href="/">← Workspace</a>
+<h1>Offline profile audit</h1>
+<p>Paste saved excerpts with site-specific markers. A matching marker cannot establish who owns an account. No external requests.</p>
+<label for="batch">JSON batch · 256 KiB maximum</label>
+<textarea id="batch" rows="12" spellcheck="false" autocomplete="off">{"version":1,"records":[{
+  "id":"sample",
+  "status":200,
+  "body":"Member page",
+  "profile_marker":"Member page",
+  "missing_marker":"No such member",
+  "blocked":false,
+  "redirected":false
+}]}</textarea>
+<button type="button" id="run">Audit batch</button>
+<pre role="status" id="report"></pre>
+<script>
+const input=document.getElementById('batch'), run=document.getElementById('run'), report=document.getElementById('report');
+input.oninput=()=>{report.textContent=''};
+run.onclick=async()=>{
+  run.disabled=input.readOnly=true;
+  report.textContent='Checking…';
+  try {
+    const response=await fetch('/api/profile-audit',{method:'POST',headers:{'Content-Type':'application/json'},body:input.value});
+    report.textContent=JSON.stringify(await response.json(),null,2);
+  } catch {report.textContent='Could not read response. Check the batch size and local server.'}
+  finally {run.disabled=input.readOnly=false}
+};
+</script>
+</html>

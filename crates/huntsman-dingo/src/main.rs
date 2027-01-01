@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(test, allow(clippy::unwrap_used))]
+use huntsman_dingo::profile_evidence;
 mod graph_api;
 mod incident;
 mod investigations;
@@ -196,7 +197,7 @@ fn upload_headers(head: &str, port: u16) -> Option<(i64, usize)> {
     (case > 0 && (1..=incident::PAGE_LIMIT).contains(&len)).then_some((case, len))
 }
 
-fn investigation_create_headers(head: &str, port: u16) -> Option<usize> {
+fn json_headers(head: &str, port: u16, limit: usize) -> Option<usize> {
     let mut fields = std::collections::HashMap::new();
     for line in head.split("\r\n").skip(1) {
         let (key, value) = line.split_once(':')?;
@@ -220,29 +221,34 @@ fn investigation_create_headers(head: &str, port: u16) -> Option<usize> {
         return None;
     }
     let len = fields.get("content-length")?.parse::<usize>().ok()?;
-    (1..=512).contains(&len).then_some(len)
+    (1..=limit).contains(&len).then_some(len)
 }
 
-fn create_investigation_http(
+enum JsonRoute {
+    Investigation,
+    ProfileAudit,
+}
+fn json_http(
+    route: JsonRoute,
     s: &mut TcpStream,
     port: u16,
     initial: &[u8],
     deadline: Instant,
 ) -> std::io::Result<()> {
-    let bad = |s: &mut TcpStream| {
-        send(
-            s,
-            "400 Bad Request",
-            "application/json",
-            r#"{"error":"Invalid investigation request"}"#,
-        )
+    let (limit, error) = match route {
+        JsonRoute::Investigation => (512, r#"{"error":"Invalid investigation request"}"#),
+        JsonRoute::ProfileAudit => (
+            profile_evidence::LIMIT,
+            r#"{"error":"Invalid profile audit request"}"#,
+        ),
     };
+    let bad = |s: &mut TcpStream| send(s, "400 Bad Request", "application/json", error);
     let Some(end) = initial.windows(4).position(|w| w == b"\r\n\r\n") else {
         return bad(s);
     };
     let Some(len) = std::str::from_utf8(&initial[..end])
         .ok()
-        .and_then(|head| investigation_create_headers(head, port))
+        .and_then(|head| json_headers(head, port, limit))
     else {
         return bad(s);
     };
@@ -275,6 +281,12 @@ fn create_investigation_http(
             return bad(s);
         }
         offset += count;
+    }
+    if matches!(route, JsonRoute::ProfileAudit) {
+        return match profile_evidence::audit(&bytes) {
+            Ok(report) => send(s, "200 OK", "application/json", &report),
+            Err(_) => bad(s),
+        };
     }
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -311,14 +323,14 @@ fn create_investigation_http(
 #[test]
 fn investigation_create_headers_reject_smuggling() {
     let head = "POST /api/investigations HTTP/1.1\r\nHost: 127.0.0.1:18865\r\nOrigin: http://127.0.0.1:18865\r\nContent-Type: application/json\r\nContent-Length: 20";
-    assert_eq!(investigation_create_headers(head, 18865), Some(20));
+    assert_eq!(json_headers(head, 18865, 512), Some(20));
     for invalid in [
         format!("{head}\r\nContent-Length: 20"),
         format!("{head}\r\nTransfer-Encoding: chunked"),
         head.replace("20", "513"),
         head.replace("127.0.0.1", "localhost"),
     ] {
-        assert_eq!(investigation_create_headers(&invalid, 18865), None);
+        assert_eq!(json_headers(&invalid, 18865, 512), None);
     }
 }
 
@@ -502,8 +514,17 @@ fn handle(mut s: TcpStream, port: u16) -> std::io::Result<()> {
         | "POST /api/incidents/catalogue HTTP/1.1"
         | "POST /api/incidents/stix HTTP/1.1"
         | "POST /api/incidents/import HTTP/1.1" => upload_page(&mut s, port, &b[..n], deadline),
+        "GET /profile-audit HTTP/1.1" if case_request_allowed(&req, port) => send(
+            &mut s,
+            "200 OK",
+            "text/html; charset=utf-8",
+            include_str!("../web/profile-audit.html"),
+        ),
+        "POST /api/profile-audit HTTP/1.1" => {
+            json_http(JsonRoute::ProfileAudit, &mut s, port, &b[..n], deadline)
+        }
         "POST /api/investigations HTTP/1.1" => {
-            create_investigation_http(&mut s, port, &b[..n], deadline)
+            json_http(JsonRoute::Investigation, &mut s, port, &b[..n], deadline)
         }
         "GET /metrics HTTP/1.1" | "GET /metrics HTTP/1.0"
             if metrics::enabled() && case_request_allowed(&req, port) =>
@@ -712,7 +733,13 @@ fn lab_preflight(args: &[String]) -> Result<(), String> {
 
 fn run(a: &[String]) -> Result<(), String> {
     match a {
-        [c] if c == "lab-policy" => {
+        [c] if c == "profile-audit" => {
+let mut input=Vec::new();
+std::io::stdin().lock().take(profile_evidence::LIMIT as u64+1).read_to_end(&mut input).map_err(|e|e.to_string())?;
+println!("{}",profile_evidence::audit(&input)?);
+Ok(())
+}
+[c] if c == "lab-policy" => {
             println!("{}", lab_policy_json());
             Ok(())
         }
@@ -765,7 +792,7 @@ fn run(a: &[String]) -> Result<(), String> {
             }
             Ok(())
         }
-        _ => Err("usage: huntsman-dingo status | lab-policy | lab-preflight <profile> <target> 0 | organisation-audit [case-id] | organisation-history <case-id> | organisation-export <case-id> <revision> | sitemap-audit <file.xml> [later.xml] --as-of <day> [--prior-sha256 <digest>] | snapshot-audit <prior.csv> <later.csv> --cutoff <day> [--id-column <name>] [--financial] [--summary] [--prior-sha256 <digest>] | serve [port] | service-identity <pid> <binary> | service-lock-status <lock-dir> | resolve <hostname> | ip-inspect <ip-address> | investigation-create <title> | incident-import-hibp <case-id> | incident-import-owned <case-id> | incident-import-catalogue <case-id> | incident-import-stix <case-id> | incident-import-page <case-id> | incident-import-ecs <case-id> | incident-import-cef <case-id> | incident-import-ocsf <case-id>".into()),
+        _ => Err("usage: huntsman-dingo profile-audit < batch.json | status | lab-policy | lab-preflight <profile> <target> 0 | organisation-audit [case-id] | organisation-history <case-id> | organisation-export <case-id> <revision> | sitemap-audit <file.xml> [later.xml] --as-of <day> [--prior-sha256 <digest>] | snapshot-audit <prior.csv> <later.csv> --cutoff <day> [--id-column <name>] [--financial] [--summary] [--prior-sha256 <digest>] | serve [port] | service-identity <pid> <binary> | service-lock-status <lock-dir> | resolve <hostname> | ip-inspect <ip-address> | investigation-create <title> | incident-import-hibp <case-id> | incident-import-owned <case-id> | incident-import-catalogue <case-id> | incident-import-stix <case-id> | incident-import-page <case-id> | incident-import-ecs <case-id> | incident-import-cef <case-id> | incident-import-ocsf <case-id>".into()),
     }
 }
 fn main() -> ExitCode {

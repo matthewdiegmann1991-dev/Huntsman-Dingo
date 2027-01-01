@@ -69,6 +69,7 @@ fn loopback_status_service_identity_and_ui() -> Result<(), Box<dyn Error>> {
         thread::sleep(Duration::from_millis(50));
     }
 
+    audit_wire(addr)?;
     let service = request(addr, "/api/service")?;
     assert!(service.starts_with("HTTP/1.1 200 OK\r\n"));
     let body = service
@@ -473,4 +474,62 @@ mod endurance {
         }
         run(600)
     }
+}
+
+fn audit_wire(addr: SocketAddr) -> Result<(), Box<dyn Error>> {
+    let page = include_str!("../web/profile-audit.html");
+    let sample = page
+        .split_once("autocomplete=\"off\">")
+        .ok_or("sample")?
+        .1
+        .split_once("</textarea>")
+        .ok_or("end")?
+        .0;
+    let expected = huntsman_dingo::profile_evidence::audit(sample.as_bytes())?;
+    assert!(expected.contains("\"signal\":\"profile\""));
+    assert!(!expected.contains("Member page"));
+    let mut cli = Command::new(env!("CARGO_BIN_EXE_huntsman-dingo"))
+        .arg("profile-audit")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    cli.stdin
+        .take()
+        .ok_or("stdin")?
+        .write_all(sample.as_bytes())?;
+    let output = cli.wait_with_output()?;
+    assert!(output.status.success());
+    assert_eq!(String::from_utf8(output.stdout)?, format!("{expected}\n"));
+    let exchange = |head: &str, body: &str| -> std::io::Result<String> {
+        let mut socket = TcpStream::connect(addr)?;
+        socket.set_read_timeout(Some(Duration::from_secs(5)))?;
+        write!(socket, "{head}\r\n\r\n{body}")?;
+        socket.shutdown(std::net::Shutdown::Write)?;
+        let mut response = String::new();
+        socket.read_to_string(&mut response)?;
+        Ok(response)
+    };
+    assert!(exchange(&format!("GET /profile-audit HTTP/1.1\r\nHost: {addr}"), "")?.ends_with(page));
+    let n = sample.len();
+    let head = format!(
+        "POST /api/profile-audit HTTP/1.1\r\nHost: {addr}\r\nOrigin: http://{addr}\r\nContent-Type: application/json\r\nContent-Length: {n}"
+    );
+    let response = exchange(&head, sample)?;
+    assert!(response.starts_with("HTTP/1.1 200 OK"));
+    assert_eq!(
+        response.split_once("\r\n\r\n").ok_or("response")?.1,
+        expected
+    );
+    for invalid in [
+        head.replace("http://", "https://"),
+        head.replace("application/json", "text/plain"),
+        format!("{head}\r\nContent-Length: {n}"),
+        format!("{head}\r\nTransfer-Encoding: chunked"),
+        format!("{head}\r\nHost: {addr}"),
+        head.replace(&format!("Length: {n}"), "Length: 262145"),
+    ] {
+        assert!(exchange(&invalid, "")?.starts_with("HTTP/1.1 400"));
+    }
+    assert!(exchange(&head, "{}")?.starts_with("HTTP/1.1 400"));
+    Ok(())
 }

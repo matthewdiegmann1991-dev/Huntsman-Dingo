@@ -1369,8 +1369,10 @@ mod tests{
     #[test]fn invalid_coordinates_not_normalised(){let mut m=BTreeMap::new();m.insert("latitude".into(),"91".into());assert!(!number(&m,&["latitude"]).is_some_and(|v|(-90.0..=90.0).contains(&v)));}
     #[test]
     fn sqlite_import_discovers_tables_joins_network_metadata_and_routes() {
-        let path = std::env::temp_dir().join(format!("wigle-fixture-{}-{}.sqlite3", std::process::id(), now_unix()));
-        let _ = fs::remove_file(&path);
+        // Snapshot verification also pins the parent. Other tests mutate the shared temp directory.
+        let root = std::env::temp_dir().join(format!("wigle-fixture-{}-{}", std::process::id(), now_unix()));
+        fs::create_dir(&root).expect("create isolated fixture directory");
+        let path = root.join("source.sqlite3");
         let source = Connection::open(&path).expect("create source fixture");
         source.execute_batch(
             "CREATE TABLE network(bssid TEXT PRIMARY KEY, ssid TEXT, frequency INTEGER, capabilities TEXT, rcois TEXT, mfgrid INTEGER, type TEXT);
@@ -1400,6 +1402,7 @@ mod tests{
         assert_eq!(route_count, 1);
         drop(derived);
         fs::remove_file(path).expect("remove source fixture");
+        fs::remove_dir(root).expect("remove isolated fixture directory");
     }
 
     #[test]
