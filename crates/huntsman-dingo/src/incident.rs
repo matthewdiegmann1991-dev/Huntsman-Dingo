@@ -1210,19 +1210,21 @@ fn page_sources(
     rows.collect()
 }
 
-pub fn recent(case: Option<i64>) -> io::Result<String> {
+pub fn recent(case: Option<i64>, before: Option<i64>) -> io::Result<String> {
     with_db(false, |db| {
         let has_receipts = db.query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='hd_page_lineage_v1')", [], |r|r.get::<_,bool>(0)
         )?;
+        let ceiling = before.map_or(i64::MAX, |seq| seq - 1);
         let mut stmt = db.prepare(if case.is_some() {
             "SELECT seq,investigation,provider,acquired,observation FROM hd_incident_v1
-             WHERE investigation=?1 ORDER BY seq DESC LIMIT 50"
+             WHERE investigation=?2 AND seq<=?1 ORDER BY seq DESC LIMIT 50"
         } else {
             "SELECT seq,investigation,provider,acquired,observation FROM hd_incident_v1
-             ORDER BY seq DESC LIMIT 50"
+             WHERE seq<=?1 ORDER BY seq DESC LIMIT 50"
         })?;
-        let rows = stmt.query_map(rusqlite::params_from_iter(case), |r| {
+        let bounds = std::iter::once(ceiling).chain(case);
+        let rows = stmt.query_map(rusqlite::params_from_iter(bounds), |r| {
             let record: serde_json::Value = serde_json::from_str(&r.get::<_, String>(4)?)
                 .map_err(|_| rusqlite::Error::InvalidQuery)?;
             let investigation: i64 = r.get(1)?;
@@ -1239,7 +1241,16 @@ pub fn recent(case: Option<i64>) -> io::Result<String> {
                 "record": record
             }))
         })?;
-        Ok(serde_json::Value::Array(rows.collect::<rusqlite::Result<Vec<_>>>()?).to_string())
+        // Keep one decoded row alongside the response buffer. Publish only on success.
+        let mut body = vec![b'['];
+        for (index, row) in rows.enumerate() {
+            if index != 0 {
+                body.push(b',');
+            }
+            serde_json::to_writer(&mut body, &row?).map_err(|_| rusqlite::Error::InvalidQuery)?;
+        }
+        body.push(b']');
+        String::from_utf8(body).map_err(|_| rusqlite::Error::InvalidQuery)
     })
 }
 

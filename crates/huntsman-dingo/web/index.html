@@ -250,10 +250,12 @@
           <button type="button" id="page-submit">Import into case</button>
           <p id="page-result" role="status"></p>
         </details>
-        <p>Latest 50 imports in scope. Source flags are unconfirmed. Category filters apply to the display only.</p>
+        <p>Up to 50 imports per page, newest first. Source flags are unconfirmed. Category filters apply to the display only.</p>
         <label>Investigation ID <input id="incident-case" inputmode="numeric" placeholder="Blank for all cases"></label>
         <label>Data category <input id="incident-category" type="search"></label>
-        <button id="incident-load" type="button">Load and filter</button>
+        <button id="incident-load" type="button">Load latest</button>
+        <button id="incident-older" type="button" disabled>Load older</button>
+        <p id="incident-page" role="status"></p>
         <ul id="incident-list"></ul>
         <a id="incident-export" href="/api/incidents" download="incidents.json">Export latest 50 across all cases as JSON</a>
       </section>
@@ -705,7 +707,12 @@
     const incidentList = document.getElementById('incident-list');
     let incidentRequest;
     let incidentRevision = 0;
-    function resetIncidents() {
+    const older = document.getElementById('incident-older');
+    const pageInfo = document.getElementById('incident-page');
+    function resetIncidents(before = null) {
+      older.disabled = true;
+      older.onclick = null;
+      pageInfo.textContent = '';
       incidentRevision++;
       incidentRequest?.abort();
       incidentRequest = null;
@@ -716,16 +723,22 @@
         incidentExport.textContent = 'Enter a positive investigation ID';
         return null;
       }
-      const path = '/api/incidents' + (id ? '?case_id=' + id : '');
+      let path = '/api/incidents' + (id ? '?case_id=' + id : '');
+      if (before) path += (id ? '&' : '?') + 'before=' + before;
       incidentExport.href = path;
       incidentExport.download = id ? 'incidents-case-' + id + '.json' : 'incidents.json';
       incidentExport.textContent = 'Export latest 50 ' + (id ? 'for case ' + id : 'across all cases') + ' as JSON';
+      if (before) {
+        incidentExport.download = incidentExport.download.replace('.json', '-before-' + before + '.json');
+        incidentExport.textContent = 'Export this older page as JSON';
+      }
       return path;
     }
-    incidentCase.oninput = resetIncidents;
-    document.getElementById('incident-category').oninput = resetIncidents;
-    document.getElementById('incident-load').onclick = async () => {
-      const path = resetIncidents();
+    incidentCase.oninput = () => resetIncidents();
+    document.getElementById('incident-category').oninput = () => resetIncidents();
+    document.getElementById('incident-load').onclick = () => loadIncidents(null);
+    async function loadIncidents(before) {
+      const path = resetIncidents(before);
       if (!path) return;
       const id = incidentCase.value.trim();
       const out = incidentList;
@@ -786,7 +799,13 @@
           }
           out.append(li);
         }
-        if (!out.children.length) out.textContent = 'No matching observations';
+        if (!out.children.length) out.textContent = 'No matching observations on this page';
+        const cursor = rows.at(-1)?.seq;
+        if (rows.length === 50 && Number.isSafeInteger(cursor) && cursor > 1) {
+          older.onclick = () => loadIncidents(cursor);
+          older.disabled = false;
+        }
+        pageInfo.textContent = rows.length + ' loaded' + (older.disabled ? ' · End of results' : '');
       } catch {
         if (incidentRequest === controller && incidentCase.value.trim() === id)
           out.textContent = 'Incident data unavailable. Check the case and retry.';
