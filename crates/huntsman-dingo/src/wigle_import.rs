@@ -623,8 +623,20 @@ fn network_key(address: &str) -> String {
     normalize_bssid(address).unwrap_or_else(|| address.to_ascii_lowercase())
 }
 
+// Only the preserved main file is covered by the evidence digest. SQLite
+// read-only mode alone can still consult a WAL or create shared memory.
+fn open_snapshot(path: &Path) -> Result<Connection> {
+    require_standalone_sqlite(path)?;
+    let mut uri = url::Url::from_file_path(std::path::absolute(path)?)
+        .map_err(|_| "cannot encode SQLite snapshot path")?;
+    uri.set_query(Some("immutable=1"));
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX
+        | OpenFlags::SQLITE_OPEN_URI;
+    Ok(Connection::open_with_flags(uri.as_str(), flags)?)
+}
+
 fn import_sqlite(db:&Connection,hash:&str,path:&Path)->Result<Stats>{
-    let source=Connection::open_with_flags(path,OpenFlags::SQLITE_OPEN_READ_ONLY|OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+    let source = open_snapshot(path)?;
     source.pragma_update(None,"query_only","ON")?;
     let check:String=source.query_row("PRAGMA quick_check",[],|r|r.get(0))?;
     if check!="ok"{return Err(format!("source SQLite quick_check failed: {check}").into());}
@@ -979,6 +991,40 @@ fn import_path(input:&Path,vault:&Path,db_path:&Path)->Result<Value>{
 #[cfg(test)]
 mod tests{
     use super::*;
+
+    #[test]
+    fn vault_snapshot_ignores_late_wal_and_creates_no_sidecars() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("hd-snapshot-{}-{}", std::process::id(), now_unix()));
+        fs::create_dir(&root)?;
+        let original = root.join("original.db");
+        let writer = Connection::open(&original)?;
+        writer.execute_batch("CREATE TABLE route(lat REAL,lon REAL);
+            INSERT INTO route VALUES(1,2);
+            PRAGMA journal_mode=WAL;
+            PRAGMA wal_autocheckpoint=0;
+            INSERT INTO route VALUES(3,4);")?;
+        let path = root.join("copy # %3F.db");
+        fs::copy(&original, &path)?;
+        let bytes = fs::read(&path)?;
+        let snapshot = open_snapshot(&path)?;
+        let wal = root.join("copy # %3F.db-wal");
+        fs::copy(root.join("original.db-wal"), &wal)?;
+        assert!(open_snapshot(&path).is_err());
+        let count: i64 = snapshot.query_row("SELECT count(*) FROM route", [], |r| r.get(0))?;
+        assert_eq!(count, 1);
+        drop(snapshot);
+        assert!(!root.join("copy # %3F.db-shm").exists());
+        assert_eq!(fs::read(&path)?, bytes);
+        fs::remove_file(wal)?;
+        let clean = open_snapshot(&path)?;
+        let count: i64 = clean.query_row("SELECT count(*) FROM route", [], |r| r.get(0))?;
+        assert_eq!(count, 1);
+        require_standalone_sqlite(&path)?;
+        drop(clean);
+        drop(writer);
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
 
     #[test]
     fn standalone_sqlite_rejects_live_wal_and_sidecars() -> Result<()> {
