@@ -72,6 +72,18 @@ jobs:
         run: |
           python3 -B scripts/test-incident-replay.py
           python3 -B -O scripts/test-incident-replay.py
+      - name: Verify SQLite snapshot directory-swap guard and negative control
+        run: |
+          python3 -B scripts/test-sqlite-snapshot-guard.py
+          python3 -B -O scripts/test-sqlite-snapshot-guard.py
+          if python3 -B scripts/test-sqlite-snapshot-guard.py --mutate-guard; then
+            echo "FAIL: disabled guard was not detected"
+            exit 1
+          fi
+          if python3 -B -O scripts/test-sqlite-snapshot-guard.py --mutate-guard; then
+            echo "FAIL: optimized mode missed disabled guard"
+            exit 1
+          fi
       - name: Completion records
         run: |
           python3 -B scripts/test-completion-validation.py
