@@ -170,10 +170,10 @@ fn stream_hash(reader: impl Read, length: u64) -> Result<String> {
 
 #[cfg(test)]
 fn preserve_original(input: &Path, vault: &Path, bytes: &[u8], hash: &str) -> Result<PathBuf> {
-    preserve_reader(input, vault, bytes, bytes.len() as u64, hash)
+    preserve_reader(input, vault, bytes, bytes.len() as u64, hash).map(|(path, _)| path)
 }
 
-fn preserve_reader(input: &Path, vault: &Path, reader: impl Read, length: u64, hash: &str) -> Result<PathBuf> {
+fn preserve_reader(input: &Path, vault: &Path, reader: impl Read, length: u64, hash: &str) -> Result<(PathBuf, File)> {
     #[cfg(unix)]
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 
@@ -228,7 +228,8 @@ fn preserve_reader(input: &Path, vault: &Path, reader: impl Read, length: u64, h
         check_destination_handle(&target, &file, false)?;
         file.set_permissions(fs::Permissions::from_mode(0o400))?;
     }
-    Ok(target)
+    std::io::Seek::rewind(&mut file)?;
+    Ok((target, file))
 }
 fn init_db(db: &Connection) -> Result<()> {
     db.pragma_update(None, "foreign_keys", "ON")?;
@@ -910,7 +911,14 @@ fn require_standalone_sqlite(input: &Path) -> Result<()> {
     Ok(())
 }
 
-fn import_path(input:&Path,vault:&Path,db_path:&Path)->Result<Value>{
+fn import_path(input: &Path, vault: &Path, db_path: &Path) -> Result<Value> {
+    import_with_checkpoint(input, vault, db_path, |_| Ok(()))
+}
+
+fn import_with_checkpoint(
+    input: &Path, vault: &Path, db_path: &Path,
+    before_commit: impl FnOnce(&Path) -> Result<()>,
+) -> Result<Value> {
     let before=fs::symlink_metadata(input)?;
     if !before.is_file(){return Err("input must be an unlinked regular file".into());}
     #[cfg(unix)]
@@ -948,7 +956,8 @@ fn import_path(input:&Path,vault:&Path,db_path:&Path)->Result<Value>{
     file.rewind()?;
     let hash = stream_hash(&mut file, length)?;
     file.rewind()?;
-    let vault_path = preserve_reader(input, vault, file, length, &hash)?;
+    let (vault_path, mut verified) = preserve_reader(input, vault, file, length, &hash)?;
+    let pinned = verified.metadata()?;
     let after = fs::symlink_metadata(input)?;
     if kind == Kind::Sqlite {
         require_standalone_sqlite(input)?;
@@ -973,12 +982,25 @@ fn import_path(input:&Path,vault:&Path,db_path:&Path)->Result<Value>{
     let mut tx=db.unchecked_transaction()?;
     tx.execute("INSERT OR IGNORE INTO source_files(source_sha256,original_path,original_name,media_type,byte_length,imported_unix,vault_path) VALUES(?1,?2,?3,?4,?5,?6,?7)",
         params![hash,input.to_string_lossy().to_string(),input.file_name().and_then(|name| name.to_str()).unwrap_or("unknown").to_string(),kind.label(),length as i64,now_unix(),vault_path.to_string_lossy().to_string()])?;
-    let stats=match kind{Kind::Csv=>import_csv(&tx,&hash,File::open(&vault_path)?)?,Kind::Sqlite=>import_sqlite(&tx,&hash,&vault_path)?,Kind::Kml|Kind::Gpx=>import_xml(&mut tx,&hash,File::open(&vault_path)?,kind)?};
+    let stats = match kind {
+        Kind::Csv => import_csv(&tx, &hash, &mut verified)?,
+        Kind::Sqlite => import_sqlite(&tx, &hash, &vault_path)?,
+        Kind::Kml | Kind::Gpx => import_xml(&mut tx, &hash, &mut verified, kind)?,
+    };
     // Publish matches once, in the same transaction as all source rows.
     refresh_observation_matches(&tx)?;
     tx.execute("UPDATE source_files SET source_record_count=?2 WHERE source_sha256=?1",params![hash,stats.rows as i64])?;
     tx.execute("INSERT INTO import_runs(source_sha256,run_unix,rows_seen,rows_inserted,status) VALUES(?1,?2,?3,?4,'complete')",
         params![hash,now_unix(),stats.rows as i64,stats.inserted as i64])?;
+    before_commit(&vault_path)?;
+    let current = fs::symlink_metadata(&vault_path)?;
+    if !current.is_file() || !same_source_identity(&pinned, &current) {
+        return Err("vault object replaced during import".into());
+    }
+    #[cfg(unix)]
+    if source_metadata_changed(&pinned, &verified.metadata()?) {
+        return Err("vault object changed during import".into());
+    }
     tx.commit()?;
     Ok(json!({"status":"complete","source_sha256":hash,"media_type":kind.label(),"byte_length":length,
         "original_path":input.to_string_lossy(),"write_protected_vault_path":vault_path.to_string_lossy(),
@@ -991,6 +1013,34 @@ fn import_path(input:&Path,vault:&Path,db_path:&Path)->Result<Value>{
 #[cfg(test)]
 mod tests{
     use super::*;
+
+    #[test]
+    #[cfg(unix)]
+    fn replaced_vault_rolls_back_staged_csv() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("hd-swap-{}-{}", std::process::id(), now_unix()));
+        fs::create_dir(&root)?;
+        let input = root.join("source.csv");
+        let output = root.join("derived.db");
+        let vault = root.join("vault");
+        let original = b"WigleWifi-1.6,model=test\nSSID\nvalid\n";
+        fs::write(&input, original)?;
+        let err = import_with_checkpoint(&input, &vault, &output, |path| {
+            let replacement = root.join("replacement");
+            fs::write(&replacement, b"WigleWifi-1.6,model=test\nSSID\nother\n")?;
+            fs::rename(replacement, path)?;
+            Ok(())
+        }).expect_err("vault replacement must prevent publication");
+        assert!(err.to_string().contains("vault object replaced"));
+        assert_eq!(fs::read(&input)?, original);
+        let db = Connection::open(&output)?;
+        for table in ["source_files", "source_rows", "observations", "routes", "import_runs"] {
+            let count: i64 = db.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))?;
+            assert_eq!(count, 0, "{table}");
+        }
+        drop(db);
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
 
     #[test]
     fn vault_snapshot_ignores_late_wal_and_creates_no_sidecars() -> Result<()> {
@@ -1076,7 +1126,7 @@ mod tests{
         assert!(!target.exists(), "short stream must not leave a vault object");
         assert!(preserve_reader(&input, &vault, b"verified evidence extra".as_slice(), bytes.len() as u64, &hash).is_err());
         assert!(!target.exists(), "growing stream must not leave a vault object");
-        let saved = preserve_reader(&input, &vault, bytes.as_slice(), bytes.len() as u64, &hash)?;
+        let (saved, _) = preserve_reader(&input, &vault, bytes.as_slice(), bytes.len() as u64, &hash)?;
         assert_eq!(saved, target);
         assert_eq!(fs::read(saved)?, bytes);
         fs::remove_dir_all(root)?;
