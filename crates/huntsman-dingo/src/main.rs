@@ -434,10 +434,31 @@ fn import_requires_same_origin_and_bounded_length() {
 
 fn query_case(line: &str, prefix: &str) -> Option<i64> {
     let value = line.strip_prefix(prefix)?.strip_suffix(" HTTP/1.1")?;
+    positive_id(value)
+}
+
+fn positive_id(value: &str) -> Option<i64> {
     if !value.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
     value.parse::<i64>().ok().filter(|id| *id > 0)
+}
+
+fn incident_page(line: &str) -> Option<(Option<i64>, Option<i64>)> {
+    let path = line.strip_suffix(" HTTP/1.1")?;
+    let path = path.strip_prefix("GET /api/incidents")?;
+    if path.is_empty() {
+        return Some((None, None));
+    }
+    let query = path.strip_prefix('?')?;
+    if let Some(value) = query.strip_prefix("before=") {
+        return Some((None, Some(positive_id(value)?)));
+    }
+    let scope = query.strip_prefix("case_id=")?;
+    match scope.split_once("&before=") {
+        Some((id, seq)) => Some((Some(positive_id(id)?), Some(positive_id(seq)?))),
+        None => Some((Some(positive_id(scope)?), None)),
+    }
 }
 
 fn handle(mut s: TcpStream, port: u16) -> std::io::Result<()> {
@@ -514,15 +535,10 @@ fn handle(mut s: TcpStream, port: u16) -> std::io::Result<()> {
             || line.starts_with("GET /api/incidents?"))
             && case_request_allowed(&req, port) =>
         {
-            let case = if line == "GET /api/incidents HTTP/1.1" {
-                None
-            } else {
-                let Some(id) = query_case(line, "GET /api/incidents?case_id=") else {
-                    return send(&mut s, "400 Bad Request", "text/plain", "Invalid case");
-                };
-                Some(id)
+            let Some((case, before)) = incident_page(line) else {
+                return send(&mut s, "400 Bad Request", "text/plain", "Invalid page");
             };
-            match incident::recent(case) {
+            match incident::recent(case, before) {
                 Ok(body) => send(&mut s, "200 OK", "application/json", &body),
                 Err(_) => send(
                     &mut s,

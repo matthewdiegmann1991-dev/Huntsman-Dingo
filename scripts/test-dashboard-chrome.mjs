@@ -398,6 +398,22 @@ async function test() {
   const all = await (await get('/api/incidents')).json();
   assert.equal(all.length,50);
   assert(all.every(row => row.investigation === 2));
+  const cursor = all.at(-1).seq;
+  for (const suffix of ['0','-1','1&before=2','1&case_id=1','9223372036854775808']) {
+    assert.equal((await get('/api/incidents?case_id=2&before=' + suffix)).status, 400);
+  }
+  const nextPath = '/api/incidents?case_id=2&before=' + cursor;
+  const nextPage = await (await get(nextPath)).json();
+  assert.equal(nextPage.length,2);
+  assert(nextPage.every(row => row.seq < cursor && row.investigation === 2));
+  assert.equal(new Set([...all,...nextPage].map(row => row.seq)).size,52);
+  assert.equal((await (await get('/api/incidents?before=' + cursor)).json()).length,3);
+  await js("el('incident-case').value='2'; el('incident-load').click()");
+  await waitFor('older page ready', () => js("!el('incident-older').disabled"));
+  await js("el('incident-older').click()");
+  await waitFor('older page', () => js("el('incident-list').children.length === 2"));
+  assert.equal(await js("el('incident-export').getAttribute('href')"), nextPath);
+  assert.equal(await js("el('incident-older').disabled"),true);
   const scoped = await (await get('/api/incidents?case_id=1')).json();
   assert.equal(scoped.length,1);
   assert.equal(scoped[0].investigation,1);
