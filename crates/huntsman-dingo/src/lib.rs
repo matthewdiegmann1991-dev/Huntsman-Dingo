@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod breach_retrieval;
 pub mod clock;
 pub mod core;
 pub mod credential_exposure;
