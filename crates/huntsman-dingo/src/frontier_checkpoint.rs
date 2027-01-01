@@ -107,13 +107,13 @@ mod tests {
     #[test]
     fn checkpoint_round_trip_and_resume() {
         let mut state = sample();
-        assert_eq!(state.next().unwrap(), Some("root"));
-        state.complete("root").unwrap();
-        let json = serde_json::to_string(&state).unwrap();
-        let mut restored: Checkpoint = serde_json::from_str(&json).unwrap();
-        assert_eq!(restored.next().unwrap(), Some("child"));
-        restored.complete("child").unwrap();
-        assert_eq!(restored.next().unwrap(), None);
+        assert_eq!(state.next().expect("checkpoint test fixture must be valid"), Some("root"));
+        state.complete("root").expect("checkpoint test fixture must be valid");
+        let json = serde_json::to_string(&state).expect("checkpoint test fixture must be valid");
+        let mut restored: Checkpoint = serde_json::from_str(&json).expect("checkpoint test fixture must be valid");
+        assert_eq!(restored.next().expect("checkpoint test fixture must be valid"), Some("child"));
+        restored.complete("child").expect("checkpoint test fixture must be valid");
+        assert_eq!(restored.next().expect("checkpoint test fixture must be valid"), None);
     }
 
     #[test]
