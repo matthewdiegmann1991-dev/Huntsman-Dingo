@@ -986,6 +986,8 @@ fn import_with_checkpoint(
     file.rewind()?;
     let (vault_path, mut verified) = preserve_reader(input, vault, file, length, &hash)?;
     let pinned = verified.metadata()?;
+    #[cfg(unix)]
+    let vault_directory_pinned = fs::symlink_metadata(vault)?;
     let after = fs::symlink_metadata(input)?;
     if kind == Kind::Sqlite {
         require_standalone_sqlite(input)?;
@@ -1026,8 +1028,13 @@ fn import_with_checkpoint(
         return Err("vault object replaced during import".into());
     }
     #[cfg(unix)]
-    if source_metadata_changed(&pinned, &verified.metadata()?) {
-        return Err("vault object changed during import".into());
+    {
+        if source_metadata_changed(&pinned, &verified.metadata()?) {
+            return Err("vault object changed during import".into());
+        }
+        if source_metadata_changed(&vault_directory_pinned, &fs::symlink_metadata(vault)?) {
+            return Err("vault directory changed during import".into());
+        }
     }
     tx.commit()?;
     Ok(json!({"status":"complete","source_sha256":hash,"media_type":kind.label(),"byte_length":length,
@@ -1060,6 +1067,36 @@ mod tests{
         }).expect_err("vault replacement must prevent publication");
         assert!(err.to_string().contains("vault object replaced"));
         assert_eq!(fs::read(&input)?, original);
+        let db = Connection::open(&output)?;
+        for table in ["source_files", "source_rows", "observations", "routes", "import_runs"] {
+            let count: i64 = db.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))?;
+            assert_eq!(count, 0, "{table}");
+        }
+        drop(db);
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn temporary_vault_directory_swap_rolls_back_csv_import() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("hd-vault-dir-rollback-{}-{}", std::process::id(), now_unix()));
+        fs::create_dir(&root)?;
+        let input = root.join("source.csv");
+        let output = root.join("derived.db");
+        let vault = root.join("vault");
+        let other = root.join("other");
+        let parked = root.join("parked");
+        fs::write(&input, b"WigleWifi-1.6,model=test\nSSID\nvalid\n")?;
+        fs::create_dir(&other)?;
+        let attempted = import_with_checkpoint(&input, &vault, &output, |_| {
+            fs::rename(&vault, &parked)?;
+            fs::rename(&other, &vault)?;
+            fs::rename(&vault, &other)?;
+            fs::rename(&parked, &vault)?;
+            Ok(())
+        });
+        assert!(matches!(attempted, Err(ref e) if e.to_string().contains("vault directory changed")));
         let db = Connection::open(&output)?;
         for table in ["source_files", "source_rows", "observations", "routes", "import_runs"] {
             let count: i64 = db.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))?;
