@@ -66,6 +66,10 @@ jobs:
           persist-credentials: false
       - name: Python syntax
         run: python3 -m compileall -q scripts
+      - name: Verify incident pagination with overlapping SQLite transactions
+        run: |
+          python3 -B scripts/test-incident-replay.py
+          python3 -B -O scripts/test-incident-replay.py
       - name: Completion records
         run: |
           python3 -B scripts/test-completion-validation.py
