@@ -881,6 +881,23 @@ fn import_xml(
     Ok(stats)
 }
 
+// A main file alone can pass quick_check while omitting committed WAL rows.
+// Never recover or checkpoint the original evidence on the user's behalf.
+fn require_standalone_sqlite(input: &Path) -> Result<()> {
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let mut path = input.as_os_str().to_owned();
+        path.push(suffix);
+        match fs::symlink_metadata(PathBuf::from(path)) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+            Ok(_) => return Err(format!(
+                "SQLite source has a {suffix} sidecar. Supply a standalone SQLite backup without deleting original files."
+            ).into()),
+        }
+    }
+    Ok(())
+}
+
 fn import_path(input:&Path,vault:&Path,db_path:&Path)->Result<Value>{
     let before=fs::symlink_metadata(input)?;
     if !before.is_file(){return Err("input must be an unlinked regular file".into());}
@@ -913,11 +930,17 @@ fn import_path(input:&Path,vault:&Path,db_path:&Path)->Result<Value>{
     let prefix = &mut header[..length.min(16) as usize];
     file.read_exact(prefix)?;
     let kind = detect(input, prefix)?;
+    if kind == Kind::Sqlite {
+        require_standalone_sqlite(input)?;
+    }
     file.rewind()?;
     let hash = stream_hash(&mut file, length)?;
     file.rewind()?;
     let vault_path = preserve_reader(input, vault, file, length, &hash)?;
     let after = fs::symlink_metadata(input)?;
+    if kind == Kind::Sqlite {
+        require_standalone_sqlite(input)?;
+    }
     if !after.is_file() { return Err("source path is no longer a regular file".into()); }
     #[cfg(unix)]
     {
@@ -956,6 +979,41 @@ fn import_path(input:&Path,vault:&Path,db_path:&Path)->Result<Value>{
 #[cfg(test)]
 mod tests{
     use super::*;
+
+    #[test]
+    fn standalone_sqlite_rejects_live_wal_and_sidecars() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("hd-wal-{}-{}", std::process::id(), now_unix()));
+        fs::create_dir(&root)?;
+        let input = root.join("source.db");
+        let vault = root.join("vault");
+        let output = root.join("derived.db");
+        let db = Connection::open(&input)?;
+        db.execute_batch("CREATE TABLE route(lat REAL, lon REAL);
+            PRAGMA journal_mode=WAL;
+            PRAGMA wal_autocheckpoint=0;
+            INSERT INTO route VALUES(1,2);")?;
+        let wal = root.join("source.db-wal");
+        let original = fs::read(&input)?;
+        let committed = fs::read(&wal)?;
+        assert!(!committed.is_empty());
+        let err = import_path(&input, &vault, &output).expect_err("live WAL must be rejected");
+        assert!(err.to_string().contains("-wal sidecar"));
+        assert_eq!(original, fs::read(&input)?);
+        assert_eq!(committed, fs::read(&wal)?);
+        assert!(!vault.exists() && !output.exists());
+        drop(db);
+        require_standalone_sqlite(&input)?;
+        for suffix in ["-wal", "-shm", "-journal"] {
+            let companion = root.join(format!("source.db{suffix}"));
+            fs::write(&companion, b"fixture")?;
+            assert!(import_path(&input, &vault, &output).is_err());
+            assert_eq!(fs::read(&companion)?, b"fixture");
+            fs::remove_file(companion)?;
+        }
+        assert!(!vault.exists() && !output.exists());
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
 
     #[test]
     fn failed_new_vault_stream_does_not_leave_content_addressed_object() -> Result<()> {
