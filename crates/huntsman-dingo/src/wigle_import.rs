@@ -1023,6 +1023,16 @@ fn import_with_checkpoint(
     tx.execute("INSERT INTO import_runs(source_sha256,run_unix,rows_seen,rows_inserted,status) VALUES(?1,?2,?3,?4,'complete')",
         params![hash,now_unix(),stats.rows as i64,stats.inserted as i64])?;
     before_commit(&vault_path)?;
+    // Revalidate the acquired source after parsing and before publication.
+    // The initial acquisition check alone cannot detect later changes.
+    let source_now = fs::symlink_metadata(input)?;
+    if !source_now.is_file() || !same_source_identity(&opened, &source_now) {
+        return Err("source replaced before import commit".into());
+    }
+    #[cfg(unix)]
+    if source_metadata_changed(&opened, &source_now) {
+        return Err("source changed before import commit".into());
+    }
     let current = fs::symlink_metadata(&vault_path)?;
     if !current.is_file() || !same_source_identity(&pinned, &current) {
         return Err("vault object replaced during import".into());
@@ -1067,6 +1077,33 @@ mod tests{
         }).expect_err("vault replacement must prevent publication");
         assert!(err.to_string().contains("vault object replaced"));
         assert_eq!(fs::read(&input)?, original);
+        let db = Connection::open(&output)?;
+        for table in ["source_files", "source_rows", "observations", "routes", "import_runs"] {
+            let count: i64 = db.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))?;
+            assert_eq!(count, 0, "{table}");
+        }
+        drop(db);
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn late_same_size_source_mutation_rolls_back_csv_import() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("hd-late-source-{}-{}", std::process::id(), now_unix()));
+        fs::create_dir(&root)?;
+        let input = root.join("source.csv");
+        let output = root.join("derived.db");
+        let vault = root.join("vault");
+        let original = b"WigleWifi-1.6,model=test\nSSID\nvalid\n";
+        let changed = b"WigleWifi-1.6,model=test\nSSID\nother\n";
+        assert_eq!(original.len(), changed.len());
+        fs::write(&input, original)?;
+        let attempted = import_with_checkpoint(&input, &vault, &output, |_| {
+            fs::write(&input, changed)?;
+            Ok(())
+        });
+        assert!(matches!(attempted, Err(ref e) if e.to_string().contains("source changed before import commit")));
         let db = Connection::open(&output)?;
         for table in ["source_files", "source_rows", "observations", "routes", "import_runs"] {
             let count: i64 = db.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))?;
