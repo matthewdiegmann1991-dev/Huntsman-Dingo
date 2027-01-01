@@ -76,29 +76,45 @@ pub fn assess(input: &[u8], aliases: &[&str]) -> Assessment {
             return base(EvidenceStatus::Unknown, "invalid_or_duplicate_source");
         }
     }
-    let aliases: HashSet<String> = aliases.iter().map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty()).collect();
+    let aliases: HashSet<String> = aliases
+        .iter()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
     if aliases.is_empty() {
         return base(EvidenceStatus::Unknown, "missing_aliases");
     }
-    if result.breaches.iter().any(|r| aliases.contains(&r.source.trim().to_ascii_lowercase())) {
+    if result
+        .breaches
+        .iter()
+        .any(|r| aliases.contains(&r.source.trim().to_ascii_lowercase()))
+    {
         return base(EvidenceStatus::MatchReported, "exact_source_match");
     }
     if result.truncated || count != result.breach_count {
         return base(EvidenceStatus::Unknown, "incomplete_response");
     }
-    base(EvidenceStatus::NotReportedInCompleteResponse, "not_reported_not_proof_of_safety")
+    base(
+        EvidenceStatus::NotReportedInCompleteResponse,
+        "not_reported_not_proof_of_safety",
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn run(s: &str) -> Assessment { assess(s.as_bytes(), &["Canva", "canva.com"]) }
+    fn run(s: &str) -> Assessment {
+        assess(s.as_bytes(), &["Canva", "canva.com"])
+    }
     #[test]
     fn exact_match_and_no_substring_attribution() {
         let yes = r#"{"found":true,"breachCount":1,"breaches":[{"source":"Canva","breachDate":"2019-05-24","dataTypes":["Emails"]}],"truncated":false}"#;
         assert_eq!(run(yes).status, EvidenceStatus::MatchReported);
         let other = yes.replace("Canva", "Canva-lookalike");
-        assert_eq!(run(&other).status, EvidenceStatus::NotReportedInCompleteResponse);
+        assert_eq!(
+            run(&other).status,
+            EvidenceStatus::NotReportedInCompleteResponse
+        );
     }
     #[test]
     fn missing_is_unknown_when_partial() {
@@ -120,7 +136,10 @@ mod tests {
     #[test]
     fn invalid_input_fails_closed() {
         assert_eq!(run("{}").status, EvidenceStatus::Unknown);
-        assert_eq!(assess(&vec![b'x'; 256 * 1024 + 1], &["Canva"]).status, EvidenceStatus::Unknown);
+        assert_eq!(
+            assess(&vec![b'x'; 256 * 1024 + 1], &["Canva"]).status,
+            EvidenceStatus::Unknown
+        );
         assert_eq!(assess(b"{}", &[]).status, EvidenceStatus::Unknown);
     }
 }
