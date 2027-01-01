@@ -124,6 +124,21 @@ class CompletionReceiptTests(unittest.TestCase):
                                   + original[1:])
         self.row(1)
 
+    def test_nonstandard_json_constants_in_build_record(self):
+        for literal in ("NaN", "Infinity", "-Infinity"):
+            with self.subTest(literal=literal):
+                self.check(json.dumps(BASE)[:-1] + ',"duration":' + literal + '}', 1)
+
+    def test_nonstandard_json_constants_in_inventory(self):
+        original = self.inventory.read_text()
+        for literal in ("NaN", "Infinity", "-Infinity"):
+            with self.subTest(literal=literal):
+                self.inventory.write_text(original[:-1] + ',"metric":' + literal + '}')
+                self.row(1)
+
+    def test_constant_words_in_strings_remain_valid(self):
+        self.row(0, command="synthetic NaN Infinity -Infinity")
+
     def test_noncanonical_status(self):
         self.row(1, status="PASS ", exit_code=1)
 

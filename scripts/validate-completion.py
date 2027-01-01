@@ -39,6 +39,10 @@ def full_sha(value) -> bool:
     return isinstance(value, str) and re.fullmatch(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}", value) is not None
 
 
+def reject_nonstandard_constant(value: str) -> None:
+    raise ValueError(f"non-standard JSON constant: {value}")
+
+
 def unique_object(pairs):
     record = {}
     for key, value in pairs:
@@ -105,7 +109,8 @@ for filename, headers in CSV_HEADERS.items():
 
 def validate_inventory(path: pathlib.Path) -> None:
     try:
-        data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_object)
+        data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_object,
+                          parse_constant=reject_nonstandard_constant)
     except ValueError as exc:
         error(f"invalid feature inventory: {exc}")
         return
@@ -188,7 +193,8 @@ if results.exists():
     for index, line in enumerate(results.read_text(encoding="utf-8").splitlines(), 1):
         if line.strip():
             try:
-                record = json.loads(line, object_pairs_hook=unique_object)
+                record = json.loads(line, object_pairs_hook=unique_object,
+                                    parse_constant=reject_nonstandard_constant)
                 validate_build_record(record, index)
             except ValueError as exc:
                 error(f"invalid JSONL line {index}: {exc}")
