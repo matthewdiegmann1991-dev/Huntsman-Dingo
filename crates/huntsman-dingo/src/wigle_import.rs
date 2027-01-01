@@ -636,8 +636,36 @@ fn open_snapshot(path: &Path) -> Result<Connection> {
     Ok(Connection::open_with_flags(uri.as_str(), flags)?)
 }
 
-fn import_sqlite(db:&Connection,hash:&str,path:&Path)->Result<Stats>{
-    let source = open_snapshot(path)?;
+// Check the actual SQLite open interval as well as the later publication
+// checkpoint. Moving a directory need not change its children's metadata.
+fn checked_snapshot(path: &Path, verified: &File) -> Result<Connection> {
+    let absolute = std::path::absolute(path)?;
+    #[cfg(unix)]
+    let parent = absolute.parent().ok_or("missing snapshot directory")?;
+    #[cfg(unix)]
+    let directory = fs::symlink_metadata(parent)?;
+    let pinned = verified.metadata()?;
+    let check = || -> Result<()> {
+        let entry = fs::symlink_metadata(&absolute)?;
+        if !entry.is_file() || !same_source_identity(&pinned, &entry) {
+            return Err("SQLite vault object replaced at open".into());
+        }
+        #[cfg(unix)]
+        if source_metadata_changed(&pinned, &entry)
+            || source_metadata_changed(&directory, &fs::symlink_metadata(parent)?)
+        {
+            return Err("SQLite vault changed at open".into());
+        }
+        Ok(())
+    };
+    check()?;
+    let db = open_snapshot(&absolute)?;
+    check()?;
+    Ok(db)
+}
+
+fn import_sqlite(db:&Connection,hash:&str,path:&Path,verified:&File)->Result<Stats>{
+    let source = checked_snapshot(path, verified)?;
     source.pragma_update(None,"query_only","ON")?;
     let check:String=source.query_row("PRAGMA quick_check",[],|r|r.get(0))?;
     if check!="ok"{return Err(format!("source SQLite quick_check failed: {check}").into());}
@@ -984,7 +1012,7 @@ fn import_with_checkpoint(
         params![hash,input.to_string_lossy().to_string(),input.file_name().and_then(|name| name.to_str()).unwrap_or("unknown").to_string(),kind.label(),length as i64,now_unix(),vault_path.to_string_lossy().to_string()])?;
     let stats = match kind {
         Kind::Csv => import_csv(&tx, &hash, &mut verified)?,
-        Kind::Sqlite => import_sqlite(&tx, &hash, &vault_path)?,
+        Kind::Sqlite => import_sqlite(&tx, &hash, &vault_path, &verified)?,
         Kind::Kml | Kind::Gpx => import_xml(&mut tx, &hash, &mut verified, kind)?,
     };
     // Publish matches once, in the same transaction as all source rows.
@@ -1038,6 +1066,37 @@ mod tests{
             assert_eq!(count, 0, "{table}");
         }
         drop(db);
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn sqlite_rejects_temporary_vault_directory_swap() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("hd-dir-swap-{}-{}", std::process::id(), now_unix()));
+        fs::create_dir(&root)?;
+        let vault = root.join("vault");
+        let other = root.join("other");
+        let saved = root.join("saved");
+        for (dir, value) in [(&vault, 1), (&other, 2)] {
+            fs::create_dir(dir)?;
+            Connection::open(dir.join("snapshot.db"))?
+                .execute("CREATE TABLE fixture AS SELECT ?1 AS value", [value])?;
+        }
+        let path = vault.join("snapshot.db");
+        let verified = File::open(&path)?;
+        let original = verified.metadata()?;
+        fs::rename(&vault, &saved)?;
+        fs::rename(&other, &vault)?;
+        let read = |db: Connection| db.query_row("SELECT value FROM fixture", [], |r| r.get::<_, i64>(0));
+        assert_eq!(read(open_snapshot(&path)?)?, 2);
+        let attempted = checked_snapshot(&path, &verified);
+        fs::rename(&vault, &other)?;
+        fs::rename(&saved, &vault)?;
+        assert!(same_source_identity(&original, &fs::metadata(&path)?));
+        assert!(matches!(attempted, Err(e) if e.to_string().contains("replaced at open")));
+        assert_eq!(read(checked_snapshot(&path, &verified)?)?, 1);
+        drop(verified);
         fs::remove_dir_all(root)?;
         Ok(())
     }
@@ -1250,7 +1309,7 @@ mod tests{
         drop(source);
         let derived = Connection::open_in_memory().expect("create derived database");
         init_db(&derived).expect("initialise derived schema");
-        let stats = import_sqlite(&derived, "fixture-sha", &path).expect("read-only SQLite import");
+        let stats = import_sqlite(&derived, "fixture-sha", &path, &File::open(&path).expect("pin fixture")).expect("read-only SQLite import");
         assert_eq!(stats.tables, 3);
         assert_eq!(stats.rows, 3);
         assert_eq!(stats.routes, 1);
