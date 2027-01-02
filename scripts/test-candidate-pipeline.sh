@@ -110,6 +110,18 @@ elif [[ $* == *--ignored* ]]; then
  exit 64  # The verifier must run the pinned executable directly.
 fi
 SH
+# Fault-inject evidence logging while allowing the checker to complete.
+# A failed tee must invalidate acceptance even if the checker succeeds.
+cat > "$base/bin/tee" <<'SH'
+#!/bin/bash
+case "${FAULT:-}:${1:-}" in
+  tee_candidate:*/candidate.log|tee_runtime:*/runtime.log)
+    cat >/dev/null
+    exit 74
+    ;;
+esac
+exec /usr/bin/tee "$@"
+SH
 chmod +x "$base/bin"/*
 # An absent full-runtime prerequisite must stop before any Cargo invocation.
 # A restricted PATH is used rather than assuming the host has no jq.
@@ -135,7 +147,7 @@ PATH="$base/bin:$base/no-jq" bash scripts/verify-endurance.sh "$sha" >"$base/no-
 echo "SYNTHETIC case=standalone_without_jq exit=$rc expected=77"
 [[ $rc == 77 ]] && grep -Fxq 'BLOCKED: Missing prerequisite: jq' "$base/no-jq-endurance.log" &&
   grep -Fxq 'RESULT=BLOCKED' "$base/no-jq-endurance.log" || { tail -20 "$base/no-jq-endurance.log"; exit 1; }
-for spec in valid:0 no_artifact:77 ambiguous:77 wrong_source:77 outside:77 missing:2 misleading_blocker:101 elf:1 smoke:8 mutate:1 dirty:1 changed:1 short:1 mismatch:1 orphan:1 fail:101; do
+for spec in valid:0 tee_candidate:1 tee_runtime:1 no_artifact:77 ambiguous:77 wrong_source:77 outside:77 missing:2 misleading_blocker:101 elf:1 smoke:8 mutate:1 dirty:1 changed:1 short:1 mismatch:1 orphan:1 fail:101; do
  FAULT=${spec%:*}
  expected=${spec#*:}
  export FAULT
