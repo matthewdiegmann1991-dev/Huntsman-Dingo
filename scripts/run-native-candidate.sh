@@ -83,7 +83,7 @@ if ((rc == 0)) && [[ $mode == full ]]; then
   last_log=runtime
   set +e
   bash scripts/lib/accept-candidate.sh "$SHA" "$RUN" 2>&1 | tee "$RUN/runtime.log"
-  rc=$?
+  rc=${PIPESTATUS[0]}
   set -e
   if ((rc == 0)); then
     if [[ $(tail -n 1 "$RUN/runtime.log") != "STAGED_RUNTIME_PASS=$SHA" ]]; then rc=1; fi
