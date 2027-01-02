@@ -56,9 +56,14 @@ if [[ $mode == full ]]; then
 fi
 set +e
 bash scripts/check-termux-candidate.sh "$SHA" 2>&1 | tee "$RUN/candidate.log"
-rc=${PIPESTATUS[0]}
+pipeline_status=("${PIPESTATUS[@]}")
+rc=${pipeline_status[0]}
+if (( pipeline_status[1] != 0 )); then
+  printf 'FAIL: Candidate evidence logging failed (tee exit=%s)\\n' "${pipeline_status[1]}" >&2
+  rc=1
+fi
 set -e
-# Preserve the checker exit status rather than the tee exit status.
+# Reject failed checkers and failed evidence logging.
 # Require the exact final gate receipt, not a matching substring in earlier output.
 if (( rc == 0 )); then
   expected="CANDIDATE_CARGO_PASS=$SHA (browser, installed runtime and memory not tested)"
@@ -83,7 +88,12 @@ if ((rc == 0)) && [[ $mode == full ]]; then
   last_log=runtime
   set +e
   bash scripts/lib/accept-candidate.sh "$SHA" "$RUN" 2>&1 | tee "$RUN/runtime.log"
-  rc=${PIPESTATUS[0]}
+  pipeline_status=("${PIPESTATUS[@]}")
+  rc=${pipeline_status[0]}
+  if (( pipeline_status[1] != 0 )); then
+    printf 'FAIL: Runtime evidence logging failed (tee exit=%s)\\n' "${pipeline_status[1]}" >&2
+    rc=1
+  fi
   set -e
   if ((rc == 0)); then
     if [[ $(tail -n 1 "$RUN/runtime.log") != "STAGED_RUNTIME_PASS=$SHA" ]]; then rc=1; fi
