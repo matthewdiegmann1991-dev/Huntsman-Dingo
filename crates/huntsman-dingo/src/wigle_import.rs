@@ -1268,18 +1268,35 @@ mod tests{
     #[cfg(unix)]
     #[test]
     fn linked_sources_are_rejected_before_vault_or_db_creation() -> Result<()> {
+        check_sources(false)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[cfg_attr(target_os = "android", ignore = "requires permission to create hard links")]
+    fn hardlinked_sources() -> Result<()> {
+        check_sources(true)
+    }
+
+    #[cfg(unix)]
+    fn check_sources(hard: bool) -> Result<()> {
         use std::os::unix::fs::symlink;
-        let root = std::env::temp_dir().join(format!("wigle-source-links-{}-{}", std::process::id(), now_unix()));
+        let root = std::env::temp_dir().join(format!("wigle-source-links-{hard}-{}-{}", std::process::id(), now_unix()));
         fs::create_dir(&root)?;
         let original = root.join("source.csv");
         fs::write(&original, b"MAC,SSID\n")?;
         let symlink_path = root.join("linked.csv");
         let hardlink_path = root.join("hardlinked.csv");
-        symlink(&original, &symlink_path)?;
-        fs::hard_link(&original, &hardlink_path)?;
+        let paths = if hard {
+            fs::hard_link(&original, &hardlink_path)?;
+            vec![&hardlink_path, &original]
+        } else {
+            symlink(&original, &symlink_path)?;
+            vec![&symlink_path]
+        };
         let vault = root.join("vault");
         let db = root.join("derived.sqlite3");
-        for path in [&symlink_path, &hardlink_path, &original] {
+        for path in paths {
             assert!(import_path(path, &vault, &db).is_err());
             assert!(!vault.exists());
             assert!(!db.exists());
@@ -1590,7 +1607,17 @@ mod vault_tests {
 
     #[test]
     fn reject_linked_vault_destinations_without_changing_external_permissions() -> Result<()> {
-        let root = std::env::temp_dir().join(format!("hd-links-{}", std::process::id()));
+        check_vault(false)
+    }
+
+    #[test]
+    #[cfg_attr(target_os = "android", ignore = "requires permission to create hard links")]
+    fn hardlinked_vault() -> Result<()> {
+        check_vault(true)
+    }
+
+    fn check_vault(hard: bool) -> Result<()> {
+        let root = std::env::temp_dir().join(format!("hd-links-{hard}-{}", std::process::id()));
         fs::create_dir(&root)?;
         let external = root.join("external");
         fs::create_dir(&external)?;
@@ -1609,11 +1636,13 @@ mod vault_tests {
         symlink(&original, &target)?;
         let link_rejected = preserve_original(input, &vault, bytes, &hash).is_err();
         fs::remove_file(&target)?;
-        fs::hard_link(&original, &target)?;
-        let alias_rejected = preserve_original(input, &vault, bytes, &hash).is_err();
+        if hard {
+            fs::hard_link(&original, &target)?;
+            assert!(preserve_original(input, &vault, bytes, &hash).is_err());
+        }
         let mode = original.metadata()?.permissions().mode() & 0o777;
         fs::remove_dir_all(root)?;
-        assert_eq!((dir_rejected, link_rejected, alias_rejected, mode), (true, true, true, 0o600));
+        assert_eq!((dir_rejected, link_rejected, mode), (true, true, 0o600));
         Ok(())
     }
 
@@ -1888,7 +1917,17 @@ mod derived_tests {
 
     #[test]
     fn reject_linked_outputs_without_mutating_evidence() -> Result<()> {
-        let root = std::env::temp_dir().join(format!("hd-output-{}", std::process::id()));
+        check_outputs(false)
+    }
+
+    #[test]
+    #[cfg_attr(target_os = "android", ignore = "requires permission to create hard links")]
+    fn hardlinked_outputs() -> Result<()> {
+        check_outputs(true)
+    }
+
+    fn check_outputs(hard: bool) -> Result<()> {
+        let root = std::env::temp_dir().join(format!("hd-output-{hard}-{}", std::process::id()));
         fs::create_dir(&root)?;
         let source = root.join("source.db");
         Connection::open(&source)?.execute_batch("CREATE TABLE route(lat REAL, lon REAL)")?;
@@ -1896,11 +1935,15 @@ mod derived_tests {
         let original = fs::read(&source)?;
         let vault = root.join("vault");
         let output = root.join("out.db");
-        fs::hard_link(&source, &output)?;
-        assert!(import_path(&source, &vault, &output).is_err());
-        assert_eq!(fs::read(&source)?, original);
-        assert_eq!(source.metadata()?.permissions().mode() & 0o777, 0o640);
-        fs::remove_file(&output)?;
+        if hard {
+            fs::hard_link(&source, &output)?;
+            assert!(import_path(&source, &vault, &output).is_err());
+            assert_eq!(fs::read(&source)?, original);
+            assert_eq!(source.metadata()?.permissions().mode() & 0o777, 0o640);
+            fs::remove_file(&output)?;
+            fs::remove_dir_all(root)?;
+            return Ok(());
+        }
         let outside = root.join("outside");
         for suffix in ["", "-journal", "-wal", "-shm"] {
             let path = root.join(format!("out.db{suffix}"));
