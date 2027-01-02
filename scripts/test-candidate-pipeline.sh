@@ -112,15 +112,19 @@ fi
 SH
 # Fault-inject evidence logging while allowing the checker to complete.
 # A failed tee must invalidate acceptance even if the checker succeeds.
-cat > "$base/bin/tee" <<'SH'
+real_tee=$(command -v tee)
+cat > "$base/bin/tee" <<SH
 #!/bin/bash
-case "${FAULT:-}:${1:-}" in
+real_tee=$(printf '%q' "$real_tee")
+case "\\${FAULT:-}:\\${1:-}" in
   tee_candidate:*/candidate.log|tee_runtime:*/runtime.log)
-    cat >/dev/null
+    "\\${real_tee}" "\\$@"
+    rc=\\$?
+    (( rc == 0 )) || exit "\\$rc"
     exit 74
     ;;
 esac
-exec /usr/bin/tee "$@"
+exec "\\${real_tee}" "\\$@"
 SH
 chmod +x "$base/bin"/*
 # An absent full-runtime prerequisite must stop before any Cargo invocation.
