@@ -59,7 +59,7 @@ bash scripts/check-termux-candidate.sh "$SHA" 2>&1 | tee "$RUN/candidate.log"
 pipeline_status=("${PIPESTATUS[@]}")
 rc=${pipeline_status[0]}
 if (( pipeline_status[1] != 0 )); then
-  printf 'FAIL: Candidate evidence logging failed (tee exit=%s)\\n' "${pipeline_status[1]}" >&2
+  printf 'FAIL: Candidate evidence logging failed (tee exit=%s)\n' "${pipeline_status[1]}" >&2
   rc=1
 fi
 set -e
@@ -91,7 +91,7 @@ if ((rc == 0)) && [[ $mode == full ]]; then
   pipeline_status=("${PIPESTATUS[@]}")
   rc=${pipeline_status[0]}
   if (( pipeline_status[1] != 0 )); then
-    printf 'FAIL: Runtime evidence logging failed (tee exit=%s)\\n' "${pipeline_status[1]}" >&2
+    printf 'FAIL: Runtime evidence logging failed (tee exit=%s)\n' "${pipeline_status[1]}" >&2
     rc=1
   fi
   set -e
