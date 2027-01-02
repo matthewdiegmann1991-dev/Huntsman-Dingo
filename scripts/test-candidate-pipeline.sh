@@ -6,8 +6,10 @@ umask 077
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 unset HUNTSMAN_VALIDATION_STATE HUNTSMAN_SMOKE_PORT GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 unset CARGO_BUILD_TARGET CARGO_TARGET_AARCH64_LINUX_ANDROID_RUNNER
-# Regression guard: capture the checker status, never tee's status.
-[[ $(grep -Fc 'rc=${PIPESTATUS[0]}' scripts/run-native-candidate.sh) == 2 ]] || {
+# Both stages must capture all pipeline statuses and reject logging failure.
+[[ $(grep -Fc 'pipeline_status=("${PIPESTATUS[@]}")' scripts/run-native-candidate.sh) == 2 ]] &&
+[[ $(grep -Fc 'rc=${pipeline_status[0]}' scripts/run-native-candidate.sh) == 2 ]] &&
+[[ $(grep -Fc 'pipeline_status[1] != 0' scripts/run-native-candidate.sh) == 2 ]] || {
   echo 'NATIVE_PIPELINE_EXIT_STATUS_GUARD_FAIL' >&2
   exit 1
 }
