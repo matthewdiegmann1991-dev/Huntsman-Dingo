@@ -56,8 +56,9 @@ if [[ $mode == full ]]; then
 fi
 set +e
 bash scripts/check-termux-candidate.sh "$SHA" 2>&1 | tee "$RUN/candidate.log"
-rc=$?
+rc=${PIPESTATUS[0]}
 set -e
+# Preserve the checker exit status rather than the tee exit status.
 # Require the exact final gate receipt, not a matching substring in earlier output.
 if (( rc == 0 )); then
   expected="CANDIDATE_CARGO_PASS=$SHA (browser, installed runtime and memory not tested)"
