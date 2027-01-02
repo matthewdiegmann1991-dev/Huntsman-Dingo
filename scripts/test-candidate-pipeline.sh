@@ -6,6 +6,11 @@ umask 077
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 unset HUNTSMAN_VALIDATION_STATE HUNTSMAN_SMOKE_PORT GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 unset CARGO_BUILD_TARGET CARGO_TARGET_AARCH64_LINUX_ANDROID_RUNNER
+# Regression guard: capture the checker status, never tee's status.
+[[ $(grep -Fc 'rc=${PIPESTATUS[0]}' scripts/run-native-candidate.sh) == 2 ]] || {
+  echo 'NATIVE_PIPELINE_EXIT_STATUS_GUARD_FAIL' >&2
+  exit 1
+}
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_COUNT=0
 base=$(mktemp -d)
 trap 'rm -rf "$base"' EXIT
